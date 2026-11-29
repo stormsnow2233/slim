@@ -110,8 +110,11 @@ object BookRepo {
     private fun enc(s: String, charset: String = "UTF-8"): String =
         runCatching { URLEncoder.encode(s, charset) }.getOrDefault(URLEncoder.encode(s, "UTF-8"))
 
-    private fun fill(tpl: String, key: String, charset: String = "utf-8"): String =
-        tpl.replace("{key}", enc(key, if (charset.contains("gb")) "GBK" else "UTF-8"))
+    private fun fill(tpl: String, key: String, charset: String = "utf-8"): String {
+        val encoded = enc(key, if (charset.contains("gb")) "GBK" else "UTF-8")
+        val inPath = tpl.startsWith('/') && "{key}" in tpl.substringBefore('?')
+        return tpl.replace("{key}", if (inPath) encoded.replace("+", "%20") else encoded)
+    }
 
     val sourceMetrics = java.util.concurrent.ConcurrentHashMap<String, SourceHealthMetrics>()
 
@@ -723,6 +726,7 @@ object BookRepo {
 
     internal fun normalizeCover(src: Source, cover: String, bookUrl: String): String {
         var c = Rules.upgradeWenku8Image(cover.trim())
+        if (c.isBlank() && src.id == QqReading.ID) return QqReading.cover(bookUrl)
         if (src.id == "wenku8" || c.contains("wenku8") || c.contains("777743")) {
             if (c.isBlank() && bookUrl.isNotBlank()) {
                 val aid = Regex("""/book/(\d+)\.htm""").find(bookUrl)?.groupValues?.get(1)
@@ -860,6 +864,7 @@ object BookRepo {
 
     /** 详情页：补作者/封面/简介（失败不致命） */
     fun getDetail(src: Source, book: Book): Book {
+        if (src.id == QqReading.ID) return QqReading.detail(book)
         val base = ActiveBases[src.id] ?: src.base
         val resp = Net.get(book.url, src.charset, base + "/", useCache = true)
         if (!resp.ok) return book
@@ -1020,6 +1025,9 @@ object BookRepo {
 
     /** 目录（支持单页抓取与基于 nextPage / page 模板的真实多页分页拉取） */
     fun getToc(src: Source, book: Book): Result<Toc> {
+        if (src.id == QqReading.ID) {
+            return QqReading.toc(book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
+        }
         if (src.id == "local") return Result.success(Toc(chapters = emptyList()))
         // 轻小说文库官方全本直下通道优先：绕过源站 Cloudflare 5秒盾与地区屏蔽
         if (src.id == "wenku8") {
@@ -1332,6 +1340,13 @@ object BookRepo {
             }
             recordContentResult(src.id, ok = false, httpCode = resp.code, error = msg)
             return Result.failure(Exception(msg))
+        }
+
+        if (src.id == QqReading.ID) {
+            val result = QqReading.chapter(chapter, resp.body)
+            result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
+            recordContentResult(src.id, result.isSuccess, resp.code, result.exceptionOrNull()?.message.orEmpty())
+            return result
         }
 
         if (isSoftError(resp.body) || isTranscodeOrPiracyError(resp.body)) {

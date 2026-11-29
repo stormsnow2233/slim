@@ -39,6 +39,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,6 +99,7 @@ fun ReaderScreen(
 
     val theme = ReaderThemes.getOrElse(prefs.themeIndex) { ReaderThemes[0] }
     val ctx = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val tocState = rememberLazyListState()
@@ -155,6 +157,10 @@ fun ReaderScreen(
                     content = loadedContent
                     store.saveContent(ch.url, text, currentBook.sourceId)
                     loading = false
+                } else if (chapOutcome?.exceptionOrNull() is QqReading.SubscriptionRequired) {
+                    error = chapOutcome.exceptionOrNull()?.message.orEmpty()
+                    loading = false
+                    return@withContext
                 } else {
                     // 正文加载超时（30s）或内容失效，尝试自动换源
                     var switched = false
@@ -371,6 +377,13 @@ fun ReaderScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(error, color = theme.text.copy(alpha = 0.6f), fontSize = 12.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(16.dp))
+                    if (currentBook.sourceId == QqReading.ID && chapter != null) {
+                        Button(onClick = {
+                            runCatching { uriHandler.openUri(chapter.url) }.onFailure {
+                                Toast.makeText(ctx, "无法打开 QQ 阅读，请检查是否已安装浏览器", Toast.LENGTH_SHORT).show()
+                            }
+                        }) { Text("在 QQ 阅读打开本章") }
+                    }
                     if (isRestricted) {
                         Button(
                             onClick = { verifyTarget = Sources.byId(book.sourceId) },
@@ -383,14 +396,14 @@ fun ReaderScreen(
                         Spacer(Modifier.height(10.dp))
                     }
                     Button(onClick = {
-                        val ch = chapters.getOrNull(index) ?: return@Button
+                        val ch = chapter ?: return@Button
                         loading = true
                         scope.launch {
                             withContext(Dispatchers.IO) {
-                                val src = Sources.byId(book.sourceId)
+                                val src = Sources.byId(currentBook.sourceId)
                                 if (src != null) {
                                     BookRepo.getChapter(src, ch).onSuccess {
-                                        content = it; error = ""; store.saveContent(ch.url, it.text, book.sourceId)
+                                        content = it; error = ""; store.saveContent(ch.url, it.text, src.id)
                                     }.onFailure { error = it.message ?: "加载失败" }
                                 }
                                 loading = false
