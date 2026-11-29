@@ -22,8 +22,6 @@ struct ContentView: View {
     @State private var didRequestNotifications = false
     @State private var selectedTab = HomeTab.shelf
     @State private var drawerOpen = false
-    @StateObject private var updates = IOSBuildUpdates()
-    @AppStorage("updates.automatic") private var automaticUpdates = true
     @AppStorage("comic.jm.enabled") private var jmEnabled = false
 
     var body: some View {
@@ -34,7 +32,7 @@ struct ContentView: View {
                     case .shelf: ShelfView(showingImporter: $showingImporter, exportDocument: $exportDocument, showingExporter: $showingExporter, browse: { selectedTab = $0 })
                     case .search: SearchView()
                     case .comics, .jm: ComicSearchView(jmOnly: selectedTab == .jm).id(selectedTab)
-                    case .settings: SettingsView(updates: updates)
+                    case .settings: SettingsView()
                     }
                 }.navigationTitle(selectedTab.title)
                     .toolbar { ToolbarItem(placement: .navigationBarLeading) {
@@ -68,12 +66,6 @@ struct ContentView: View {
         }
         .onChange(of: jmEnabled) { if !$0 && selectedTab == .jm { selectedTab = .comics } }
         .background(CloudflareSolverHost())
-        .task(id: automaticUpdates) {
-            if automaticUpdates { await updates.check(automatic: true) }
-        }
-        .alert("有新的 iOS 构建", isPresented: $updates.notify) {
-            if let url = updates.link { Link("查看构建", destination: url) }; Button("稍后", role: .cancel) {}
-        } message: { Text(updates.message) }
         .task {
             guard !didRequestNotifications else { return }
             didRequestNotifications = true

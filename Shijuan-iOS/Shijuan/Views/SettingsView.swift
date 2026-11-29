@@ -2,8 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var state: AppState
-    @ObservedObject var updates: IOSBuildUpdates
-    @AppStorage("updates.automatic") private var automatic = true
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
+    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "–"
     @AppStorage("comic.jm.enabled") private var special = false
     @AppStorage("comic.reader.vertical") private var vertical = true
     @AppStorage("comic.reader.zoom") private var zoom = true
@@ -28,15 +28,11 @@ struct SettingsView: View {
                 NavigationLink("缓存管理") { CacheSettings() }
                 Button(historyCleared ? "搜索历史已清空" : "清空搜索历史") { clearHistory = true }
             }
-            Section("版本与更新") {
-                Toggle("自动获取更新", isOn: $automatic)
-                Button(updates.checking ? "正在检查…" : "检查更新") { countTap(); Task { await updates.check(automatic: false) } }
-                if !updates.message.isEmpty { Text(updates.message).font(.caption) }
-                if let link = updates.link { Link("查看 iOS 构建与下载", destination: link) }
-            }
             Section("关于") {
-                Button(action: countTap) { LabeledContent("拾卷 Shijuan", value: "v\(IOSBuildUpdates.version) (\(IOSBuildUpdates.build))") }
+                Button(action: countTap) { LabeledContent("拾卷 Shijuan", value: "v\(version) (\(build))") }
                 if taps >= 5 { Text("再点 \(10 - taps) 次开启漫画入口").font(.caption) }
+                Link("在 GitHub 查看 iOS 构建", destination: URL(string: "https://github.com/stormsnow2233/slim/actions/workflows/ios-build.yml")!)
+                Text("更新时，请下载新版 IPA，再用原来的签名工具覆盖安装。").font(.footnote).foregroundStyle(.secondary)
                 Link("查看 GitHub 开源仓库", destination: URL(string: "https://github.com/stormsnow2233/slim")!)
             }
         }.confirmationDialog("清空小说和漫画的搜索词？", isPresented: $clearHistory) {
@@ -190,29 +186,5 @@ private struct CacheSettings: View {
         .confirmationDialog("清理\(selected == nil ? "全部在线缓存" : "这本书的缓存")？", isPresented: $confirm) {
             Button("清理", role: .destructive) { state.clearRemoteCache(bookID: selected); bytes = URLCache.shared.currentDiskUsage }
         } message: { Text("保留本地导入的书、书架、目录和阅读进度。在线正文可再次下载。") }
-    }
-}
-
-@MainActor final class IOSBuildUpdates: ObservableObject {
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
-    static let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
-    @Published var message = ""
-    @Published var checking = false
-    @Published var link: URL?
-    @Published var notify = false
-    func check(automatic: Bool) async {
-        let defaults = UserDefaults.standard, key = "updates.lastIOSCheck"
-        guard !checking, !automatic || Date().timeIntervalSince1970 - defaults.double(forKey: key) >= 86400 else { return }
-        checking = true; defer { checking = false }
-        do {
-            let url = URL(string: "https://api.github.com/repos/stormsnow2233/slim/actions/workflows/ios-build.yml/runs?branch=ci%2Fios-comic-reader-20261129&status=success&per_page=1")!
-            let (data, response) = try await ReaderNetwork.session.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200, let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let runs = json["workflow_runs"] as? [[String: Any]], let run = runs.first, let number = run["run_number"] as? Int,
-                  let raw = run["html_url"] as? String, let page = URL(string: raw) else { throw URLError(.badServerResponse) }
-            defaults.set(Date().timeIntervalSince1970, forKey: key)
-            message = number > Self.build ? "可更新到 iOS 构建 #\(number)" : "已是最新 iOS 构建"
-            link = page; notify = automatic && number > Self.build
-        } catch { if !Task.isCancelled { message = "检查失败：\(error.localizedDescription)" } }
     }
 }
