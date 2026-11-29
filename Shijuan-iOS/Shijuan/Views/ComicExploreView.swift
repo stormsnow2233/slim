@@ -18,6 +18,8 @@ struct ComicSearchView: View {
     @State private var failures: [String: String] = [:]
     @State private var currentRequest: ExploreRequest?
     @State private var history: [ComicItem] = []
+    @State private var terms: [String] = []
+    private var termsKey: String { jmOnly ? "comic.special.search.history" : "comic.search.history" }
     @State private var importing = false
     @FocusState private var searching: Bool
 
@@ -46,6 +48,10 @@ struct ComicSearchView: View {
                 }.padding(.horizontal, 16).padding(.vertical, 8)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
+                        if keyword.isEmpty && !terms.isEmpty {
+                            Text("最近搜索").font(.headline)
+                            ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(terms, id: \.self) { term in Button(term) { input = term; submit() }.buttonStyle(.bordered) } } }
+                        }
                         let recent = history.filter { selected != nil ? $0.source.id == selected?.id : $0.source != .jm }
                         if keyword.isEmpty && !recent.isEmpty {
                             Text("继续看").font(.headline)
@@ -75,7 +81,7 @@ struct ComicSearchView: View {
             }
             .navigationDestination(for: ComicItem.self) { ComicDirectory(comic: $0) }
             .navigationDestination(isPresented: $importing) { ComicRuleImportView() }
-            .onAppear { loadHistory() }
+            .onAppear { loadHistory(); terms = UserDefaults.standard.stringArray(forKey: termsKey) ?? [] }
             .task(id: request) { await load(request) }
     }
 
@@ -120,6 +126,7 @@ struct ComicSearchView: View {
     private func submit() {
         searching = false
         let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !term.isEmpty { terms = [term] + terms.filter { $0 != term }.prefix(14); UserDefaults.standard.set(terms, forKey: termsKey) }
         if keyword == term { revision += 1 } else { keyword = term }
     }
 
@@ -196,6 +203,7 @@ struct ComicCover: View {
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>(); cache.totalCostLimit = 24 * 1024 * 1024; return cache
     }()
+    static func clearCache() { cache.removeAllObjects() }
 
     var body: some View {
         RoundedRectangle(cornerRadius: 10).fill(Color(uiColor: .secondarySystemBackground))

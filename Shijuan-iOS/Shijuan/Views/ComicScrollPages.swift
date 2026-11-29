@@ -5,6 +5,10 @@ import UIKit
 struct ComicScrollPages: UIViewRepresentable {
     let pages: ComicPageList
     let jm: Bool
+    @AppStorage("comic.reader.zoom") private var zoom = true
+    init(pages: ComicPageList, jm: Bool, page: Binding<Int>, toggleControls: @escaping () -> Void) {
+        self.pages = pages; self.jm = jm; _page = page; self.toggleControls = toggleControls
+    }
     @Binding var page: Int
     let toggleControls: () -> Void
 
@@ -70,6 +74,7 @@ struct ComicScrollPages: UIViewRepresentable {
         func tableView(_ table: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
             guard let cell = cell as? ComicStripCell else { return }
             let row = indexPath.row
+            cell.artwork.zoomEnabled = parent.zoom
             let url = parent.pages.images[row], referer = parent.pages.referer, jm = parent.jm
             cell.load(row: row, url: url, referer: referer, jm: jm) { [weak self, weak table] ratio in
                 guard let self, let table, self.ratios[row] != ratio else { return }
@@ -107,6 +112,9 @@ struct ComicScrollPages: UIViewRepresentable {
         }
 
         @objc func tapped() { parent.toggleControls() }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            (otherGestureRecognizer as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+        }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             var view = touch.view
             while let next = view { if next is UIControl { return false }; view = next.superview }
@@ -128,7 +136,7 @@ private final class ComicStripTable: UITableView {
 }
 
 private final class ComicStripCell: UITableViewCell {
-    private let artwork = UIImageView()
+    let artwork = ComicZoomImage()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let retry = UIButton(type: .system)
     private var task: Task<Void, Never>?
@@ -139,7 +147,6 @@ private final class ComicStripCell: UITableViewCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = .black
         artwork.frame = contentView.bounds; artwork.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        artwork.contentMode = .scaleAspectFit
         contentView.addSubview(artwork)
         spinner.color = .white
         retry.setTitle("重新加载本页", for: .normal)
@@ -177,5 +184,39 @@ private final class ComicStripCell: UITableViewCell {
     func releasePage(row: Int) {
         guard self.row == row else { return }
         task?.cancel(); task = nil; reload = nil; artwork.image = nil; self.row = nil
+    }
+}
+
+final class ComicZoomImage: UIScrollView, UIScrollViewDelegate {
+    private let picture = UIImageView()
+    private var lastSize = CGSize.zero
+    var fillWidth = false
+    var zoomEnabled = true { didSet { maximumZoomScale = zoomEnabled ? 4 : 1; if !zoomEnabled { setZoomScale(1, animated: false) } } }
+    var image: UIImage? {
+        get { picture.image }
+        set { if picture.image !== newValue { picture.image = newValue; lastSize = .zero; setZoomScale(1, animated: false); setNeedsLayout() } }
+    }
+    override init(frame: CGRect) {
+        super.init(frame: frame); delegate = self; maximumZoomScale = 4; bounces = false; contentInsetAdjustmentBehavior = .never
+        picture.contentMode = .scaleAspectFit; addSubview(picture)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:))); tap.numberOfTapsRequired = 2; addGestureRecognizer(tap)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != lastSize {
+            lastSize = bounds.size; setZoomScale(1, animated: false)
+            let height = fillWidth ? max(bounds.height, bounds.width * (image?.size.height ?? 1) / max(1, image?.size.width ?? 1)) : bounds.height
+            picture.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height); contentSize = picture.bounds.size
+            scrollViewDidZoom(self)
+        }
+    }
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { panGestureRecognizer.isEnabled = zoomScale > 1 || contentSize.height > bounds.height + 1 }
+    @objc private func doubleTap(_ tap: UITapGestureRecognizer) {
+        guard zoomEnabled else { return }
+        if zoomScale > 1 { setZoomScale(1, animated: true); return }
+        let p = tap.location(in: picture), w = bounds.width / 2, h = bounds.height / 2
+        zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
     }
 }

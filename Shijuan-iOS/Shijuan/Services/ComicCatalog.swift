@@ -103,7 +103,7 @@ enum ComicCatalog {
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
         for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await ReaderNetwork.session.data(for: req)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard (200..<300).contains(response.statusCode) else { throw ComicFailure("\(url.host ?? "源站") 返回 HTTP \(response.statusCode)") }
         return data

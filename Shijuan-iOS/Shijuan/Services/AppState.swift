@@ -13,6 +13,11 @@ final class AppState: ObservableObject {
     @Published private(set) var isSearching = false
     @Published var searchError: String?
     @Published var proxy: ProxyConfiguration { didSet { persistProxy() } }
+    @Published var zlibEnabled = UserDefaults.standard.object(forKey: "source.zlib.enabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(zlibEnabled, forKey: "source.zlib.enabled") }
+    }
+    private var authorAttempts = Set<UUID>()
+    private var cacheRevision = 0
     @Published var sources: [SourceDescriptor] { didSet { persistSources() } }
     @Published var ruleSources: [RuleSource] { didSet { persistRuleSources() } }
 
@@ -35,6 +40,13 @@ final class AppState: ObservableObject {
     }
 
     init() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "reader.lineHeight") == nil, defaults.object(forKey: "reader.lineSpacing") != nil {
+            let size = defaults.object(forKey: "reader.fontSize") as? Double ?? 18
+            let height = UIFont.systemFont(ofSize: size).lineHeight + defaults.double(forKey: "reader.lineSpacing")
+            defaults.set(min(2.4, max(1.2, height / max(1, size))), forKey: "reader.lineHeight")
+        }
+        if defaults.object(forKey: storageKey) != nil && defaults.object(forKey: "reader.paged") == nil { defaults.set(false, forKey: "reader.paged") }
         if let data = UserDefaults.standard.data(forKey: proxyKey),
            var savedProxy = try? JSONDecoder().decode(ProxyConfiguration.self, from: data) {
             savedProxy.migrateDeprecatedDefaults()
@@ -53,7 +65,12 @@ final class AppState: ObservableObject {
            let savedRuleSources = try? JSONDecoder().decode([RuleSource].self, from: data) {
             let builtinIDs = Set(builtinRuleSources.map(\.id))
             let mergedBuiltins = builtinRuleSources.map { builtin in
-                savedRuleSources.first(where: { $0.id == builtin.id }) ?? builtin
+                guard var saved = savedRuleSources.first(where: { $0.id == builtin.id }) else { return builtin }
+                if saved.id == "esjzone" {
+                    if saved.baseURL == "https://esj-proxy.pages.dev" { saved.baseURL = builtin.baseURL }
+                    if saved.detail?.author == ".book-detail li:contains(作者)@text##作者：## || .book-detail li:nth-child(1)@text##作者：## || .book-detail li@text" { saved.detail?.author = builtin.detail?.author ?? "" }
+                }
+                return saved
             }
             ruleSources = mergedBuiltins + savedRuleSources.filter { !builtinIDs.contains($0.id) }
         } else {
@@ -70,6 +87,7 @@ final class AppState: ObservableObject {
                      chapters: (1...8).map { Chapter(id: $0, title: "第\($0)章") })
             ]
         }
+        ReaderNetwork.configure(proxy, password: ProxyPassword.read())
     }
 
     var shelfBooks: [Book] { books.filter(\.onShelf) }
@@ -94,15 +112,22 @@ final class AppState: ObservableObject {
         searched = keyword
         isSearching = !keyword.isEmpty
         searchError = nil
+        authorAttempts.removeAll()
         remoteResults = []
         guard !keyword.isEmpty else { return }
         remoteResults = shelfBooks.filter { $0.title.localizedCaseInsensitiveContains(keyword) || $0.author.localizedCaseInsensitiveContains(keyword) }
         let catalogs = sources.filter(\.enabled)
         let activeRuleSources = ruleSources.filter { $0.enabled && $0.content?.images == nil }
+        let routes = proxy
         searchTask = Task {
-            var seen = Set(remoteResults.compactMap(\.sourceURL))
             var lastError: String?
             await withTaskGroup(of: ([RemoteBook], String?).self) { group in
+                if zlibEnabled {
+                    group.addTask {
+                        do { return (try await ZLibraryCatalog.search(base: routes.base(.zlib), keyword: keyword), nil) }
+                        catch { return ([], "Z-Library：\(error.localizedDescription)") }
+                    }
+                }
                 if activeRuleSources.contains(where: { $0.id == "wenku8" }) {
                     group.addTask { (Wenku8Catalog.search(keyword: keyword), nil) }
                 }
@@ -115,7 +140,7 @@ final class AppState: ObservableObject {
                 for source in activeRuleSources {
                     group.addTask {
                         do {
-                            return (try await RuleEngine(source: source, timeout: 8).search(keyword: keyword), nil)
+                            return (try await RuleEngine(source: source, timeout: 8, proxy: routes).search(keyword: keyword), nil)
                         } catch {
                             return ([], "\(source.name)：\(error.localizedDescription)")
                         }
@@ -124,26 +149,46 @@ final class AppState: ObservableObject {
                 for await (items, error) in group {
                     guard !Task.isCancelled else { break }
                     if let error { lastError = error }
-                    var batch: [Book] = []
+                    var results = remoteResults
                     for item in items {
-                        if let i = books.firstIndex(where: { $0.sourceURL == item.url }) {
-                            if books[i].title == "未命名" && item.title != "未命名" {
-                                books[i].mergeMetadata(title: item.title, author: item.author, intro: item.intro, cover: item.coverURL)
-                                if let row = remoteResults.firstIndex(where: { $0.id == books[i].id }) { remoteResults[row] = books[i] }
-                            }
-                            if seen.insert(item.url).inserted { batch.append(books[i]) }
-                        } else if seen.insert(item.url).inserted {
-                            batch.append(Book(title: item.title, author: item.author, sourceURL: item.url,
-                                              sourceName: item.sourceName, coverURL: item.coverURL, intro: NovelText.plain(item.intro)))
+                        let matches: (Book) -> Bool = { book in
+                            guard let url = book.sourceURL else { return false }
+                            if url == item.url { return true }
+                            guard book.sourceName == item.sourceName, let site = SiteProxy.allCases.first(where: { $0.name == book.sourceName }) else { return false }
+                            return routes.canonical(url, site: site) == routes.canonical(item.url, site: site)
                         }
+                        let saved = books.firstIndex(where: matches)
+                        let row = results.firstIndex(where: matches)
+                        var book = saved.map { books[$0] } ?? row.map { results[$0] } ?? Book(title: item.title, author: item.author, sourceURL: item.url,
+                            sourceName: item.sourceName, coverURL: item.coverURL, intro: NovelText.plain(item.intro))
+                        book.fillSearchMetadata(from: item)
+                        if let saved, books[saved] != book { books[saved] = book }
+                        if let row { results[row] = book } else { results.append(book) }
                     }
-                    if !batch.isEmpty { remoteResults.append(contentsOf: batch) }
+                    if !items.isEmpty { remoteResults = results }
                 }
             }
             guard !Task.isCancelled else { return }
             if remoteResults.isEmpty { searchError = lastError ?? "试试其他书名或作者" }
             isSearching = false
         }
+    }
+
+    // Some search cards only link to a book. Fetch metadata (not its directory) for visible rows.
+    func fillSearchAuthor(_ book: Book) async {
+        guard Book.knownAuthor(book.author) == nil, let url = book.sourceURL,
+              remoteResults.contains(where: { $0.id == book.id }), authorAttempts.insert(book.id).inserted else { return }
+        let writer: String?
+        if let rule = ruleSources.first(where: { $0.name == book.sourceName }) {
+            writer = try? await RuleEngine(source: rule, timeout: 8, proxy: proxy).detailAuthor(at: url)
+        } else if let catalog = sources.first(where: { $0.name == book.sourceName }) {
+            let item = RemoteBook(title: book.title, author: "", url: url, sourceName: catalog.name)
+            writer = try? await RemoteCatalog(proxyBaseURL: catalog.baseURL).detail(for: item).author
+        } else { return }
+        if Task.isCancelled { authorAttempts.remove(book.id); return }
+        guard let name = writer.flatMap(Book.knownAuthor), let index = remoteResults.firstIndex(where: { $0.id == book.id }) else { return }
+        remoteResults[index].author = name
+        if let i = books.firstIndex(where: { $0.id == book.id }), Book.knownAuthor(books[i].author) == nil { books[i].author = name }
     }
 
     func persist() {
@@ -237,7 +282,7 @@ final class AppState: ObservableObject {
         }
         if let ruleSource = ruleSources.first(where: { $0.name == book.sourceName }),
            let bookURL = book.sourceURL {
-            let detail = try await RuleEngine(source: ruleSource).detail(bookURL: bookURL)
+            let detail = try await RuleEngine(source: ruleSource, proxy: proxy).detail(bookURL: bookURL)
             try Task.checkCancellation()
             mergeRemoteDetail(bookID: bookID, detail: detail)
             return
@@ -282,14 +327,17 @@ final class AppState: ObservableObject {
         guard let index = books.firstIndex(where: { $0.id == bookID }) else { return }
         var book = books[index]
         book.mergeMetadata(title: detail.title, author: detail.author, intro: detail.intro, cover: detail.coverURL)
+        if let row = remoteResults.firstIndex(where: { $0.id == bookID }) { remoteResults[row].author = book.author }
         guard !detail.chapters.isEmpty else { books[index] = book; return }
         var previous: [URL: Chapter] = [:]
-        for chapter in book.chapters { if let url = chapter.url { previous[url] = chapter } }
+        let site = SiteProxy.allCases.first { $0.name == book.sourceName }
+        func canonical(_ url: URL) -> URL { site.map { proxy.canonical(url, site: $0) } ?? url }
+        for chapter in book.chapters { if let url = chapter.url { previous[canonical(url)] = chapter } }
         var usedChapterIDs = Set(book.chapters.map(\.id))
         var seen = Set<URL>()
         book.chapters = detail.chapters.enumerated().compactMap { offset, summary in
             guard seen.insert(summary.url).inserted else { return nil }
-            if let old = previous[summary.url] {
+            if let old = previous[canonical(summary.url)] {
                 return Chapter(id: old.id, title: summary.title, url: summary.url, content: old.content, isCached: old.isCached || summary.isCached)
             }
             var chapterID = summary.id
@@ -315,6 +363,18 @@ final class AppState: ObservableObject {
         remoteResults.removeAll { $0.id == book.id }
     }
 
+    func clearRemoteCache(bookID: UUID? = nil) {
+        cacheRevision += 1
+        for index in books.indices where books[index].sourceURL != nil && !books[index].isImported && (bookID == nil || books[index].id == bookID) {
+            var book = books[index]
+            ContentStore.shared.remove(bookID: book.id)
+            for i in book.chapters.indices { book.chapters[i].content = ""; book.chapters[i].isCached = false }
+            book.isDownloaded = false
+            books[index] = book
+        }
+        if bookID == nil { URLCache.shared.removeAllCachedResponses(); ComicCover.clearCache() }
+    }
+
     /// Loads a remote book's directory using the configured proxy.
     private func loadRemoteDetail(bookID: UUID) async throws {
         guard let book = books.first(where: { $0.id == bookID }),
@@ -327,8 +387,10 @@ final class AppState: ObservableObject {
 
     private func loadWenku8Book(bookID: UUID, aid: Int) async throws {
         guard let book = books.first(where: { $0.id == bookID }) else { return }
-        let bodies = try await Wenku8Catalog.downloadChapters(bookID: aid)
+        let version = cacheRevision
+        let bodies = try await Wenku8Catalog.downloadChapters(bookID: aid, proxy: proxy.base(.wenku8))
         try Task.checkCancellation()
+        guard version == cacheRevision else { throw CancellationError() }
         let summaries = bodies.enumerated().map { index, body in
             ChapterSummary(id: index, title: body.title,
                            url: URL(string: "wenku8://\(aid)/chapter/\(index)")!,
@@ -353,22 +415,8 @@ final class AppState: ObservableObject {
     /// Loads one chapter: first through the rule engine when applicable,
     /// falling back to the proxy catalog. Body is written to ContentStore.
     func loadChapter(bookID: UUID, chapterID: Int) async {
-        guard let book = books.first(where: { $0.id == bookID }),
-              let chapter = book.chapters.first(where: { $0.id == chapterID }),
-              let url = chapter.url else { return }
         do {
-            let content: String
-            if let ruleSource = ruleSources.first(where: { $0.name == book.sourceName }) {
-                content = try await RuleEngine(source: ruleSource).content(chapterURL: url)
-            } else {
-                let base = catalogBase(for: book)
-                content = try await RemoteCatalog(proxyBaseURL: base).content(for: ChapterSummary(id: chapter.id, title: chapter.title, url: url))
-            }
-            guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw URLError(.cannotDecodeContentData)
-            }
-            ContentStore.shared.save(content, bookID: bookID, chapterID: chapterID)
-            updateChapter(bookID: bookID, chapterID: chapterID, content: "", cached: true)
+            try await loadChapterOrThrow(bookID: bookID, chapterID: chapterID)
         } catch {
             searchError = "加载章节失败：\(error.localizedDescription)"
         }
@@ -412,9 +460,11 @@ final class AppState: ObservableObject {
         guard let book = books.first(where: { $0.id == bookID }),
               let chapter = book.chapters.first(where: { $0.id == chapterID }),
               let url = chapter.url else { return }
+        if url.scheme == "wenku8", let aid = url.host.flatMap(Int.init) { try await loadWenku8Book(bookID: bookID, aid: aid); return }
+        let version = cacheRevision
         let content: String
         if let ruleSource = ruleSources.first(where: { $0.name == book.sourceName }) {
-            content = try await RuleEngine(source: ruleSource).content(chapterURL: url)
+            content = try await RuleEngine(source: ruleSource, proxy: proxy).content(chapterURL: url)
         } else {
             let base = catalogBase(for: book)
             content = try await RemoteCatalog(proxyBaseURL: base).content(for: ChapterSummary(id: chapter.id, title: chapter.title, url: url))
@@ -422,6 +472,8 @@ final class AppState: ObservableObject {
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw URLError(.cannotDecodeContentData)
         }
+        try Task.checkCancellation()
+        guard version == cacheRevision, books.contains(where: { $0.id == bookID }) else { throw CancellationError() }
         ContentStore.shared.save(content, bookID: bookID, chapterID: chapterID)
         updateChapter(bookID: bookID, chapterID: chapterID, content: "", cached: true)
     }
@@ -436,6 +488,10 @@ final class AppState: ObservableObject {
 
     func cacheRemaining(bookID: UUID) async {
         guard let book = books.first(where: { $0.id == bookID }) else { return }
+        let version = cacheRevision
+        if let chapter = book.chapters.first(where: { !$0.isCached && $0.url?.scheme == "wenku8" }) {
+            await loadChapter(bookID: bookID, chapterID: chapter.id); return
+        }
         let pending = books.first(where: { $0.id == bookID })?.chapters.filter {
             !$0.isCached && $0.url != nil
         } ?? []
@@ -453,7 +509,7 @@ final class AppState: ObservableObject {
                 }
             }
             while active > 0 {
-                if Task.isCancelled || isCachingPaused { group.cancelAll(); return }
+                if Task.isCancelled || isCachingPaused || version != cacheRevision { group.cancelAll(); return }
                 await group.next()
                 active -= 1
                 if let chapter = iterator.next() {

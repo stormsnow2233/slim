@@ -12,7 +12,9 @@ enum JMService {
     }
 
     private static func payload(_ url: URL) async throws -> Any {
-        let data = try await ComicCatalog.data(url, referer: base, headers: headers)
+        let routes = ReaderNetwork.siteRoutes
+        let endpoint = routes.routed(url, site: .jm)
+        let data = try await ComicCatalog.data(endpoint, referer: routes.routed(base, site: .jm), headers: headers)
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               String(describing: envelope["code"] ?? "") == "200", let value = envelope["data"] else { throw ComicFailure("JM 接口未返回有效数据") }
         guard let text = value as? String else { return value }
@@ -89,7 +91,7 @@ enum JMService {
         let directory = await host.appendingPathComponent("media/photos/\(cid)", isDirectory: true)
         let urls = files.compactMap { ComicCatalog.webURL($0, base: directory) }
         guard !urls.isEmpty else { throw ComicFailure("JM 章节图片地址无效") }
-        return ComicPageList(images: urls, referer: base)
+        return ComicPageList(images: urls, referer: ReaderNetwork.siteRoutes.routed(base, site: .jm))
     }
 
     static func image(_ data: Data, url: URL) throws -> UIImage {

@@ -22,6 +22,8 @@ struct ContentView: View {
     @State private var didRequestNotifications = false
     @State private var selectedTab = HomeTab.shelf
     @State private var drawerOpen = false
+    @StateObject private var updates = IOSBuildUpdates()
+    @AppStorage("updates.automatic") private var automaticUpdates = true
     @AppStorage("comic.jm.enabled") private var jmEnabled = false
 
     var body: some View {
@@ -32,7 +34,7 @@ struct ContentView: View {
                     case .shelf: ShelfView(showingImporter: $showingImporter, exportDocument: $exportDocument, showingExporter: $showingExporter, browse: { selectedTab = $0 })
                     case .search: SearchView()
                     case .comics, .jm: ComicSearchView(jmOnly: selectedTab == .jm).id(selectedTab)
-                    case .settings: SettingsView()
+                    case .settings: SettingsView(updates: updates)
                     }
                 }.navigationTitle(selectedTab.title)
                     .toolbar { ToolbarItem(placement: .navigationBarLeading) {
@@ -66,6 +68,12 @@ struct ContentView: View {
         }
         .onChange(of: jmEnabled) { if !$0 && selectedTab == .jm { selectedTab = .comics } }
         .background(CloudflareSolverHost())
+        .task(id: automaticUpdates) {
+            if automaticUpdates { await updates.check(automatic: true) }
+        }
+        .alert("有新的 iOS 构建", isPresented: $updates.notify) {
+            if let url = updates.link { Link("查看构建", destination: url) }; Button("稍后", role: .cancel) {}
+        } message: { Text(updates.message) }
         .task {
             guard !didRequestNotifications else { return }
             didRequestNotifications = true
@@ -277,14 +285,14 @@ private struct SearchView: View {
                         Text("没找到「\(state.searched)」").font(.headline); Text(state.searchError ?? "换个关键词试试").foregroundStyle(.secondary)
                     } else {
                         ForEach(matches) { match in
-                            if let book = match.editions.first {
+                            if let book = match.editions.first(where: { Book.knownAuthor($0.author) != nil }) ?? match.editions.first {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Button { open(book) } label: {
                                         HStack(alignment: .top, spacing: 12) {
                                             NovelCover(book: book).frame(width: 68)
                                             VStack(alignment: .leading, spacing: 5) {
                                                 Text(book.title).font(.headline).lineLimit(2)
-                                                Text(book.author).font(.subheadline).foregroundStyle(.secondary)
+                                                Text("作者：\(Book.knownAuthor(book.author) ?? "书源未提供")").font(.subheadline).foregroundStyle(.secondary)
                                                 if !book.intro.isEmpty { Text(book.intro).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                                             }; Spacer(minLength: 0)
                                         }.contentShape(Rectangle())
@@ -292,6 +300,11 @@ private struct SearchView: View {
                                     ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(match.editions) { edition in
                                         Button(edition.sourceName.isEmpty ? "本地书架" : edition.sourceName) { open(edition) }.font(.caption).buttonStyle(.bordered)
                                     } } }.padding(.leading, 80)
+                                }.task(id: match.editions.map(\.id)) {
+                                    for edition in match.editions where Book.knownAuthor(edition.author) == nil {
+                                        guard !Task.isCancelled, !state.remoteResults.contains(where: { candidate in match.editions.contains(where: { $0.id == candidate.id }) && Book.knownAuthor(candidate.author) != nil }) else { break }
+                                        await state.fillSearchAuthor(edition)
+                                    }
                                 }
                                 Divider()
                             }
@@ -361,26 +374,12 @@ private struct AddRuleSourceRow: View {
     }
 }
 
-private struct SettingsView: View {
+struct SourceManagementView: View {
     @EnvironmentObject private var state: AppState
-    @AppStorage("comic.jm.enabled") private var jmEnabled = false
-    @State private var tapCount = 0
-    @State private var lastTap = Date.distantPast
 
     var body: some View {
             Form {
-                Section("外观") {
-                    Text("采用 iOS 原生界面，并跟随系统明暗模式。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Section("书源代理") {
-                    TextField("自定义代理地址（可选）", text: $state.proxy.customBaseURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Text("Wenku8：\(state.proxy.wenku8BaseURL.host ?? "未配置")")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Section("电子书") { Toggle("Z-Library", isOn: $state.zlibEnabled) }
                 Section("自定义书源") {
                     ForEach(state.sources) { source in
                         HStack {
@@ -422,23 +421,6 @@ private struct SettingsView: View {
                     }
                     AddRuleSourceRow()
                 }
-                Section("关于") {
-                    Button {
-                        guard !jmEnabled else { return }
-                        let now = Date()
-                        tapCount = now.timeIntervalSince(lastTap) < 2.5 ? tapCount + 1 : 1
-                        lastTap = now
-                        if tapCount == 10 { jmEnabled = true; tapCount = 0 }
-                    } label: { LabeledContent("应用", value: "拾卷 iOS") }
-                    if jmEnabled {
-                        Toggle("JM源", isOn: $jmEnabled)
-                    } else if tapCount >= 5 {
-                        Text("再点 \(10 - tapCount) 次开启漫画入口").font(.caption)
-                    }
-                    LabeledContent("版本", value: "0.2.0")
-                    Text("支持 TXT/PDF/EPUB 导入、规则书源、小说阅读与漫画翻页。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
+            }.navigationTitle("书源管理")
     }
 }

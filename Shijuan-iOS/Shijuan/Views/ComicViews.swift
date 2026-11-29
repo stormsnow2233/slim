@@ -319,14 +319,11 @@ private struct ComicPagedReader: View {
                         } else {
                             Group {
                                 if let image = window.images[index] {
-                                    ScrollView(.vertical) {
-                                        Image(uiImage: image).resizable().scaledToFit().frame(width: bounds.size.width)
-                                            .frame(minHeight: bounds.size.height)
-                                    }
+                                     ZoomPage(image: image, tap: tap)
                                 } else { ProgressView() }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                                 .simultaneousGesture(SpatialTapGesture().onEnded { event in
-                                    if index == page { tap(event.location.x / max(1, bounds.size.width)) }
+                                    if index == page && window.images[index] == nil { tap(event.location.x / max(1, bounds.size.width)) }
                                 })
                         }
                     }.tag(index)
@@ -337,6 +334,29 @@ private struct ComicPagedReader: View {
         .onChange(of: page) { window.move(to: $0, pages: pages, jm: jm) }
         .onDisappear { window.clear() }
     }
+}
+
+private struct ZoomPage: UIViewRepresentable {
+    let image: UIImage
+    let tap: (CGFloat) -> Void
+    @AppStorage("comic.reader.zoom") private var zoom = true
+    init(image: UIImage, tap: @escaping (CGFloat) -> Void) { self.image = image; self.tap = tap }
+    final class Coordinator: NSObject {
+        var tap: (CGFloat) -> Void
+        init(_ tap: @escaping (CGFloat) -> Void) { self.tap = tap }
+        @objc func tapped(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view as? UIScrollView else { return }
+            tap((gesture.location(in: view).x - view.bounds.minX) / max(1, view.bounds.width))
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(tap) }
+    func makeUIView(context: Context) -> ComicZoomImage {
+        let view = ComicZoomImage(); view.fillWidth = true
+        let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        for case let double as UITapGestureRecognizer in view.gestureRecognizers ?? [] where double.numberOfTapsRequired == 2 { single.require(toFail: double) }
+        view.addGestureRecognizer(single); return view
+    }
+    func updateUIView(_ view: ComicZoomImage, context: Context) { context.coordinator.tap = tap; view.image = image; view.zoomEnabled = zoom }
 }
 
 @MainActor private final class PageWindow: ObservableObject {

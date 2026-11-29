@@ -1,7 +1,31 @@
 import Foundation
 
+private final class FixtureProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let html: String
+        switch (url.host, url.path) {
+        case ("esj.example", "/list/"):
+            html = "<div class='card-body'><h5 class='card-title'><a href='/detail/1.html'>样书</a></h5></div>"
+        case ("esj.example", "/detail/1.html"):
+            html = "<h2>样书</h2><ul class='book-detail'><li>类型: 原创</li><li><strong>作者:</strong> <a>Starstreak</a></li></ul><div id='chapterList'><a href='https://www.esjzone.one/forum/1/2.html'>第一章</a></div>"
+        case ("esj.example", "/forum/1/2.html"):
+            html = "<div class='forum-content'><p>样例正文</p></div>"
+        case ("www.biqugese.com", "/search/result.html"):
+            html = "<ul class='librarylist'><li><a class='novelname' href='/book/1'>样书</a><div class='info'><a href='/author/1'>在线作者</a></div></li></ul>"
+        default: client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(html.utf8)); client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 @main struct NovelRegression {
-    static func main() throws {
+    static func main() async throws {
         let dom = MiniHTML.parse("<article><p>第一段</p><p>第二段<br>换行</p></article>")
         let fragment = RuleEngine.evaluate(expression: "article@html", on: dom, base: nil)
         precondition(NovelText.plain(fragment) == "第一段\n第二段\n换行")
@@ -27,6 +51,36 @@ import Foundation
         let reopened = try JSONDecoder().decode(Book.self, from: JSONEncoder().encode(book))
         precondition(!reopened.onShelf && reopened.id == uuid && reopened.currentChapterID == 36)
         precondition(NovelText.plain(reopened.chapters[0].content) == body)
+        let oldProxy = Data(#"{"wenku8BaseURL":"https://wenku8-proxy.pages.dev","customBaseURL":"https://catalog.example/api"}"#.utf8)
+        var proxy = try JSONDecoder().decode(ProxyConfiguration.self, from: oldProxy)
+        proxy.migrateDeprecatedDefaults()
+        for site in SiteProxy.allCases { precondition(proxy.base(site) == site.standard) }
+        proxy.setBase(URL(string: "https://esj.example")!, for: .esjzone)
+        let restored = try JSONDecoder().decode(ProxyConfiguration.self, from: JSONEncoder().encode(proxy))
+        precondition(restored.customBaseURL == "https://catalog.example/api" && restored.base(.esjzone).host == "esj.example")
+        for site in [SiteProxy.wenku8, .zlib, .jm] { precondition(restored.base(site) == site.standard) }
+        let oldURL = URL(string: "https://esj-proxy.pages.dev/forum/1/2.html?q=%2B#page")!
+        precondition(restored.routed(oldURL, site: .esjzone).absoluteString == "https://esj.example/forum/1/2.html?q=%2B#page")
+
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [FixtureProtocol.self]
+        let session = URLSession(configuration: config)
+        let rules = try JSONDecoder().decode([RuleSource].self, from: Data(contentsOf: URL(fileURLWithPath: "Shijuan/Resources/builtin_rules.json")))
+        let esj = RuleEngine(source: rules.first { $0.id == "esjzone" }!, proxy: restored, session: session)
+        let cards = try await esj.search(keyword: "样书")
+        precondition(cards.count == 1 && Book.knownAuthor(cards[0].author) == nil && cards[0].url.host == "www.esjzone.one")
+        let writer = try await esj.detailAuthor(at: cards[0].url)
+        let info = try await esj.detail(bookURL: cards[0].url)
+        precondition(writer == "Starstreak" && info.author == writer && info.chapters.count == 1)
+        let chapter = try await esj.content(chapterURL: info.chapters[0].url)
+        precondition(chapter == "样例正文")
+        let other = RuleEngine(source: rules.first { $0.id == "biqugese" }!, proxy: restored, session: session)
+        let rows = try await other.search(keyword: "样书")
+        precondition(rows.count == 1 && rows[0].author == "在线作者" && rows[0].title == cards[0].title)
+        book.author = "未知作者"; book.fillSearchMetadata(from: rows[0]); book.fillSearchMetadata(from: cards[0])
+        precondition(book.author == "在线作者" && book.id == uuid && book.chapters[0].isCached && book.currentChapterID == 36)
+        let custom = try JSONDecoder().decode(RemoteBook.self, from: Data(#"{"title":"书","author":"未知作者","writers":[],"authors":["甲","乙"],"url":"/1"}"#.utf8))
+        precondition(custom.author == "甲、乙")
+        print("Passed: online card author, ESJ detail author, proxied directory and content, proxy migration/isolation/round trip, later and missing authors")
         print("Passed: rule HTML, escaped proxy and legacy bodies, literal text, title merge, bookshelf and progress round trip")
     }
 }

@@ -209,7 +209,7 @@
   {
     "id": "esjzone",
     "name": "ESJ Zone",
-    "base": "https://esj-proxy.pages.dev",
+    "base": "https://www.esjzone.one",
     "mirrors": [
       "https://www.esjzone.one",
       "https://esjzone.net",
@@ -229,7 +229,7 @@
     },
     "detail": {
       "title": "h2@text",
-      "author": ".book-detail li:contains(作者)@text##作者：## || .book-detail li:nth-child(1)@text##作者：## || .book-detail li@text",
+      "author": ".book-detail li:contains(作者) a@text || .book-detail li:contains(作者)@text",
       "intro": ".description@text",
       "cover": ".product-gallery img@src || .book-detail img@src"
     },

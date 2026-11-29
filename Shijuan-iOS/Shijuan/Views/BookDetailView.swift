@@ -24,13 +24,15 @@ struct BookDetailView: View {
                             NovelCover(book: book).frame(width: 108)
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(book.title).font(.title3.bold())
-                                Text(book.author).foregroundStyle(.secondary)
+                                Text("作者：\(Book.knownAuthor(book.author) ?? "书源未提供")").foregroundStyle(.secondary)
                                 if !book.sourceName.isEmpty { Text(book.sourceName).font(.caption).foregroundStyle(Color.accentColor) }
                                 let active = book.chapters.first { $0.id == book.currentChapterID }
-                                Button { if let chapter = active ?? book.chapters.first { read(chapter) } } label: {
+                                if book.sourceName == SiteProxy.zlib.name, let url = book.sourceURL {
+                                    Link("打开书籍页面", destination: state.proxy.routed(url, site: .zlib)).buttonStyle(.borderedProminent)
+                                } else { Button { if let chapter = active ?? book.chapters.first { read(chapter) } } label: {
                                     Label(active.map { "继续阅读 · " + $0.title } ?? (isLoadingDetail ? "加载中…" : "开始阅读"), systemImage: "book.fill").lineLimit(2)
                                 }
-                                .buttonStyle(.borderedProminent).disabled(book.chapters.isEmpty)
+                                .buttonStyle(.borderedProminent).disabled(book.chapters.isEmpty) }
                             }
                         }
                         if !book.intro.isEmpty {
@@ -43,8 +45,10 @@ struct BookDetailView: View {
                                     Label(book.onShelf ? "已在书架" : "加入书架", systemImage: book.onShelf ? "bookmark.fill" : "bookmark")
                                 }
                             }
-                            Button("目录") { directory = true }.disabled(book.chapters.isEmpty)
-                            Button(descending ? "倒序" : "正序") { descending.toggle() }
+                            if book.sourceName != SiteProxy.zlib.name {
+                                Button("目录") { directory = true }.disabled(book.chapters.isEmpty)
+                                Button(descending ? "倒序" : "正序") { descending.toggle() }
+                            }
                             Spacer(); if let last = book.chapters.last { Button("看最新") { read(last) } }
                         }.font(.subheadline)
                         if book.sourceURL != nil && !book.chapters.isEmpty {
@@ -56,9 +60,9 @@ struct BookDetailView: View {
                                 else if !book.isDownloaded { Button("整本缓存") { cacheRemaining() } }
                             }.font(.subheadline).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                         }
-                        Text("目录 · \(book.chapters.count) 章").font(.headline)
+                        if book.sourceName != SiteProxy.zlib.name { Text("目录 · \(book.chapters.count) 章").font(.headline) }
                         if isLoadingDetail { ProgressView("正在加载目录…") }
-                        else if book.chapters.isEmpty, book.sourceURL != nil {
+                        else if book.chapters.isEmpty, book.sourceURL != nil, book.sourceName != SiteProxy.zlib.name {
                             Text(detailError ?? "书源没有返回章节").font(.subheadline).foregroundStyle(.secondary)
                             Button("重新加载目录") { Task { await loadDetail() } }
                         }
@@ -83,7 +87,7 @@ struct BookDetailView: View {
                 .navigationTitle("详情")
                 .navigationBarTitleDisplayMode(.inline)
                 .task(id: book.id) {
-                    if book.sourceURL != nil && (book.chapters.isEmpty || book.title == "未命名") { await loadDetail() }
+                    if book.sourceName != SiteProxy.zlib.name && book.sourceURL != nil && (book.chapters.isEmpty || book.title == "未命名") { await loadDetail() }
                 }
             } else {
                 Text("书籍不存在").foregroundStyle(.secondary)

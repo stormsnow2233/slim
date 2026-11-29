@@ -5,10 +5,12 @@ struct ReaderView: View {
     let bookID: UUID
     @State private var chapterID: Int
     @EnvironmentObject private var state: AppState
-    @AppStorage("reader.fontSize") private var fontSize: Double = 18
-    @AppStorage("reader.lineSpacing") private var lineSpacing: Double = 8
+    @AppStorage("reader.fontSize") private var fontSize: Double = 19
+    @AppStorage("reader.lineHeight") private var lineHeight: Double = 1.75
+    private var lineSpacing: Double { max(0, fontSize * lineHeight - UIFont.systemFont(ofSize: fontSize).lineHeight) }
     @AppStorage("reader.theme") private var readerTheme = 0
     @AppStorage("reader.showProgress") private var showProgress = false
+    @AppStorage("reader.paged") private var paged = true
     @State private var showSettings = false
     @State private var controls = true
     @State private var showDirectory = false
@@ -31,7 +33,10 @@ struct ReaderView: View {
 
     var body: some View {
         GeometryReader { bounds in
-          ScrollView {
+          if paged && !loading && !bodyText.isEmpty {
+              NovelPageView(text: (chapter?.title ?? "") + "\n\n" + bodyText, size: bounds.size, font: fontSize, spacing: lineSpacing,
+                            color: readerForeground, toggle: { controls.toggle() }, boundary: switchChapter).id(chapterID)
+          } else { ScrollView {
             if loading { ProgressView("正在加载正文…").padding() }
             else if bodyText.isEmpty {
                 Text("本章暂无正文。").foregroundStyle(readerForeground).padding()
@@ -52,7 +57,7 @@ struct ReaderView: View {
                 if fraction < 0.28 { switchChapter(-1) }
                 else if fraction > 0.72 { switchChapter(1) }
                 else { controls.toggle() }
-            })
+            }) }
         }
         .background(readerBackground.ignoresSafeArea())
         .task(id: "\(bookID.uuidString)-\(chapterID)-\(retry)") {
@@ -96,15 +101,12 @@ struct ReaderView: View {
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 Form {
-                    Text("字号 \(Int(fontSize))")
-                    Slider(value: $fontSize, in: 14...28, step: 1) { Text("字号") }
-                    Text("行距 \(Int(lineSpacing))")
-                    Slider(value: $lineSpacing, in: 0...20, step: 1) { Text("行距") }
+                    NovelPreferences()
                     Picker("背景", selection: $readerTheme) {
                         Text("系统").tag(0); Text("护眼").tag(1); Text("夜间").tag(2)
                     }
                     Toggle("显示阅读进度", isOn: $showProgress)
-                    Button("恢复默认") { fontSize = 18; lineSpacing = 8; readerTheme = 0 }
+                    Button("恢复默认") { fontSize = 19; lineHeight = 1.75; paged = true; readerTheme = 0 }
                 }.navigationTitle("阅读设置")
                     .toolbar { Button("完成") { showSettings = false } }
             }
@@ -125,4 +127,60 @@ struct ReaderView: View {
         updated.lastReadAt = Date()
         state.updateBook(updated)
     }
+}
+
+private struct NovelPageView: View {
+    let text: String
+    let size: CGSize
+    let font: Double
+    let spacing: Double
+    let color: Color
+    let toggle: () -> Void
+    let boundary: (Int) -> Void
+    @State private var page = 0
+    @State private var ranges: [NSRange] = []
+
+    var body: some View {
+        TabView(selection: $page) {
+            ForEach(ranges.indices, id: \.self) { i in
+                PageText(text: (text as NSString).substring(with: ranges[i]), font: font, spacing: spacing, color: color)
+                    .padding(.horizontal, 22).padding(.vertical, 12).contentShape(Rectangle())
+                    .simultaneousGesture(SpatialTapGesture().onEnded { event in
+                        let x = event.location.x / max(1, size.width)
+                        if x >= 0.28 && x <= 0.72 { toggle(); return }
+                        let delta = x < 0.28 ? -1 : 1
+                        if ranges.indices.contains(page + delta) { page += delta } else { boundary(delta) }
+                    }).tag(i)
+            }
+        }.tabViewStyle(.page(indexDisplayMode: .never))
+        .task(id: "\(size)-\(font)-\(spacing)-\(text.hashValue)") {
+            let available = CGSize(width: size.width - 44, height: size.height - 24)
+            guard available.width > 0, available.height > font * 2 else { return }
+            let storage = NSTextStorage(attributedString: PageText.attributed(text, font, spacing, color))
+            let layout = NSLayoutManager(); storage.addLayoutManager(layout)
+            let anchor = ranges.indices.contains(page) ? ranges[page].location : 0
+            var chunks: [NSRange] = []; var end = 0
+            while end < storage.length {
+                let box = NSTextContainer(size: available); box.lineFragmentPadding = 0; layout.addTextContainer(box)
+                let range = layout.characterRange(forGlyphRange: layout.glyphRange(for: box), actualGlyphRange: nil)
+                guard NSMaxRange(range) > end else { break }
+                chunks.append(range); end = NSMaxRange(range)
+            }
+            ranges = chunks; page = chunks.firstIndex { NSLocationInRange(anchor, $0) } ?? 0
+        }
+    }
+}
+
+private struct PageText: UIViewRepresentable {
+    let text: String; let font: Double; let spacing: Double; let color: Color
+    static func attributed(_ text: String, _ font: Double, _ spacing: Double, _ color: Color) -> NSAttributedString {
+        let style = NSMutableParagraphStyle(); style.lineSpacing = spacing
+        return NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: font), .paragraphStyle: style, .foregroundColor: UIColor(color)])
+    }
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView(); view.isEditable = false; view.isScrollEnabled = false
+        view.backgroundColor = .clear; view.textContainerInset = .zero; view.textContainer.lineFragmentPadding = 0
+        return view
+    }
+    func updateUIView(_ view: UITextView, context: Context) { view.attributedText = Self.attributed(text, font, spacing, color) }
 }

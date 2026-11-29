@@ -7,6 +7,8 @@ import Foundation
 struct RuleEngine {
     let source: RuleSource
     var timeout: TimeInterval = 15
+    var proxy = ProxyConfiguration()
+    var session = ReaderNetwork.session
 
     private static let userAgents = [
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
@@ -21,7 +23,7 @@ struct RuleEngine {
         }
         req.timeoutInterval = timeout
         req.setValue(Self.userAgents[0], forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
@@ -36,7 +38,9 @@ struct RuleEngine {
                 return decoded
             }
         }
-        return String(decoding: data, as: UTF8.self)
+        if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
+        let gb = CFStringConvertIANACharSetNameToEncoding("GB18030" as CFString)
+        return String(data: data, encoding: .init(rawValue: CFStringConvertEncodingToNSStringEncoding(gb))) ?? String(decoding: data, as: UTF8.self)
     }
 
     private func resolve(_ raw: String, relativeTo base: URL) -> URL? {
@@ -51,6 +55,13 @@ struct RuleEngine {
     /// Evaluates an expression like `.booklist a@href##/ads/##` against a node tree.
     static func evaluate(expression: String, on node: MiniHTMLNode, base: URL?) -> String {
         let expr = expression.trimmingCharacters(in: .whitespaces)
+        if expr.contains("||") {
+            for alternative in splitAlternatives(expr) {
+                let value = evaluate(expression: alternative, on: node, base: base)
+                if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return value }
+            }
+            return ""
+        }
         // ##regex##replacement rewrite
         if let range = expr.range(of: "##") {
             let head = String(expr[..<range.lowerBound])
@@ -176,9 +187,12 @@ struct RuleEngine {
         let body = rule.method == "POST" && !bodyTemplate.isEmpty ? Data(bodyTemplate.utf8) : nil
         var attemptedURLs = Set<String>()
         var lastError: Error?
-        for base in bases {
+        let site = SiteProxy(rawValue: source.id)
+        let routes = site.map { [proxy.base($0)] + bases.filter { $0.host != "esj-proxy.pages.dev" } } ?? bases
+        for route in routes {
             try Task.checkCancellation()
-            guard let url = resolve(templated, relativeTo: base) else { throw RuleEngineError.badURL }
+            let base = site.map { proxy.canonical(route, site: $0) } ?? route
+            guard let url = resolve(templated, relativeTo: route) else { throw RuleEngineError.badURL }
             guard attemptedURLs.insert(url.absoluteString).inserted else { continue }
             do {
                 let response = try await request(url, method: rule.method, body: body)
@@ -192,11 +206,11 @@ struct RuleEngine {
                         let title = Self.evaluate(expression: rule.fields["title"] ?? "@text", on: row, base: base)
                         let rawURL = Self.evaluate(expression: rule.fields["url"] ?? "a@href", on: row, base: base)
                         guard let bookURL = resolve(rawURL, relativeTo: base), !title.isEmpty else { return nil }
-                        let author = rule.fields["author"].map { Self.evaluate(expression: $0, on: row, base: base) } ?? ""
+                        let author = Self.author(on: row, rule: rule.fields["author"], base: base)
                         let intro = rule.fields["intro"].map { Self.evaluate(expression: $0, on: row, base: base) } ?? ""
                         let coverRaw = rule.fields["cover"].map { Self.evaluate(expression: $0, on: row, base: base) } ?? ""
                         return RemoteBook(title: title, author: author.isEmpty ? "未知作者" : author,
-                                          url: bookURL, sourceName: source.name,
+                                          url: site.map { proxy.canonical(bookURL, site: $0) } ?? bookURL, sourceName: source.name,
                                           coverURL: coverRaw.isEmpty ? nil : resolve(coverRaw, relativeTo: base),
                                           intro: intro)
                     }
@@ -243,14 +257,34 @@ struct RuleEngine {
         }
     }
 
+    static func author(on node: MiniHTMLNode, rule: String?, base: URL) -> String {
+        let fallbacks = ["meta[property='og:novel:author']@content", "meta[name='author']@content", "[itemprop=author]@text", "a[rel=author]@text", ".author@text", "a[href*='/author/']@text"]
+        for expr in [rule].compactMap({ $0 }) + fallbacks {
+            if let name = Book.knownAuthor(evaluate(expression: expr, on: node, base: base)) { return name }
+        }
+        return ""
+    }
+
+    private func pageHTML(_ url: URL) async throws -> String {
+        guard let site = SiteProxy(rawValue: source.id) else { return try await request(url) }
+        let routed = proxy.routed(url, site: site)
+        do { return try await request(routed) }
+        catch { try Task.checkCancellation(); let original = proxy.canonical(url, site: site); guard original != routed else { throw error }; return try await request(original) }
+    }
+
+    func detailAuthor(at url: URL) async throws -> String {
+        let dom = MiniHTML.parse(try await pageHTML(url))
+        return Self.author(on: dom, rule: source.detail?.author, base: url)
+    }
+
     func detail(bookURL: URL) async throws -> RemoteDetail {
-        let base = bookURL
-        let html = try await request(bookURL)
+        let base = SiteProxy(rawValue: source.id).map { proxy.canonical(bookURL, site: $0) } ?? bookURL
+        let html = try await pageHTML(bookURL)
         let dom = MiniHTML.parse(html)
         let rule = source.detail ?? RuleDetail()
         let title = rule.title.isEmpty ? dom.first("h1")?.allText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             : Self.evaluate(expression: rule.title, on: dom, base: base)
-        let author = rule.author.isEmpty ? "" : Self.evaluate(expression: rule.author, on: dom, base: base)
+        let author = Self.author(on: dom, rule: rule.author, base: base)
         let intro = rule.intro.isEmpty ? "" : Self.evaluate(expression: rule.intro, on: dom, base: base)
         let coverRaw = rule.cover.isEmpty ? "" : Self.evaluate(expression: rule.cover, on: dom, base: base)
         let coverURL = coverRaw.isEmpty ? nil : resolve(coverRaw, relativeTo: bookURL)
@@ -266,7 +300,8 @@ struct RuleEngine {
 
     private func toc(from dom: MiniHTMLNode, base: URL, pageURL: URL) async throws -> [ChapterSummary] {
         guard let rule = source.toc else { return [] }
-        var rows = dom.select(rule.list)
+        let selector = rule.list.replacingOccurrences(of: "||", with: ",")
+        var rows = dom.select(selector)
         // Follow toc pagination links up to 10 pages when the rule declares `nextPage`.
         if let nextPageExpr = (try? JSONDecoder().decode(RuleTocNext.self, from: Data()))?.nextPage {
             _ = nextPageExpr // placeholder; pagination handled below via attribute scan
@@ -281,9 +316,9 @@ struct RuleEngine {
         }
         var page = 0
         while page < 10, let url = nextURL {
-            let html = try await request(url)
+            let html = try await pageHTML(url)
             let nextDom = MiniHTML.parse(html)
-            rows += nextDom.select(rule.list)
+            rows += nextDom.select(selector)
             nextURL = nextDom.select("a").first(where: {
                 let text = $0.allText.trimmingCharacters(in: .whitespaces)
                 return text == "下一页" || text == "下页" || text == "下一頁"
@@ -295,8 +330,9 @@ struct RuleEngine {
         for row in rows {
             let name = Self.evaluate(expression: rule.name, on: row, base: base)
             let rawURL = Self.evaluate(expression: rule.url, on: row, base: base)
-            guard let chapterURL = resolve(rawURL, relativeTo: base), !name.isEmpty,
-                  seen.insert(chapterURL.absoluteString).inserted else { continue }
+            guard let url = resolve(rawURL, relativeTo: base), !name.isEmpty else { continue }
+            let chapterURL = SiteProxy(rawValue: source.id).map { proxy.canonical(url, site: $0) } ?? url
+            guard seen.insert(chapterURL.absoluteString).inserted else { continue }
             chapters.append(ChapterSummary(id: chapters.count, title: name, url: chapterURL))
         }
         return chapters
@@ -305,7 +341,7 @@ struct RuleEngine {
     func content(chapterURL: URL) async throws -> String {
         let base = chapterURL
         let rule = source.content
-        let html = try await request(chapterURL)
+        let html = try await pageHTML(chapterURL)
         var text: String
         if let rule, !rule.body.isEmpty {
             let dom = MiniHTML.parse(html)
