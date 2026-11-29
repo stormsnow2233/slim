@@ -34,15 +34,18 @@ enum JMService {
         return text.range(of: #"^[0-9]{1,12}$"#, options: .regularExpression) == nil ? nil : text
     }
 
-    private static func item(_ row: [String: Any]) throws -> ComicItem? {
+    private static func item(_ row: [String: Any], host: URL) throws -> ComicItem? {
         guard let aid = id(row["id"]), let name = row["name"] as? String, !name.isEmpty else { return nil }
-        return try ComicItem(title: name, url: endpoint("/album", [.init(name: "id", value: aid)]), source: .jm)
+        return try ComicItem(title: name, url: endpoint("/album", [.init(name: "id", value: aid)]), source: .jm,
+                             coverURL: host.appendingPathComponent("media/albums/\(aid)_3x4.jpg"),
+                             author: (row["author"] as? [String])?.joined(separator: "、") ?? row["author"] as? String,
+                             summary: row["description"] as? String)
     }
 
     static func list(_ keyword: String) async throws -> [ComicItem] {
         func album(_ aid: String) async throws -> [ComicItem] {
             let row = try await payload(endpoint("/album", [.init(name: "id", value: aid)])) as? [String: Any] ?? [:]
-            return try item(row).map { [$0] } ?? []
+            return try await item(row, host: imageHost()).map { [$0] } ?? []
         }
         let number = keyword.replacingOccurrences(of: #"^(?i:JM)\s*[-:]?\s*"#, with: "", options: .regularExpression)
         if let aid = id(number) { return try await album(aid) }
@@ -51,12 +54,13 @@ enum JMService {
         let value = try await payload(endpoint(keyword.isEmpty ? "/categories/filter" : "/search", query))
         let object = value as? [String: Any]
         let rows = value as? [[String: Any]] ?? object?["content"] as? [[String: Any]] ?? []
-        let items = try rows.compactMap(item)
+        let host = await imageHost()
+        let items = try rows.compactMap { try item($0, host: host) }
         if items.isEmpty, let aid = id(object?["redirect_aid"]), aid != "0" { return try await album(aid) }
         return items
     }
 
-    static func chapters(_ comic: ComicItem) async throws -> [ComicEpisode] {
+    static func detail(_ comic: ComicItem) async throws -> ComicDetail {
         guard let row = try await payload(comic.url) as? [String: Any], let aid = id(row["id"]) else { throw ComicFailure("JM 作品没有目录") }
         let series = row["series"] as? [[String: Any]] ?? []
         let episodes = try series.enumerated().compactMap { index, part -> ComicEpisode? in
@@ -64,8 +68,12 @@ enum JMService {
             let name = part["name"] as? String ?? ""
             return try ComicEpisode(title: name.isEmpty ? "第 \(index + 1) 话" : name, url: endpoint("/chapter", [.init(name: "id", value: cid)]))
         }
-        if !episodes.isEmpty { return episodes }
-        return try [ComicEpisode(title: comic.title, url: endpoint("/chapter", [.init(name: "id", value: aid)]))]
+        var full = comic
+        full.summary = row["description"] as? String ?? full.summary
+        full.author = (row["author"] as? [String])?.joined(separator: "、") ?? full.author
+        if full.coverURL == nil { full.coverURL = await imageHost().appendingPathComponent("media/albums/\(aid)_3x4.jpg") }
+        if !episodes.isEmpty { return ComicDetail(comic: full, chapters: episodes) }
+        return try ComicDetail(comic: full, chapters: [ComicEpisode(title: comic.title, url: endpoint("/chapter", [.init(name: "id", value: aid)]))])
     }
 
     private static func imageHost() async -> URL {

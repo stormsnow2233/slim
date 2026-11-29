@@ -25,43 +25,17 @@ struct ContentView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             ShelfView(showingImporter: $showingImporter, importError: $importError, exportDocument: $exportDocument, showingExporter: $showingExporter)
+                .tabItem { HomeTab.shelf.label }
                 .tag(HomeTab.shelf)
             SearchView()
+                .tabItem { HomeTab.search.label }
                 .tag(HomeTab.search)
             ComicSearchView()
+                .tabItem { HomeTab.comics.label }
                 .tag(HomeTab.comics)
             SettingsView()
+                .tabItem { HomeTab.settings.label }
                 .tag(HomeTab.settings)
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(HomeTab.allCases) { tab in
-                    Button {
-                        guard selectedTab != tab else { return }
-                        var transaction = Transaction()
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) { selectedTab = tab }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 18, weight: selectedTab == tab ? .semibold : .regular))
-                            Text(tab.title)
-                                .font(.system(size: 10, weight: selectedTab == tab ? .semibold : .regular))
-                        }
-                        .foregroundStyle(selectedTab == tab ? Color.accentColor : Color.secondary)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(tab.title)
-                    .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
-                }
-            }
-            .padding(.top, 8)
-            .padding(.bottom, 5)
-            .background(.regularMaterial)
-            .overlay(alignment: .top) { Divider() }
         }
         .background(CloudflareSolverHost())
         .task {
@@ -85,6 +59,7 @@ private enum HomeTab: String, CaseIterable, Identifiable {
     case shelf, search, comics, settings
 
     var id: Self { self }
+    var label: some View { Label(title, systemImage: icon) }
     var title: String {
         switch self {
         case .shelf: return "书架"

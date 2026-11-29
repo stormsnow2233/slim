@@ -6,7 +6,7 @@
 
 当前已实现的 iOS16 功能：
 
-- 书架、搜索、设置三栏导航
+- 书架、搜索、漫画、设置底部导航
 - 经典 / MiuiX 风格主题切换
 - 本地书架与 UserDefaults 持久化
 - TXT、PDF、EPUB 导入；TXT 导出
@@ -15,9 +15,10 @@
 - HTML/JSON/纯文本正文兼容与清洗
 - 阅读字号、行距、夜间背景和进度保存
 - 章节缓存、后台 BGProcessingTask 调度及通知
-- 漫画柜、包子漫画、动漫屋、漫画人、极速漫画：源内搜索、章节目录与原生图片阅读，支持左右翻页、长图纵向滚动和页码续读；保留源站浏览入口
-- 「漫画 → 我的源」可导入拾卷格式的漫画规则 JSON：沿用 `search` 和 `toc`，用 `content.images` 指定图片选择器与属性（如 `.reader img@data-src`）
-- JM 独立入口沿用 Android 的开启方式：在「设置 → 关于」连续点十次应用名称，返回漫画页即可按关键词或 JM 编号搜索；阅读时按原图条带还原
+- 漫画页直接显示多源三列封面、继续看和聚合搜索，可按来源筛选。点击作品查看简介、目录和首话试读缩略图。
+- 漫画阅读默认整话上下滚动，也可切换到左右翻页；点击底部页码可看整话缩略图、跳页，退出后按页续读。
+- 「漫画 → 右上角 ··· → 导入漫画源」支持拾卷格式的规则 JSON：沿用 `search` 和 `toc`，用 `content.images` 指定图片选择器与属性（如 `.reader img@data-src`）。
+- JM 独立入口沿用 Android 的开启方式：在「设置 → 关于」连续点十次应用名称，再到「漫画 → 全部来源 → JM源」按关键词或 JM 编号搜索。
 - 规则书源引擎 MVP（RuleSource/MiniHTML/RuleEngine，JSON 导入、启停）
 - 文件化章节正文存储（Application Support/ChapterContents）与缓存暂停/恢复
 - Cloudflare 清算（最小实现）：403/503 时隐形 WKWebView 解算并注入 cookies

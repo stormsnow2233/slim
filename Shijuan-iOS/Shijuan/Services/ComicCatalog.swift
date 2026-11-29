@@ -39,8 +39,17 @@ enum ComicSourceEntry: Hashable, Identifiable, Codable {
 struct ComicItem: Identifiable, Codable, Hashable {
     let title: String
     let url: URL
-    let source: ComicSourceEntry
+    var source: ComicSourceEntry
+    var coverURL: URL?
+    var author: String?
+    var summary: String?
+    var latest: String?
     var id: URL { url }
+}
+
+struct ComicDetail {
+    let comic: ComicItem
+    let chapters: [ComicEpisode]
 }
 
 struct ComicEpisode: Identifiable, Hashable {
@@ -61,6 +70,24 @@ struct ComicFailure: LocalizedError {
 }
 
 enum ComicCatalog {
+    // Interleave each source's own ranking so one large catalog does not fill the entire feed.
+    static func merge(_ lists: [[ComicItem]], keyword: String) -> [ComicItem] {
+        var items: [ComicItem] = [], seen = Set<String>(), urls = Set<URL>()
+        for i in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where list.indices.contains(i) {
+                let item = list[i]
+                let title = item.title.lowercased().filter { !$0.isWhitespace && !$0.isPunctuation }
+                let author = item.author?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                let key = title + "|" + (author.isEmpty ? item.url.path.lowercased() : author)
+                guard !seen.contains(key), urls.insert(item.url).inserted else { continue }
+                seen.insert(key); items.append(item)
+            }
+        }
+        guard !keyword.isEmpty else { return items }
+        let exact = items.filter { $0.title.caseInsensitiveCompare(keyword) == .orderedSame }
+        return exact + items.filter { $0.title.caseInsensitiveCompare(keyword) != .orderedSame }
+    }
+
     static let userAgent = "Mozilla/5.0 (Linux; Android 13; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
     static func url(_ path: String, base: URL, query: [URLQueryItem] = []) throws -> URL {
@@ -97,7 +124,7 @@ enum ComicCatalog {
             var seen = Set<URL>()
             return results.compactMap { book in
                 guard let url = webURL(book.url.absoluteString, base: base), seen.insert(url).inserted else { return nil }
-                return ComicItem(title: book.title, url: url, source: source)
+                return ComicItem(title: book.title, url: url, source: source, coverURL: book.coverURL, author: book.author, summary: book.intro)
             }
         }
         let base = source.base
@@ -117,7 +144,7 @@ enum ComicCatalog {
                     let results = rows.compactMap { row -> ComicItem? in
                         guard let title = row["Title"] as? String, !title.isEmpty, let path = row["Url"] as? String,
                               let link = webURL(path, base: base), seen.insert(link).inserted else { return nil }
-                        return ComicItem(title: title, url: link, source: source)
+                        return ComicItem(title: title, url: link, source: source, coverURL: webURL(row["Cover"] as? String, base: base), latest: row["LastPartName"] as? String)
                     }
                     if !results.isEmpty { return results }
                 }
@@ -127,8 +154,15 @@ enum ComicCatalog {
             target = try url(path, base: base, query: keyword.isEmpty ? [] : [.init(name: source == .manhuaren ? "keywords" : "title", value: keyword)])
         }
         let root = MiniHTML.parse(try await html(target, referer: base))
+        let anchors = root.select("a")
+        var covers: [String: URL] = [:]
+        for link in anchors {
+            guard let target = webURL(link.attribute("href"), base: base), let image = link.first("img,amp-img"),
+                  let cover = imageURL(image, base: base) else { continue }
+            covers[target.path] = cover
+        }
         let titleLinks = root.select(".manga-list-2-title a")
-        let links = titleLinks.isEmpty ? root.select("a") : titleLinks
+        let links = titleLinks.isEmpty ? anchors : titleLinks
         var seen = Set<String>()
         var items: [ComicItem] = []
         for a in links {
@@ -139,7 +173,7 @@ enum ComicCatalog {
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
             guard let name, seen.insert(link.path).inserted else { continue }
             // Tracking queries vary between home and search. Use the canonical detail URL for progress.
-            items.append(ComicItem(title: name, url: try url(link.path, base: base), source: source))
+            items.append(ComicItem(title: name, url: try url(link.path, base: base), source: source, coverURL: covers[link.path]))
         }
         if items.isEmpty && keyword.isEmpty { throw ComicFailure("未能读取\(source.name)的作品列表") }
         return items
@@ -151,8 +185,31 @@ enum ComicCatalog {
         return url
     }
 
-    static func chapters(_ comic: ComicItem) async throws -> [ComicEpisode] {
-        if comic.source == .jm { return try await JMService.chapters(comic) }
+    private static func imageURL(_ image: MiniHTMLNode, base: URL) -> URL? {
+        for attr in ["data-original", "data-src", "src", "content"] {
+            if let url = webURL(image.attribute(attr), base: base) { return url }
+        }
+        return nil
+    }
+
+    private static func detailCover(_ root: MiniHTMLNode, base: URL) -> URL? {
+        guard let image = root.first("meta[property='og:image'], .detail-main-cover img, .hcover img, .comics-detail__cover, img.detail-bar-img") else { return nil }
+        return imageURL(image, base: base)
+    }
+
+    // DM5-family search suggestions omit artwork. Resolve it only for visible cards.
+    static func missingCover(_ comic: ComicItem) async throws -> URL? {
+        switch comic.source {
+        case .dm5, .speed, .manhuaren:
+            let body = try await html(comic.url, referer: comic.source.base)
+            return detailCover(MiniHTML.parse(body), base: comic.url)
+        default: return nil
+        }
+    }
+
+    static func detail(_ comic: ComicItem) async throws -> ComicDetail {
+        if comic.source == .jm { return try await JMService.detail(comic) }
+        var full = comic
         if case let .rule(rule, _) = comic.source {
             let detail = try await RuleEngine(source: rule).detail(bookURL: comic.url)
             let chapters = detail.chapters.compactMap { chapter -> ComicEpisode? in
@@ -160,10 +217,17 @@ enum ComicCatalog {
                 return ComicEpisode(title: chapter.title, url: url)
             }
             guard !chapters.isEmpty else { throw ComicFailure("此源的目录规则没有匹配到章节") }
-            return chapters
+            full.coverURL = detail.coverURL ?? full.coverURL
+            if !detail.intro.isEmpty { full.summary = detail.intro }
+            if !detail.author.isEmpty { full.author = detail.author }
+            return ComicDetail(comic: full, chapters: chapters)
         }
         let body = try await html(comic.url, referer: comic.source.base)
         let root = MiniHTML.parse(body)
+        full.coverURL = full.coverURL ?? detailCover(root, base: comic.url)
+        full.author = root.first(".detail-main-info-author a, .comics-detail__author")?.allText.trimmingCharacters(in: .whitespacesAndNewlines) ?? full.author
+        full.summary = root.first(".detail-desc, .comics-detail__desc, #intro-all, .book-intro")?.allText.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? root.first("meta[name=description],meta[name=Description]")?.attribute("content") ?? full.summary
         // Baozi redirects older slugs; chapter links use the canonical slug from the detail page.
         let canonical = webURL(root.first("link[rel=canonical]")?.attribute("href"), base: comic.url)
         let slug = (canonical?.host == comic.url.host ? canonical : nil)?.lastPathComponent ?? comic.url.lastPathComponent
@@ -206,9 +270,9 @@ enum ComicCatalog {
         }
         guard !chapters.isEmpty else { throw ComicFailure("源站没有返回可读的章节目录") }
         if comic.source == .baozi {
-            return chapters.sorted { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending }
+            return ComicDetail(comic: full, chapters: chapters.sorted { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending })
         }
-        return chapters.reversed()
+        return ComicDetail(comic: full, chapters: chapters.reversed())
     }
 
     static func pages(_ episode: ComicEpisode, comic: ComicItem) async throws -> ComicPageList {

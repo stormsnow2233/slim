@@ -34,7 +34,11 @@ final class MiniHTMLNode {
         return results
     }
 
-    func first(_ selector: String) -> MiniHTMLNode? { select(selector).first }
+    func first(_ selector: String) -> MiniHTMLNode? {
+        if Self.matches(self, selector: selector) { return self }
+        for child in children { if let match = child.first(selector) { return match } }
+        return nil
+    }
 
     private func walk(_ visit: (MiniHTMLNode) -> Void) {
         visit(self)
@@ -167,7 +171,7 @@ final class MiniHTMLNode {
         var textPredicates: [(String, String)] = []
         var childIndex: (ofType: Bool, index: Int)?
 
-        if let pseudoRegex = try? NSRegularExpression(pattern: #":(contains|matches)\(([^()]*)\)"#) {
+        if trimmed.contains(":"), let pseudoRegex = try? NSRegularExpression(pattern: #":(contains|matches)\(([^()]*)\)"#) {
             let ns = baseSelector as NSString
             let range = NSRange(location: 0, length: ns.length)
             for match in pseudoRegex.matches(in: baseSelector, range: range) {
@@ -179,7 +183,7 @@ final class MiniHTMLNode {
                 withTemplate: ""
             )
         }
-        if let nthRegex = try? NSRegularExpression(pattern: #":(nth-child|nth-of-type)\((\d+)\)"#),
+        if trimmed.contains(":nth-"), let nthRegex = try? NSRegularExpression(pattern: #":(nth-child|nth-of-type)\((\d+)\)"#),
            let match = nthRegex.firstMatch(in: baseSelector, range: NSRange(location: 0, length: (baseSelector as NSString).length)),
            let kindRange = Range(match.range(at: 1), in: baseSelector),
            let indexRange = Range(match.range(at: 2), in: baseSelector),
@@ -207,7 +211,7 @@ final class MiniHTMLNode {
                   position + 1 == childIndex.index else { return false }
         }
 
-        let regex = try? NSRegularExpression(pattern: #"([.#]?[\w-]+|\[[^\]]+\])"#)
+        let regex = Self.selectorTokens
         let ns = baseSelector as NSString
         let tokens = regex?.matches(in: baseSelector, range: NSRange(location: 0, length: ns.length)) ?? []
         for m in tokens {
@@ -246,6 +250,7 @@ final class MiniHTMLNode {
         }
         return ok
     }
+    private static let selectorTokens = try? NSRegularExpression(pattern: #"([.#]?[\w-]+|\[[^\]]+\])"#)
 }
 
 enum MiniHTML {
