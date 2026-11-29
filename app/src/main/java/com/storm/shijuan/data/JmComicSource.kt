@@ -1,13 +1,8 @@
 package com.storm.shijuan.data
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect
-import coil.size.Size
-import coil.transform.Transformation
 import org.json.JSONArray
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLEncoder
 import java.security.MessageDigest
 import javax.crypto.Cipher
@@ -32,7 +27,7 @@ object JmImageDescrambler {
     }
 
     fun parseSrc(src: String): Pair<Int, String>? {
-        val s = src.substringBefore("?")
+        val s = src.substringBefore('?').substringBefore('#')
         val m = Regex("""/media/photos/(\d+)/([^/]+)$""").find(s) ?: return null
         val aid = m.groupValues[1].toIntOrNull() ?: return null
         val fnWithExt = m.groupValues[2]
@@ -49,71 +44,11 @@ object JmImageDescrambler {
         return (c % x) * 2 + 2
     }
 
-    fun descramble(bmp: Bitmap, src: String): Bitmap {
-        val parsed = parseSrc(src) ?: return bmp
-        val num = segNum(parsed.first, parsed.second)
-        if (num < 2) return bmp
-
-        val w = bmp.width
-        val h = bmp.height
-        if (h < num) return bmp
-
-        return try {
-            val dest = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(dest)
-            val paint = Paint().apply {
-                isAntiAlias = false
-                isFilterBitmap = false
-            }
-
-            val move = h / num
-            val over = h % num
-            for (i in 0 until num) {
-                var step = move
-                val ys = h - (move * (i + 1)) - over
-                var yd = move * i
-                if (i == 0) {
-                    step = move + over
-                } else {
-                    yd += over
-                }
-                val sRect = Rect(0, ys, w, ys + step)
-                val dRect = Rect(0, yd, w, yd + step)
-                canvas.drawBitmap(bmp, sRect, dRect, paint)
-            }
-            dest
-        } catch (e: Throwable) {
-            bmp
-        }
-    }
-
-    fun descrambleFile(file: java.io.File, src: String) {
-        if (!file.exists() || file.length() <= 0) return
-        val parsed = parseSrc(src) ?: return
-        val num = segNum(parsed.first, parsed.second)
-        if (num < 2) return
-        val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return
-        val fixed = descramble(bmp, src)
-        if (fixed !== bmp) {
-            runCatching {
-                file.outputStream().use { out ->
-                    fixed.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                }
-            }
-            bmp.recycle()
-            fixed.recycle()
-        }
-    }
-}
-
-/**
- * Coil 图片切片解密变换
- */
-class JmDescrambleTransformation(private val src: String) : Transformation {
-    override val cacheKey: String = "jm_descramble_$src"
-
-    override suspend fun transform(input: Bitmap, size: Size): Bitmap {
-        return JmImageDescrambler.descramble(input, src)
+    fun stripCount(src: String): Int {
+        // JM serves GIF pages in reading order, including in scrambled chapters.
+        if (src.substringBefore('?').substringBefore('#').endsWith(".gif", ignoreCase = true)) return 0
+        val (chapter, filename) = parseSrc(src) ?: return 0
+        return segNum(chapter, filename)
     }
 }
 
@@ -159,21 +94,14 @@ class JmComicSource : ComicSource {
     private val tokenParam = "1700000000,2.0.20"
     private val userAgent = "Mozilla/5.0 (Linux; Android 13; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    private val fallbackImgHosts = listOf(
-        "https://cdn-msp2.jmdanjonproxy.vip",
-        "https://cdn-msp.jmdanjonproxy.vip",
-        "https://cdn-msp3.jmapiproxy1.cc"
-    )
-    @Volatile
-    private var cachedImgHost: String = fallbackImgHosts[0]
+    private val fallbackImgHost = "https://cdn-msp2.jmdanjonproxy.vip"
+    private var cachedImgHost = fallbackImgHost
+    private var imgHostExpires = 0L
+    private var chapterKey = ""
+    private var chapterResponse = ""
+    private var chapterExpires = 0L
 
-    override fun headers(): Map<String, String> = mapOf(
-        "token" to token,
-        "tokenparam" to tokenParam,
-        "User-Agent" to userAgent,
-        "Referer" to "$liveHost/",
-        "X-JM" to "1",
-    )
+    override fun headers(): Map<String, String> = imageHeaders()
 
     fun imageHeaders(): Map<String, String> = mapOf(
         "User-Agent" to userAgent,
@@ -212,8 +140,7 @@ class JmComicSource : ComicSource {
         }
     }
 
-    private fun getApi(path: String): String {
-        val candidates = candidateHosts()
+    private fun getApi(path: String, candidates: List<String> = candidateHosts(), timeoutMs: Long = 0): String {
         for (h in candidates) {
             val url = if (path.startsWith("http")) path else "$h$path"
             val reqHeaders = mapOf(
@@ -223,7 +150,7 @@ class JmComicSource : ComicSource {
                 "Referer" to "$h/",
                 "X-JM" to "1",
             )
-            val resp = Net.get(url, headers = reqHeaders, referer = "$h/", useCache = false, fast = true)
+            val resp = Net.get(url, headers = reqHeaders, referer = "$h/", useCache = false, fast = true, timeoutMs = timeoutMs)
             if (resp.ok && resp.body.isNotBlank()) {
                 val unwrapped = unwrap(resp.body)
                 if (unwrapped.isNotBlank()) {
@@ -235,20 +162,32 @@ class JmComicSource : ComicSource {
         return ""
     }
 
-    fun getImgHost(): String {
-        if (cachedImgHost.isNotBlank() && cachedImgHost != fallbackImgHosts[0]) {
-            return cachedImgHost
+    @Synchronized private fun getImgHost(): String {
+        if (android.os.SystemClock.elapsedRealtime() < imgHostExpires) return cachedImgHost
+        // The image origin is optional; don't stall the first page trying every API mirror.
+        val setting = getApi("/setting", listOf(liveHost), timeoutMs = 4_000)
+        val raw = runCatching { JSONObject(setting).optString("img_host") }.getOrDefault("").trimEnd('/')
+        val host = raw.toHttpUrlOrNull()
+        if (host != null) cachedImgHost = host.toString().trimEnd('/')
+        imgHostExpires = android.os.SystemClock.elapsedRealtime() + if (host == null) 30_000L else 600_000L
+        return cachedImgHost
+    }
+
+    // Detail, TOC and the first page list often request the exact same chapter in succession.
+    private fun chapterData(id: String): String {
+        val route = candidateHosts().first()
+        synchronized(this) {
+            if (chapterKey == "$route|$id" && android.os.SystemClock.elapsedRealtime() < chapterExpires) return chapterResponse
         }
-        val setting = getApi("/setting")
-        if (setting.isNotBlank()) {
-            val obj = runCatching { JSONObject(setting) }.getOrNull()
-            val host = obj?.optString("img_host").orEmpty()
-            if (host.isNotBlank()) {
-                cachedImgHost = host
-                return host
-            }
+        val raw = getApi("/chapter?id=$id")
+        // Don't pin an incomplete/empty page list for the next retry.
+        val hasPages = runCatching { (JSONObject(raw).optJSONArray("images")?.length() ?: 0) > 0 }.getOrDefault(false)
+        if (hasPages) synchronized(this) {
+            chapterKey = "$route|$id"
+            chapterResponse = raw
+            chapterExpires = android.os.SystemClock.elapsedRealtime() + 60_000L
         }
-        return cachedImgHost.ifBlank { fallbackImgHosts[0] }
+        return raw
     }
 
     override fun home(): List<Comic> {
@@ -406,7 +345,7 @@ class JmComicSource : ComicSource {
             Regex("""(?:id=|album/)(\d+)""").find(comic.url)?.groupValues?.get(1).orEmpty()
         }
         if (aid.isBlank()) return comic
-        val raw = getApi("/chapter?id=$aid")
+        val raw = chapterData(aid)
         if (raw.isBlank()) return comic
         return runCatching {
             val obj = JSONObject(raw)
@@ -438,7 +377,7 @@ class JmComicSource : ComicSource {
             Regex("""(?:id=|album/)(\d+)""").find(comic.url)?.groupValues?.get(1).orEmpty()
         }
         if (aid.isBlank()) return emptyList()
-        val raw = getApi("/chapter?id=$aid")
+        val raw = chapterData(aid)
         if (raw.isBlank()) return emptyList()
         return runCatching {
             val obj = JSONObject(raw)
@@ -477,7 +416,7 @@ class JmComicSource : ComicSource {
     override fun pages(comic: Comic, chapter: ComicChapter): ComicPages {
         val cid = Regex("""(?:id=|chapter/)(\d+)""").find(chapter.url)?.groupValues?.get(1)
             ?: chapter.url.filter { it.isDigit() }.ifBlank { comic.pathWord }
-        val raw = getApi("/chapter?id=$cid")
+        val raw = chapterData(cid)
         if (raw.isBlank()) return ComicPages(chapter.name, emptyList(), "$liveHost/")
         return runCatching {
             val obj = JSONObject(raw)

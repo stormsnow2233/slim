@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
-import coil.request.ImageRequest
 import com.storm.shijuan.data.Comic
 import kotlin.math.roundToInt
 import com.storm.shijuan.data.ComicChapter
@@ -1047,21 +1046,12 @@ fun ComicReaderScreen(
     val defaultHeaders = remember(comic.sourceId) { ComicRepo.imageHeaders(comic) }
     val activeHeaders = if (pageHeaders.isNotEmpty()) pageHeaders else defaultHeaders
 
-    // 预取：进话先抓前几张，翻到哪就把后面两张也抓下来，翻页基本不用等
+    // HorizontalPager keeps the adjacent page composed; the lazy list prefetches as it scrolls.
+    // Enqueuing the same URLs separately races the visible image for the same connection.
     val ctx = LocalContext.current
-    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
-    val screenW = with(androidx.compose.ui.platform.LocalDensity.current) {
-        cfg.screenWidthDp.dp.roundToPx()
-    }
-    val screenH = with(androidx.compose.ui.platform.LocalDensity.current) {
-        cfg.screenHeightDp.dp.roundToPx()
-    }
 
-    LaunchedEffect(images, activeHeaders) {
-        if (images.isEmpty()) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            images.take(4).forEach { u -> ComicImages.prefetch(ctx, u, activeHeaders, screenW, screenH) }
-        }
+    LaunchedEffect(images, fromCache) {
+        if (images.isEmpty() || fromCache) return@LaunchedEffect
         // 下一话的图地址也顺手要回来
         ComicRepo.prefetchPages(comic, chapters.getOrNull(index + 1))
     }
@@ -1083,24 +1073,8 @@ fun ComicReaderScreen(
 
     LaunchedEffect(images.size, mode, activeHeaders, index) {
         if (images.isEmpty()) return@LaunchedEffect
-        if (mode == "page") {
-            snapshotFlow { pagerState.currentPage }.collect { p ->
-                store.putComicRecord(comic, index, chapters.getOrNull(index)?.name.orEmpty(), p)
-                withContext(Dispatchers.IO) {
-                    for (i in (p + 1)..(p + 3)) {
-                        images.getOrNull(i)?.let { ComicImages.prefetch(ctx, it, activeHeaders, screenW, screenH) }
-                    }
-                }
-            }
-        } else {
-            snapshotFlow { listState.firstVisibleItemIndex }.collect { p ->
-                store.putComicRecord(comic, index, chapters.getOrNull(index)?.name.orEmpty(), p)
-                withContext(Dispatchers.IO) {
-                    for (i in (p + 1)..(p + 3)) {
-                        images.getOrNull(i)?.let { ComicImages.prefetch(ctx, it, activeHeaders, screenW, screenH) }
-                    }
-                }
-            }
+        snapshotFlow { if (mode == "page") pagerState.currentPage else listState.firstVisibleItemIndex }.collect { p ->
+            if (p in images.indices) store.putComicRecord(comic, index, chapters.getOrNull(index)?.name.orEmpty(), p)
         }
     }
 
@@ -1176,6 +1150,7 @@ fun ComicReaderScreen(
                 pageHeaders = merged
             }
             .onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 // 网络没拿到但本地有半话的图：先给用户看，别白屏
                 if (local.isNotEmpty()) {
                     images = local.map { f -> "file://" + f.absolutePath }
@@ -1518,19 +1493,12 @@ private fun ComicPage(
 ) {
     val ctx = LocalContext.current
     var retryKey by remember(src) { mutableIntStateOf(0) }
-    val isJm = src.contains("/media/photos/") || headers.containsKey("X-JM")
-    SubcomposeAsyncImage(
-        model = ImageRequest.Builder(ctx)
-            .data(src)
-            .apply {
-                headers.forEach { (k, v) -> setHeader(k, v) }
-                if (isJm) {
-                    transformations(com.storm.shijuan.data.JmDescrambleTransformation(src))
-                }
-            }
-            .diskCacheKey(src)
-            .setParameter("retry", retryKey, memoryCacheKey = null)
-            .build(),
+    key(src, retryKey) { SubcomposeAsyncImage(
+        model = remember(ctx, src, headers, retryKey) {
+            ComicImages.pageRequest(ctx, src, headers).apply {
+                if (retryKey > 0) diskCachePolicy(coil.request.CachePolicy.WRITE_ONLY)
+            }.build()
+        },
         contentDescription = null,
         contentScale = if (fillWidth) ContentScale.FillWidth else ContentScale.Fit,
         modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
@@ -1566,7 +1534,7 @@ private fun ComicPage(
                 }
             }
         },
-    )
+    ) }
 }
 
 /** 整层缩放 + 平移，作用在翻页器 / 滚动列表上，跟 PDF 阅读器一样 */

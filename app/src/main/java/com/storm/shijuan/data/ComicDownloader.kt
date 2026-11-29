@@ -584,15 +584,12 @@ object ComicDownloader {
                         var got = -1L
                         for (attempt in 0 until 3) {
                             if (cancelled[taskKey] == true) break
-                            got = Net.downloadTo(url, f, reqHeaders, referer = referer)
+                            got = downloadPage(url, f, reqHeaders, referer)
                             if (got > 0 && isImageFile(f)) break
                             f.delete()
                             if (attempt < 2) delay(400L * (attempt + 1))
                         }
                         if (got > 0 && isImageFile(f)) {
-                            if (url.contains("/media/photos/") || reqHeaders.containsKey("X-JM")) {
-                                JmImageDescrambler.descrambleFile(f, url)
-                            }
                             okCounter.incrementAndGet()
                             onProgress(got, 1)
                         } else {
@@ -612,6 +609,23 @@ object ComicDownloader {
         }
         // 有部分图片并不代表整话完成；重试时复用已验证的本地图片。
         return if (ok == pages.images.size) ok else 0
+    }
+
+    private fun downloadPage(url: String, file: File, headers: Map<String, String>, referer: String): Long {
+        val strips = JmImageDescrambler.stripCount(url)
+        if (strips == 0) return Net.downloadTo(url, file, headers, referer)
+        // A partial or still-scrambled file must never be mistaken for a finished offline page.
+        val temp = File.createTempFile("jm-page-", ".part", file.parentFile)
+        try {
+            val bytes = Net.downloadTo(url, temp, headers, referer)
+            if (bytes <= 0 || !isImageFile(temp)) return -1L
+            JmPageDecoder.restoreDownload(temp, strips)
+            return if (temp.renameTo(file)) bytes else -1L
+        } catch (_: java.io.IOException) {
+            return -1L
+        } finally {
+            temp.delete()
+        }
     }
 
     private fun update(key: String, f: (DownloadTask) -> DownloadTask) {

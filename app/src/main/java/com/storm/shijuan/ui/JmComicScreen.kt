@@ -259,7 +259,8 @@ fun JmComicScreen(
         }
 
         // 加载指示器
-        if (loading && list.isEmpty()) {
+        val showRecent = records.isNotEmpty() && query.isBlank()
+        if (loading && list.isEmpty() && !showRecent) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(36.dp),
@@ -277,7 +278,7 @@ fun JmComicScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 // 继续看（最近阅读的 JM 漫画）
-                if (records.isNotEmpty() && query.isBlank()) {
+                if (showRecent) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {

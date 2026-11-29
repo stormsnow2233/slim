@@ -7,6 +7,15 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.ImageRequest
+import coil.intercept.Interceptor
+import coil.network.HttpException
+import coil.request.CachePolicy
+import coil.request.ErrorResult
+import coil.request.ImageResult
+import kotlinx.coroutines.delay
+import java.io.IOException
+import javax.net.ssl.SSLException
+import com.storm.shijuan.data.JmPageDecoder
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -18,7 +27,7 @@ import java.util.concurrent.TimeUnit
  *  - 关掉 respectCacheHeaders：国内图床大多发 no-store / no-cache，
  *    按响应头走的话每次都当没缓存，翻回去还得再下一次
  *  - 连接池加大 + 长保活：同一图床连续取图不再重新握手
- *  - 跨话预取：进阅读器就把前几张和下一页附近的图先拉到本地
+ *  - 临时断流自动重试一次；本地文件和不可重试的 HTTP 错误立即返回
  */
 class ShijuanApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = ComicImages.loader(this)
@@ -77,7 +86,10 @@ object ComicImages {
                         else -> b.header("Referer", "${orig.url.scheme}://${orig.url.host}/")
                     }
                 }
-                chain.proceed(b.build())
+                val transport = if (orig.header("X-JM") == "1" && orig.url.encodedPath.startsWith("/media/")) {
+                    chain.withConnectTimeout(7, TimeUnit.SECONDS).withReadTimeout(15, TimeUnit.SECONDS)
+                } else chain
+                transport.proceed(b.build())
             }
         // 宽容处理部分老站或 CDN 图床的自签名/过期 SSL 证书与握手错误
         runCatching {
@@ -95,6 +107,7 @@ object ComicImages {
         val client = clientBuilder.build()
         return ImageLoader.Builder(ctx)
             .okHttpClient { client }
+            .components { add(ComicPageRecovery) }
             .memoryCache {
                 MemoryCache.Builder(ctx)
                     .maxSizePercent(0.25)
@@ -112,23 +125,36 @@ object ComicImages {
             .build()
     }
 
-    /** 预热一张图：只为了塞进缓存，不显示 */
-    fun prefetch(ctx: Context, url: String, headers: Map<String, String>, widthPx: Int, heightPx: Int) {
-        if (url.isBlank() || url.startsWith("file://")) return
-        runCatching {
-            val isJm = url.contains("/media/photos/") || headers.containsKey("X-JM")
-            val req = ImageRequest.Builder(ctx)
-                .data(url)
-                .apply {
-                    headers.forEach { (k, v) -> setHeader(k, v) }
-                    if (isJm) {
-                        transformations(com.storm.shijuan.data.JmDescrambleTransformation(url))
-                    }
-                }
-                .size(widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
-                .diskCacheKey(url)
-                .build()
-            loader(ctx).enqueue(req)
+    fun pageRequest(ctx: Context, url: String, headers: Map<String, String>): ImageRequest.Builder =
+        ImageRequest.Builder(ctx).data(url).diskCacheKey(url).apply {
+            headers.forEach { (key, value) -> setHeader(key, value) }
+            JmPageDecoder.configure(this, url)
         }
+
+}
+
+internal object ComicPageRecovery : Interceptor {
+    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        val request = chain.request
+        val first = chain.proceed(request)
+        if (first !is ErrorResult || request.diskCacheKey == null ||
+            !(request.data as? String).orEmpty().startsWith("http")) return first
+        val wait = retryDelay(first.throwable) ?: return first
+        delay(wait)
+        // A partial response may already be in Coil's disk cache. Replace it on success.
+        return chain.proceed(request.newBuilder().diskCachePolicy(CachePolicy.WRITE_ONLY).build())
+    }
+
+    fun retryDelay(error: Throwable): Long? = when (error) {
+        is HttpException -> when (error.response.code) {
+            408, 429, 500, 502, 503, 504 -> {
+                val after = error.response.header("Retry-After")
+                if (after == null) 400L else after.toLongOrNull()?.takeIf { it in 0..3 }?.times(1000L)
+            }
+            else -> null
+        }
+        is SSLException -> null
+        is IOException -> 400L
+        else -> null
     }
 }

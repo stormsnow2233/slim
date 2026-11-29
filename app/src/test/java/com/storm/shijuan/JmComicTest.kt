@@ -28,12 +28,21 @@ class JmComicTest {
     }
 
     @Test
+    fun onlyScrambledPageUrlsUseStripDecoding() {
+        val page = "https://example.org/media/photos/421926/00002"
+        assertEquals(12, JmImageDescrambler.stripCount("$page.webp?v=2#page"))
+        assertEquals(0, JmImageDescrambler.stripCount("$page.GIF?v=2"))
+        assertEquals(0, JmImageDescrambler.stripCount("file:///comics/jm_123/ch0/2.webp"))
+        assertEquals(0, JmImageDescrambler.stripCount("https://example.org/media/albums/421926_3x4.jpg"))
+    }
+
+    @Test
     fun testJmSourceInstantiationAndHeaders() {
         val source = JmComicSource()
         assertEquals("jm", source.id)
         assertEquals("JMcomic", source.name)
         val headers = source.headers()
-        assertTrue(headers.containsKey("token"))
+        assertFalse(headers.containsKey("token"))
         assertTrue(headers.containsKey("User-Agent"))
     }
 }
