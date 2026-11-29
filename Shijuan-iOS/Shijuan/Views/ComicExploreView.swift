@@ -41,31 +41,30 @@ struct ComicSearchView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    searchField
-                    let recent = history.filter { selected != nil ? $0.source.id == selected?.id : $0.source != .jm }
-                    if keyword.isEmpty && !recent.isEmpty {
-                        Text("继续看").font(.headline)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(alignment: .top, spacing: 12) {
-                                ForEach(recent) { item in
-                                    NavigationLink(value: item) { ComicCard(comic: item).frame(width: 83) }.buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 0) {
+                searchField.padding(.horizontal, 16).padding(.vertical, 6)
+                HStack {
+                    Text(keyword.isEmpty ? "热门榜" : "搜索结果").font(.headline)
+                    Text("\(visible.count) 部").font(.caption).foregroundStyle(.secondary)
+                    Spacer(); sourceMenu
+                }.padding(.horizontal, 16).padding(.vertical, 8)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        let recent = history.filter { selected != nil ? $0.source.id == selected?.id : $0.source != .jm }
+                        if keyword.isEmpty && !recent.isEmpty {
+                            Text("继续看").font(.headline)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(alignment: .top, spacing: 12) {
+                                    ForEach(recent) { item in
+                                        NavigationLink(value: item) { ComicCard(comic: item).frame(width: 83) }.buttonStyle(.plain)
+                                    }
                                 }
                             }
                         }
-                    }
-                    HStack {
-                        Text(keyword.isEmpty ? "热门榜" : "搜索结果").font(.headline)
-                        let items = visible
-                        Text("\(items.count) 部").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        sourceMenu
-                    }
-                    results
-                }.padding(.horizontal, 16).padding(.vertical, 10)
+                        results
+                    }.padding(.horizontal, 16).padding(.vertical, 10)
+                }.id([keyword, selected?.id ?? ""]).scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(selected == .jm ? "JM 漫画" : "漫画")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -99,9 +98,9 @@ struct ComicSearchView: View {
 
     private var sourceMenu: some View {
         Menu {
-            Button("全部来源") { pickedID = nil }
-            ForEach(sources) { source in Button(source.name) { pickedID = source.id } }
-            if jmEnabled { Section("独立来源") { Button("JM源") { pickedID = ComicSourceEntry.jm.id } } }
+            Button("全部来源") { select(nil) }
+            ForEach(sources) { source in Button(source.name) { select(source) } }
+            if jmEnabled { Section("独立来源") { Button("JM源") { select(.jm) } } }
         } label: { Label(selected?.name ?? "全部来源", systemImage: "line.3.horizontal.decrease.circle").font(.subheadline) }
     }
 
@@ -128,6 +127,12 @@ struct ComicSearchView: View {
         searching = false
         let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if keyword == term { revision += 1 } else { keyword = term }
+    }
+
+    private func select(_ source: ComicSourceEntry?) {
+        // Keep the independent catalog's searches out of the aggregated sources, in both directions.
+        if (selected == .jm) != (source == .jm) { input = ""; keyword = "" }
+        pickedID = source?.id
     }
 
     @MainActor private func load(_ query: ExploreRequest) async {

@@ -64,7 +64,11 @@ struct ComicScrollPages: UIViewRepresentable {
         }
 
         func tableView(_ table: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-            let cell = table.dequeueReusableCell(withIdentifier: "page", for: indexPath) as! ComicStripCell
+            table.dequeueReusableCell(withIdentifier: "page", for: indexPath)
+        }
+
+        func tableView(_ table: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+            guard let cell = cell as? ComicStripCell else { return }
             let row = indexPath.row
             let url = parent.pages.images[row], referer = parent.pages.referer, jm = parent.jm
             cell.load(row: row, url: url, referer: referer, jm: jm) { [weak self, weak table] ratio in
@@ -72,18 +76,18 @@ struct ComicScrollPages: UIViewRepresentable {
                 // Changing an earlier row's estimated height must not move the page under the finger.
                 let anchor = self.topRow(table)
                 let before = anchor.map { table.rectForRow(at: $0).minY } ?? 0
+                let offset = table.contentOffset.y
                 self.ratios[row] = ratio
                 self.adjusting = true
                 UIView.performWithoutAnimation {
                     table.beginUpdates(); table.endUpdates()
                     if let anchor, row < anchor.row {
                         let delta = table.rectForRow(at: anchor).minY - before
-                        table.contentOffset.y += delta
+                        table.contentOffset.y = offset + delta
                     }
                 }
                 self.adjusting = false
             }
-            return cell
         }
 
         func tableView(_ table: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
