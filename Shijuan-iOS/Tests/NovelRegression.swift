@@ -6,7 +6,7 @@ private final class FixtureProtocol: URLProtocol {
     override func startLoading() {
         let url = request.url!
         let html: String
-        switch (url.host, url.path) {
+        switch (url.host, URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath) {
         case ("esj.example", "/list/"):
             html = "<div class='card-body'><h5 class='card-title'><a href='/detail/1.html'>样书</a></h5></div>"
         case ("esj.example", "/detail/1.html"):
@@ -15,7 +15,7 @@ private final class FixtureProtocol: URLProtocol {
             html = "<div class='forum-content'><p>样例正文</p></div>"
         case ("www.biqugese.com", "/search/result.html"):
             html = "<ul class='librarylist'><li><a class='novelname' href='/book/1'>样书</a><div class='info'><a href='/author/1'>在线作者</a></div></li></ul>"
-        default: client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+        default: client?.urlProtocol(self, didFailWithError: URLError(.badURL, userInfo: [NSURLErrorFailingURLStringErrorKey: url.absoluteString])); return
         }
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

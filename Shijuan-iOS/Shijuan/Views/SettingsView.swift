@@ -76,6 +76,8 @@ private struct NetworkSettings: View {
     @State private var legacy: String
     @State private var feedback = ""
     @State private var testing = false
+    @State private var node = ""
+    @State private var detecting = false
     @State private var checks: [String: String] = [:]
     init(config: ProxyConfiguration) {
         _urls = State(initialValue: Dictionary(uniqueKeysWithValues: SiteProxy.allCases.map { ($0, config.base($0).absoluteString) }))
@@ -103,6 +105,9 @@ private struct NetworkSettings: View {
                     if #available(iOS 17, *) { TextField("用户名（可选）", text: $local.username); SecureField("密码", text: $password) }
                     Button("填本机 Clash 端口") { local.host = "127.0.0.1"; local.port = "7890" }
                 }
+                Button("清空本地代理") { local = LocalProxy(); local.host = ""; local.port = ""; password = ""; node = "" }
+                Button(detecting ? "正在识别…" : "识别当前 Clash 节点") { detecting = true }.disabled(detecting)
+                if !node.isEmpty { Text(node).font(.caption) }
             }
             Section {
                 Button("保存配置") { _ = save() }
@@ -114,6 +119,23 @@ private struct NetworkSettings: View {
             }
         }.textInputAutocapitalization(.never).autocorrectionDisabled().navigationTitle("网络设置")
         .task(id: testing) { if testing { await test(); testing = false } }
+        .task(id: detecting) { if detecting { await detectNode(); detecting = false } }
+    }
+    private func detectNode() async {
+        let host = local.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        for port in [9090, 9097, 8188, 5678, 10191, 9091] {
+            guard !Task.isCancelled else { return }
+            var target = URLComponents(); target.scheme = "http"; target.host = host.isEmpty ? "127.0.0.1" : host; target.port = port; target.path = "/proxies"
+            guard let url = target.url else { break }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1.5)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let groups = json["proxies"] as? [String: [String: Any]] else { continue }
+            for key in ["PROXY", "Proxy", "GLOBAL", "节点选择", "🚀 节点选择"] + groups.keys.sorted() {
+                if let current = groups[key]?["now"] as? String, !current.isEmpty && !["DIRECT", "REJECT"].contains(current) { node = "\(key)：\(current)"; return }
+            }
+        }
+        node = "未识别到节点，请确认 Clash 已启用外部控制器。"
     }
     private func save() -> Bool {
         var config = state.proxy
