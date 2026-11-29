@@ -191,8 +191,8 @@ final class MiniHTMLNode {
                 withTemplate: ""
             )
         }
-        let text = node.allText
         for (kind, pattern) in textPredicates {
+            let text = node.allText
             if kind == "contains" {
                 ok = ok && text.localizedCaseInsensitiveContains(pattern)
             } else if let regex = try? NSRegularExpression(pattern: pattern),
@@ -262,7 +262,7 @@ enum MiniHTML {
 
         let tagRegex = try? NSRegularExpression(pattern: #"<(/?)([\w-]+)((?:[^>"']|"[^"]*"|'[^']*')*)(/?)>"#)
         let ns = cleaned as NSString
-        var cursor = cleaned.startIndex
+        var cursor = 0 // NSRegularExpression ranges are UTF-16 offsets, not Character indices.
         let matches = tagRegex?.matches(in: cleaned, range: NSRange(location: 0, length: ns.length)) ?? []
 
         func flushText() {
@@ -278,10 +278,8 @@ enum MiniHTML {
         }
 
         for m in matches {
-            let tagStart = cleaned.index(cursor, offsetBy: m.range.location - cleaned.distance(from: cleaned.startIndex, to: cursor), limitedBy: cleaned.endIndex) ?? cursor
-            let textRange = cursor..<tagStart
-            pendingText += String(cleaned[textRange])
-            cursor = cleaned.index(cleaned.startIndex, offsetBy: m.range.location + m.range.length)
+            pendingText += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+            cursor = NSMaxRange(m.range)
 
             let closing = ns.substring(with: m.range(at: 1)) == "/"
             let tag = ns.substring(with: m.range(at: 2)).lowercased()
@@ -302,9 +300,8 @@ enum MiniHTML {
                 let ans = attrsRaw as NSString
                 for am in attrRegex?.matches(in: attrsRaw, range: NSRange(location: 0, length: ans.length)) ?? [] {
                     let key = ans.substring(with: am.range(at: 1)).lowercased()
-                    var value = am.range(at: 3).location != NSNotFound
-                        ? ans.substring(with: am.range(at: 3))
-                        : ans.substring(with: am.range(at: 2))
+                    let group = [3, 4].first { am.range(at: $0).location != NSNotFound } ?? 2
+                    var value = ans.substring(with: am.range(at: group))
                     value = Self.decodeEntities(value)
                     node.attributes[key] = value
                 }
@@ -314,7 +311,7 @@ enum MiniHTML {
                 if !selfClosing { stack.append(node) }
             }
         }
-        pendingText += String(cleaned[cursor...])
+        pendingText += ns.substring(from: cursor)
         flushText()
         return root
     }
@@ -329,13 +326,10 @@ enum MiniHTML {
             let ns = t as NSString
             let replacements: [(NSRange, String)] = regex.matches(in: t, range: NSRange(location: 0, length: ns.length)).compactMap { m -> (NSRange, String)? in
                 let body = ns.substring(with: NSRange(location: m.range.location + 2, length: m.range.length - 3))
-                if body.hasPrefix("x") || body.hasPrefix("X") {
-                    guard let v = UInt32(body.dropFirst(), radix: 16), v < 0x10000, v != 0 else { return nil }
-                    return (m.range, String(UnicodeScalar(v)!))
-                } else {
-                    guard let v = UInt32(body), v < 0x10000, v != 0 else { return nil }
-                    return (m.range, String(UnicodeScalar(v)!))
-                }
+                let hex = body.hasPrefix("x") || body.hasPrefix("X")
+                guard let v = UInt32(hex ? String(body.dropFirst()) : body, radix: hex ? 16 : 10),
+                      v != 0, let scalar = UnicodeScalar(v) else { return nil }
+                return (m.range, String(scalar))
             }
             for (range, replacement) in replacements.reversed() {
                 t = (t as NSString).replacingCharacters(in: range, with: replacement)

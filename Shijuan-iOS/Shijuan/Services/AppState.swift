@@ -86,7 +86,7 @@ final class AppState: ObservableObject {
                  sourceName: remote.sourceName, coverURL: remote.coverURL, intro: remote.intro)
         }
         let urls = sources.filter(\.enabled).map(\.baseURL)
-        let activeRuleSources = ruleSources.filter(\.enabled)
+        let activeRuleSources = ruleSources.filter { $0.enabled && $0.content?.images == nil }
         guard !urls.isEmpty || !activeRuleSources.isEmpty else {
             if remoteResults.isEmpty { searchError = "本地文库索引没有匹配结果；可在设置中导入规则书源。" }
             isSearching = false
@@ -174,7 +174,7 @@ final class AppState: ObservableObject {
     }
 
     /// Imports one JSON object or a JSON array of rule sources.
-    func addRuleSourceJSON(_ json: String) throws {
+    func addRuleSourceJSON(_ json: String, comicsOnly: Bool = false) throws {
         let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
         var decoded: [RuleSource] = []
         if trimmed.hasPrefix("[") {
@@ -186,8 +186,21 @@ final class AppState: ObservableObject {
         for source in decoded {
             guard !source.bases.isEmpty else { throw RuleSourceError.missingBase }
             guard source.search != nil || source.toc != nil else { throw RuleSourceError.noRules }
+            if comicsOnly || source.content?.images != nil {
+                guard let url = URL(string: source.baseURL), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
+                      source.search?.url.isEmpty == false, source.toc?.list.isEmpty == false,
+                      let expression = source.content?.images, let at = expression.lastIndex(of: "@"),
+                      at != expression.startIndex, expression.index(after: at) != expression.endIndex else {
+                    throw ComicFailure("漫画源需要有效的 base、search.url、toc.list 和 content.images（选择器@图片属性）")
+                }
+            }
         }
-        ruleSources.append(contentsOf: decoded)
+        var merged = ruleSources
+        for source in decoded {
+            if let index = merged.firstIndex(where: { $0.id == source.id }) { merged[index] = source }
+            else { merged.append(source) }
+        }
+        ruleSources = merged
     }
 
     func removeRuleSource(_ source: RuleSource) {

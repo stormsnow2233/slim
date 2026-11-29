@@ -149,7 +149,15 @@ struct RuleToc: Codable, Hashable {
 
 struct RuleContent: Codable, Hashable {
     var body: String = ""
+    var images: String?
     init(body: String) { self.body = body }
+
+    private enum CodingKeys: String, CodingKey { case body, images }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        images = try c.decodeIfPresent(String.self, forKey: .images)
+    }
 }
 
 enum RuleEngineError: LocalizedError {

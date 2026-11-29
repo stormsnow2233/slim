@@ -15,13 +15,15 @@
 - HTML/JSON/纯文本正文兼容与清洗
 - 阅读字号、行距、夜间背景和进度保存
 - 章节缓存、后台 BGProcessingTask 调度及通知
-- 漫画柜、包子漫画、动漫屋、漫画人、极速漫画的应用内源站浏览入口
+- 漫画柜、包子漫画、动漫屋、漫画人、极速漫画：源内搜索、章节目录与原生图片阅读，支持左右翻页、长图纵向滚动和页码续读；保留源站浏览入口
+- 「漫画 → 我的源」可导入拾卷格式的漫画规则 JSON：沿用 `search` 和 `toc`，用 `content.images` 指定图片选择器与属性（如 `.reader img@data-src`）
+- JM 独立入口沿用 Android 的开启方式：在「设置 → 关于」连续点十次应用名称，返回漫画页即可按关键词或 JM 编号搜索；阅读时按原图条带还原
 - 规则书源引擎 MVP（RuleSource/MiniHTML/RuleEngine，JSON 导入、启停）
 - 文件化章节正文存储（Application Support/ChapterContents）与缓存暂停/恢复
 - Cloudflare 清算（最小实现）：403/503 时隐形 WKWebView 解算并注入 cookies
-- Wenku8/JM/自定义代理配置
+- Wenku8 代理、自定义小说代理、内置 JM 反代
 
-当前仍不是 Android 全功能等价版本：漫画源目前通过应用内网页浏览，原生章节解析/图片阅读、完整 Android Sources/Rules 规则引擎、可靠持续后台下载/暂停恢复（BGTask 仅机会调度）和真机验证仍待实现。EPUB 导入为无第三方依赖的最小实现（ZIP 中心目录 + Compression 解压 + XMLParser 解析 OPF/spine），不支持 DRM 加密书籍。
+漫画离线下载、完整 Android Sources/Rules 规则引擎与可靠持续后台下载/暂停恢复（BGTask 仅机会调度）尚未移植。新增阅读流程仍待 iOS 设备验收。EPUB 导入为无第三方依赖的最小实现（ZIP 中心目录 + Compression 解压 + XMLParser 解析 OPF/spine），不支持 DRM 加密书籍。
 
 ## 最近完善
 

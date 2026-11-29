@@ -3,13 +3,21 @@ import UIKit
 
 struct ReaderView: View {
     let bookID: UUID
-    let chapterID: Int
+    @State private var chapterID: Int
     @EnvironmentObject private var state: AppState
-    @State private var fontSize: Double = 18
-    @State private var lineSpacing: Double = 8
-    @State private var readerTheme = 0
-    @State private var showProgress = false
+    @AppStorage("reader.fontSize") private var fontSize: Double = 18
+    @AppStorage("reader.lineSpacing") private var lineSpacing: Double = 8
+    @AppStorage("reader.theme") private var readerTheme = 0
+    @AppStorage("reader.showProgress") private var showProgress = false
+    @State private var showSettings = false
+    @State private var loading = true
+    @State private var retry = 0
     @State private var bodyText = ""
+
+    init(bookID: UUID, chapterID: Int) {
+        self.bookID = bookID
+        _chapterID = State(initialValue: chapterID)
+    }
 
     private var readerBackground: Color {
         switch readerTheme { case 1: return Color(red: 0.96, green: 0.91, blue: 0.78); case 2: return .black; default: return Color(uiColor: .systemBackground) }
@@ -21,41 +29,65 @@ struct ReaderView: View {
 
     var body: some View {
         ScrollView {
-            Text(bodyText.isEmpty ? "本章暂无正文。" : bodyText)
-                .font(.system(size: fontSize))
-                .lineSpacing(lineSpacing)
-                .foregroundStyle(readerForeground)
-                .textSelection(.enabled)
-                .padding()
+            if loading { ProgressView("正在加载正文…").padding() }
+            else if bodyText.isEmpty {
+                Text("本章暂无正文。").foregroundStyle(readerForeground).padding()
+                if chapter?.url != nil { Button("重新加载正文") { retry += 1 } }
+            } else {
+                Text(bodyText)
+                    .font(.system(size: fontSize))
+                    .lineSpacing(lineSpacing)
+                    .foregroundStyle(readerForeground)
+                    .textSelection(.enabled)
+                    .padding()
+            }
         }
+        .id(chapterID)
         .background(readerBackground.ignoresSafeArea())
-        .task(id: "\(bookID.uuidString)-\(chapterID)") {
-            updateProgress()
+        .task(id: "\(bookID.uuidString)-\(chapterID)-\(retry)") {
+            let requested = chapterID
+            loading = true
             bodyText = state.chapterContent(bookID: bookID, chapterID: chapterID)
             if bodyText.isEmpty { bodyText = chapter?.content ?? "" }
             if bodyText.isEmpty, chapter?.url != nil {
-                await state.loadChapterWithCloudflareRetry(bookID: bookID, chapterID: chapterID)
-                bodyText = state.chapterContent(bookID: bookID, chapterID: chapterID)
+                await state.loadChapterWithCloudflareRetry(bookID: bookID, chapterID: requested)
+                guard !Task.isCancelled, requested == chapterID else { return }
+                bodyText = state.chapterContent(bookID: bookID, chapterID: requested)
             }
+            loading = false
+            if !bodyText.isEmpty { updateProgress() }
         }
         .navigationTitle(chapter?.title ?? "阅读")
-        .overlay(alignment: .bottom) {
-            if showProgress, let book, let index = book.chapters.firstIndex(where: { $0.id == chapterID }) {
-                Text("第 \(index + 1)/\(book.chapters.count) 章")
-                    .font(.caption).padding(6).background(.ultraThinMaterial).clipShape(Capsule()).padding(.bottom, 8)
+        .safeAreaInset(edge: .bottom) {
+            if let book, let index = book.chapters.firstIndex(where: { $0.id == chapterID }) {
+                HStack {
+                    Button("上一章") { chapterID = book.chapters[index - 1].id }.disabled(index == 0)
+                    Spacer()
+                    if showProgress { Text("\(index + 1) / \(book.chapters.count)").font(.caption) }
+                    Spacer()
+                    Button("下一章") { chapterID = book.chapters[index + 1].id }.disabled(index + 1 >= book.chapters.count)
+                }.padding().background(.regularMaterial)
             }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { showSettings = true } label: { Label("排版", systemImage: "textformat.size") }
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack {
+                Form {
+                    Text("字号 \(Int(fontSize))")
                     Slider(value: $fontSize, in: 14...28, step: 1) { Text("字号") }
+                    Text("行距 \(Int(lineSpacing))")
                     Slider(value: $lineSpacing, in: 0...20, step: 1) { Text("行距") }
                     Picker("背景", selection: $readerTheme) {
                         Text("系统").tag(0); Text("护眼").tag(1); Text("夜间").tag(2)
                     }
                     Toggle("显示阅读进度", isOn: $showProgress)
                     Button("恢复默认") { fontSize = 18; lineSpacing = 8; readerTheme = 0 }
-                } label: { Image(systemName: "textformat.size") }
+                }.navigationTitle("阅读设置")
+                    .toolbar { Button("完成") { showSettings = false } }
             }
         }
     }

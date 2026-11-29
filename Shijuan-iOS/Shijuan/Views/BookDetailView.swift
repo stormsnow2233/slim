@@ -53,6 +53,9 @@ struct BookDetailView: View {
                             }.disabled(isLoadingDetail)
                         }
                     }
+                    if let active = book.currentChapterID, let chapter = book.chapters.first(where: { $0.id == active }) {
+                        NavigationLink("继续阅读 · \(chapter.title)") { ReaderView(bookID: book.id, chapterID: active) }
+                    }
                     Section("目录") {
                         ForEach(book.chapters) { chapter in
                             NavigationLink { ReaderView(bookID: book.id, chapterID: chapter.id) } label: {

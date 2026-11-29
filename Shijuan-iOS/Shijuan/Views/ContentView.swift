@@ -284,6 +284,9 @@ private struct AddRuleSourceRow: View {
 
 private struct SettingsView: View {
     @EnvironmentObject private var state: AppState
+    @AppStorage("comic.jm.enabled") private var jmEnabled = false
+    @State private var tapCount = 0
+    @State private var lastTap = Date.distantPast
 
     var body: some View {
         NavigationStack {
@@ -342,9 +345,20 @@ private struct SettingsView: View {
                     AddRuleSourceRow()
                 }
                 Section("关于") {
-                    LabeledContent("应用", value: "拾卷 iOS")
+                    Button {
+                        guard !jmEnabled else { return }
+                        let now = Date()
+                        tapCount = now.timeIntervalSince(lastTap) < 2.5 ? tapCount + 1 : 1
+                        lastTap = now
+                        if tapCount == 10 { jmEnabled = true; tapCount = 0 }
+                    } label: { LabeledContent("应用", value: "拾卷 iOS") }
+                    if jmEnabled {
+                        Toggle("JM源", isOn: $jmEnabled)
+                    } else if tapCount >= 5 {
+                        Text("再点 \(10 - tapCount) 次开启漫画入口").font(.caption)
+                    }
                     LabeledContent("版本", value: "0.2.0")
-                    Text("支持 TXT/PDF/EPUB 导入、规则书源、在线阅读与漫画源站浏览。")
+                    Text("支持 TXT/PDF/EPUB 导入、规则书源、小说阅读与漫画翻页。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
