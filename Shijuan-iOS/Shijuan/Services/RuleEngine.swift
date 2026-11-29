@@ -50,7 +50,7 @@ struct RuleEngine {
 
     /// Evaluates an expression like `.booklist a@href##/ads/##` against a node tree.
     static func evaluate(expression: String, on node: MiniHTMLNode, base: URL?) -> String {
-        var expr = expression.trimmingCharacters(in: .whitespaces)
+        let expr = expression.trimmingCharacters(in: .whitespaces)
         // ##regex##replacement rewrite
         if let range = expr.range(of: "##") {
             let head = String(expr[..<range.lowerBound])
@@ -177,6 +177,7 @@ struct RuleEngine {
         var attemptedURLs = Set<String>()
         var lastError: Error?
         for base in bases {
+            try Task.checkCancellation()
             guard let url = resolve(templated, relativeTo: base) else { throw RuleEngineError.badURL }
             guard attemptedURLs.insert(url.absoluteString).inserted else { continue }
             do {
@@ -254,13 +255,10 @@ struct RuleEngine {
         let coverRaw = rule.cover.isEmpty ? "" : Self.evaluate(expression: rule.cover, on: dom, base: base)
         let coverURL = coverRaw.isEmpty ? nil : resolve(coverRaw, relativeTo: bookURL)
         // TOC may live on the same page or a separate one via toc rule.
-        var chapters = try await toc(from: dom, base: base, pageURL: bookURL)
-        if chapters.isEmpty, let tocURL = dom.first("a") {
-            // No-op fallback; keep empty.
-            _ = tocURL
-        }
-        return RemoteDetail(title: title.isEmpty ? "未命名" : title,
-                            author: author.isEmpty ? "未知作者" : author,
+        let chapters = try await toc(from: dom, base: base, pageURL: bookURL)
+        let metaTitle = dom.first("meta[property='og:novel:book_name']")?.attribute("content")
+        return RemoteDetail(title: title.isEmpty ? metaTitle ?? "" : title,
+                            author: author,
                             intro: intro,
                             chapters: chapters,
                             coverURL: coverURL)
@@ -317,10 +315,10 @@ struct RuleEngine {
             let dom = MiniHTML.parse(html)
             // Common content containers fallback.
             let candidate = dom.select("#content, .content, .readcontent, .chapter-content, #chaptercontent").first
-            text = candidate.map { $0.allText } ?? dom.allText
+            text = Self.innerHTML(candidate ?? dom)
         }
         text = text.replacingOccurrences(of: "(?m)^\\s*[-–—_·*\\s]{4,}\\s*$", with: "", options: .regularExpression)
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NovelText.plain(text)
     }
 }
 

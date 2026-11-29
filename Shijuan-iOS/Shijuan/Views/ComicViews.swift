@@ -37,6 +37,7 @@ struct ComicRuleImportView: View {
 
 struct ComicDirectory: View {
     let comic: ComicItem
+    @EnvironmentObject private var state: AppState
     @State private var detail: ComicDetail?
     @State private var attempt = 0
     @State private var error: String?
@@ -68,6 +69,13 @@ struct ComicDirectory: View {
                     }
                     Spacer(minLength: 0)
                 }.padding(14).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                if comic.source != .jm {
+                    let saved = state.comicShelf.contains { $0.id == full.id }
+                    Button {
+                        if saved { state.comicShelf.removeAll { $0.id == full.id } }
+                        else { state.comicShelf.insert(full, at: 0) }
+                    } label: { Label(saved ? "已在书架" : "加入书架", systemImage: saved ? "bookmark.fill" : "bookmark") }
+                }
                 if let summary = full.summary, !summary.isEmpty {
                     Text("简介").font(.headline)
                     Text(summary).font(.subheadline).foregroundStyle(.secondary)
@@ -210,12 +218,11 @@ private struct ComicReader: View {
                         ComicScrollPages(pages: pages, jm: comic.source == .jm, page: $page, toggleControls: { controls.toggle() })
                             .id(chapter.url)
                     } else {
-                        TabView(selection: $page) {
-                            ForEach(pages.images.indices, id: \.self) { i in
-                                ComicPageImage(url: pages.images[i], referer: pages.referer, jm: comic.source == .jm).tag(i)
-                            }
-                        }.tabViewStyle(.page(indexDisplayMode: .never))
-                            .simultaneousGesture(TapGesture().onEnded { controls.toggle() })
+                        ComicPagedReader(pages: pages, jm: comic.source == .jm, page: $page) { fraction in
+                            if fraction < 0.30 { turn(-1, count: pages.images.count) }
+                            else if fraction > 0.70 { turn(1, count: pages.images.count) }
+                            else { controls.toggle() }
+                        }.id(chapter.url)
                     }
                 }.overlay(alignment: .bottomTrailing) {
                     if !controls { Text("\(page + 1) / \(pages.images.count)").font(.caption.monospacedDigit()).padding(5).background(.regularMaterial, in: Capsule()).padding(8).allowsHitTesting(false) }
@@ -223,13 +230,13 @@ private struct ComicReader: View {
                 if controls {
                     HStack {
                         Button(vertical || page == 0 ? "上一话" : "上一页") {
-                            if !vertical && page > 0 { page -= 1 } else { open(chapterIndex - 1, at: vertical ? 0 : Int.max) }
+                            if vertical { open(chapterIndex - 1, at: 0) } else { turn(-1, count: pages.images.count) }
                         }.disabled((vertical || page == 0) && chapterIndex == 0)
                         Spacer(); Button { overview = true } label: {
                             Label("\(page + 1) / \(pages.images.count)", systemImage: "square.grid.3x3").monospacedDigit()
                         }.accessibilityLabel("页面预览，第 \(page + 1) 页，共 \(pages.images.count) 页")
                         Spacer(); Button(vertical || page + 1 == pages.images.count ? "下一话" : "下一页") {
-                            if !vertical && page + 1 < pages.images.count { page += 1 } else { open(chapterIndex + 1, at: 0) }
+                            if vertical { open(chapterIndex + 1, at: 0) } else { turn(1, count: pages.images.count) }
                         }.disabled((vertical || page + 1 == pages.images.count) && chapterIndex + 1 == chapters.count)
                         Menu {
                             ForEach(chapters.indices, id: \.self) { i in Button(chapters[i].title) { open(i) } }
@@ -286,40 +293,81 @@ private struct ComicReader: View {
         guard chapters.indices.contains(index), index != chapterIndex else { return }
         pages = nil; requestedPage = start; chapterIndex = index
     }
+
+    private func turn(_ delta: Int, count: Int) {
+        let target = page + delta
+        if (0..<count).contains(target) { page = target }
+        else if chapters.indices.contains(chapterIndex + delta) { open(chapterIndex + delta, at: delta < 0 ? Int.max : 0) }
+        else { controls.toggle() }
+    }
 }
 
-private struct ComicPageImage: View {
-    let url: URL
-    let referer: URL
+private struct ComicPagedReader: View {
+    let pages: ComicPageList
     let jm: Bool
-    @State private var image: UIImage?
-    @State private var error: String?
-    @State private var attempt = 0
+    @Binding var page: Int
+    let tap: (CGFloat) -> Void
+    @StateObject private var window = PageWindow()
 
     var body: some View {
-        Group {
-            if let image {
-                GeometryReader { bounds in
-                    ScrollView(.vertical) {
-                        Image(uiImage: image).resizable().scaledToFit()
-                            .frame(width: bounds.size.width)
-                            .frame(minHeight: bounds.size.height)
-                    }
+        GeometryReader { bounds in
+            TabView(selection: $page) {
+                ForEach(pages.images.indices, id: \.self) { index in
+                    ZStack {
+                        if let error = window.errors[index] {
+                            VStack { Text(error); Button("重新加载本页") { window.load(index, pages: pages, jm: jm) } }
+                        } else {
+                            Group {
+                                if let image = window.images[index] {
+                                    ScrollView(.vertical) {
+                                        Image(uiImage: image).resizable().scaledToFit().frame(width: bounds.size.width)
+                                            .frame(minHeight: bounds.size.height)
+                                    }
+                                } else { ProgressView() }
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                                .simultaneousGesture(SpatialTapGesture().onEnded { event in
+                                    if index == page { tap(event.location.x / max(1, bounds.size.width)) }
+                                })
+                        }
+                    }.tag(index)
                 }
-            } else if let error { VStack { Text(error); Button("重新加载本页") { attempt += 1 } } }
-            else { ProgressView() }
+            }.tabViewStyle(.page(indexDisplayMode: .never))
         }
-        .task(id: "\(url.absoluteString)|\(attempt)") {
-            image = nil; error = nil
-            do {
-                let loaded = try await ComicArtwork.load(url, referer: referer, jm: jm)
-                try Task.checkCancellation()
-                image = loaded
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-        }
-        .onDisappear { image = nil }
+        .onAppear { window.move(to: page, pages: pages, jm: jm) }
+        .onChange(of: page) { window.move(to: $0, pages: pages, jm: jm) }
+        .onDisappear { window.clear() }
+    }
+}
+
+@MainActor private final class PageWindow: ObservableObject {
+    @Published private(set) var images: [Int: UIImage] = [:]
+    @Published private(set) var errors: [Int: String] = [:]
+    private var tasks: [Int: Task<Void, Never>] = [:]
+
+    func move(to page: Int, pages: ComicPageList, jm: Bool) {
+        let nearby = [page, page + 1, page - 1].filter(pages.images.indices.contains)
+        for index in Array(tasks.keys) where !nearby.contains(index) { tasks.removeValue(forKey: index)?.cancel() }
+        images = images.filter { nearby.contains($0.key) }
+        errors = errors.filter { nearby.contains($0.key) }
+        for index in nearby where images[index] == nil && errors[index] == nil && tasks[index] == nil { load(index, pages: pages, jm: jm) }
     }
 
+    func load(_ index: Int, pages: ComicPageList, jm: Bool) {
+        errors[index] = nil
+        tasks[index] = Task {
+            do {
+                let image = try await ComicArtwork.preparedPage(pages.images[index], referer: pages.referer, jm: jm)
+                try Task.checkCancellation()
+                images[index] = image
+            } catch { if !Task.isCancelled { errors[index] = error.localizedDescription } }
+            if !Task.isCancelled { tasks[index] = nil }
+        }
+    }
+
+    func clear() {
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll(); images.removeAll(); errors.removeAll()
+    }
 }
 
 struct ComicBrowserView: View {

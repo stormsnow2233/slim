@@ -13,6 +13,19 @@ struct Book: Identifiable, Hashable, Codable {
     var intro: String = ""
     var isImported: Bool = false
     var currentChapterID: Int? = nil
+    // Books saved before shelf membership was separate from reading history were all on the shelf.
+    var isShelved: Bool?
+    var lastReadAt: Date?
+    var onShelf: Bool { isShelved ?? true }
+
+    mutating func mergeMetadata(title: String, author: String, intro: String, cover: URL?) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty && name != "未命名" { self.title = name }
+        let writer = author.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !writer.isEmpty && writer != "未知作者" { self.author = writer }
+        if !intro.isEmpty { self.intro = NovelText.plain(intro) }
+        if let cover { self.coverURL = cover }
+    }
 
     init(id: UUID = UUID(), title: String, author: String, progress: Double = 0, isDownloaded: Bool = false, chapters: [Chapter] = [], sourceURL: URL? = nil, sourceName: String = "", coverURL: URL? = nil, intro: String = "", isImported: Bool = false, currentChapterID: Int? = nil) {
         self.id = id

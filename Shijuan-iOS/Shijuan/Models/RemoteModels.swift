@@ -41,8 +41,8 @@ struct RemoteDetail: Codable {
             self = detail
             return
         }
-        title = (try? c.decode(String.self, forKey: .title)) ?? (try? c.decode(String.self, forKey: .name)) ?? "未命名"
-        author = (try? c.decode(String.self, forKey: .author)) ?? "未知作者"
+        title = (try? c.decode(String.self, forKey: .title)) ?? (try? c.decode(String.self, forKey: .name)) ?? ""
+        author = (try? c.decode(String.self, forKey: .author)) ?? ""
         intro = (try? c.decode(String.self, forKey: .intro)) ?? (try? c.decode(String.self, forKey: .description)) ?? ""
         let cover = (try? c.decode(String.self, forKey: .coverURL)) ?? (try? c.decode(String.self, forKey: .cover))
         coverURL = cover.flatMap(URL.init(string:))

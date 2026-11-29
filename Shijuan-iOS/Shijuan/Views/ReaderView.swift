@@ -48,7 +48,6 @@ struct ReaderView: View {
             let requested = chapterID
             loading = true
             bodyText = state.chapterContent(bookID: bookID, chapterID: chapterID)
-            if bodyText.isEmpty { bodyText = chapter?.content ?? "" }
             if bodyText.isEmpty, chapter?.url != nil {
                 await state.loadChapterWithCloudflareRetry(bookID: bookID, chapterID: requested)
                 guard !Task.isCancelled, requested == chapterID else { return }
@@ -97,6 +96,7 @@ struct ReaderView: View {
         var updated = book
         updated.progress = Double(index + 1) / Double(book.chapters.count)
         updated.currentChapterID = chapterID
+        updated.lastReadAt = Date()
         state.updateBook(updated)
     }
 }

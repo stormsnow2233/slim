@@ -46,7 +46,8 @@ final class MiniHTMLNode {
     }
 
     static func matches(_ node: MiniHTMLNode, selector: String) -> Bool {
-        splitSelectorGroups(selector).contains { matchesChain(node, selector: $0) }
+        if selector == node.tag { return true }
+        return splitSelectorGroups(selector).contains { matchesChain(node, selector: $0) }
     }
 
     private static func splitSelectorGroups(_ selector: String) -> [String] {
@@ -254,6 +255,7 @@ final class MiniHTMLNode {
 }
 
 enum MiniHTML {
+    private static let attrRegex = try? NSRegularExpression(pattern: #"([\w-]+)\s*=\s*("([^"]*)"|'([^']*)'|[^\s">]+)"#)
     /// Parse HTML into a DOM tree. This is a tolerant parser: unclosed tags,
     /// missing quotes and malformed markup are handled best-effort.
     static func parse(_ html: String) -> MiniHTMLNode {
@@ -301,7 +303,6 @@ enum MiniHTML {
             } else {
                 flushText()
                 let node = MiniHTMLNode(tag: tag)
-                let attrRegex = try? NSRegularExpression(pattern: #"([\w-]+)\s*=\s*("([^"]*)"|'([^']*)'|[^\s">]+)"#)
                 let ans = attrsRaw as NSString
                 for am in attrRegex?.matches(in: attrsRaw, range: NSRange(location: 0, length: ans.length)) ?? [] {
                     let key = ans.substring(with: am.range(at: 1)).lowercased()
@@ -322,6 +323,7 @@ enum MiniHTML {
     }
 
     static func decodeEntities(_ s: String) -> String {
+        guard s.contains("&") else { return s }
         var t = s
         for (e, c) in [("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
                        ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&ldquo;", "“"), ("&rdquo;", "”")] {
@@ -341,5 +343,25 @@ enum MiniHTML {
             }
         }
         return t
+    }
+}
+
+/// Remote chapter bodies can be HTML fragments, or HTML escaped inside JSON or a text node.
+enum NovelText {
+    static func plain(_ raw: String) -> String {
+        var text = raw
+        for _ in 0..<3 where text.contains("&") {
+            let decoded = MiniHTML.decodeEntities(text)
+            if decoded == text { break }
+            text = decoded
+        }
+        if text.contains("<") {
+            text = text.replacingOccurrences(of: #"(?is)<!--.*?-->|<(script|style|head)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: #"(?i)<(?:br|hr)\b[^>]*>|</(?:p|div|section|article|li|h[1-6]|tr|blockquote)\s*>"#, with: "\n", options: .regularExpression)
+            // Only remove HTML elements. Comparisons and angle-bracketed names in prose are text.
+            text = text.replacingOccurrences(of: #"(?i)</?(?:html|body|p|div|br|hr|section|article|main|header|footer|nav|aside|li|ol|ul|h[1-6]|blockquote|pre|code|span|strong|b|em|i|a|font|small|sub|sup|ruby|rt|rp|img|figure|figcaption|center|u|s|table|tr|td|th)\b(?:[^>"']|"[^"]*"|'[^']*')*>"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: #"\n(?:[\t ]*\r?\n){2,}"#, with: "\n\n", options: .regularExpression)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

@@ -9,7 +9,7 @@ private struct ExploreRequest: Equatable {
 
 struct ComicSearchView: View {
     @EnvironmentObject private var state: AppState
-    @AppStorage("comic.jm.enabled") private var jmEnabled = false
+    let jmOnly: Bool
     @State private var pickedID: String?
     @State private var input = ""
     @State private var keyword = ""
@@ -22,13 +22,10 @@ struct ComicSearchView: View {
     @FocusState private var searching: Bool
 
     private var sources: [ComicSourceEntry] {
-        ComicSourceEntry.builtins + state.ruleSources.compactMap { rule in
-            guard rule.enabled, rule.content?.images != nil, let base = URL(string: rule.baseURL) else { return nil }
-            return .rule(rule, base)
-        }
+        state.comicSources
     }
     private var selected: ComicSourceEntry? {
-        if jmEnabled && pickedID == ComicSourceEntry.jm.id { return .jm }
+        if jmOnly { return .jm }
         return sources.first { $0.id == pickedID }
     }
     private var request: ExploreRequest {
@@ -40,13 +37,12 @@ struct ComicSearchView: View {
     }
 
     var body: some View {
-        NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 searchField.padding(.horizontal, 16).padding(.vertical, 6)
                 HStack {
                     Text(keyword.isEmpty ? "热门榜" : "搜索结果").font(.headline)
                     Text("\(visible.count) 部").font(.caption).foregroundStyle(.secondary)
-                    Spacer(); sourceMenu
+                    Spacer(); if !jmOnly { sourceMenu }
                 }.padding(.horizontal, 16).padding(.vertical, 8)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
@@ -81,7 +77,6 @@ struct ComicSearchView: View {
             .navigationDestination(isPresented: $importing) { ComicRuleImportView() }
             .onAppear { loadHistory() }
             .task(id: request) { await load(request) }
-        }
     }
 
     private var searchField: some View {
@@ -98,9 +93,8 @@ struct ComicSearchView: View {
 
     private var sourceMenu: some View {
         Menu {
-            Button("全部来源") { select(nil) }
-            ForEach(sources) { source in Button(source.name) { select(source) } }
-            if jmEnabled { Section("独立来源") { Button("JM源") { select(.jm) } } }
+            Button("全部来源") { pickedID = nil }
+            ForEach(sources) { source in Button(source.name) { pickedID = source.id } }
         } label: { Label(selected?.name ?? "全部来源", systemImage: "line.3.horizontal.decrease.circle").font(.subheadline) }
     }
 
@@ -129,11 +123,6 @@ struct ComicSearchView: View {
         if keyword == term { revision += 1 } else { keyword = term }
     }
 
-    private func select(_ source: ComicSourceEntry?) {
-        // Keep the independent catalog's searches out of the aggregated sources, in both directions.
-        if (selected == .jm) != (source == .jm) { input = ""; keyword = "" }
-        pickedID = source?.id
-    }
 
     @MainActor private func load(_ query: ExploreRequest) async {
         if currentRequest != query {
@@ -157,7 +146,7 @@ struct ComicSearchView: View {
     }
 
     private func loadHistory() {
-        history = ComicHistory.items(for: sources + (jmEnabled ? [.jm] : []))
+        history = ComicHistory.items(for: jmOnly ? [.jm] : sources)
     }
 }
 
@@ -233,6 +222,12 @@ struct ComicCover: View {
 }
 
 enum ComicArtwork {
+    static func preparedPage(_ url: URL, referer: URL, jm: Bool) async throws -> UIImage {
+        let image = try await load(url, referer: referer, jm: jm)
+        try Task.checkCancellation()
+        return await image.byPreparingForDisplay() ?? image
+    }
+
     static func load(_ url: URL, referer: URL, jm: Bool, thumbnail: Bool = false, page: Bool = true) async throws -> UIImage {
         let data = try await ComicCatalog.data(url, referer: referer, headers: jm ? ["X-JM": "1"] : [:])
         try Task.checkCancellation()

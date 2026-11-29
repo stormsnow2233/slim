@@ -8,6 +8,8 @@ final class AppState: ObservableObject {
     @Published var books: [Book] { didSet { persist() } }
     @Published var searchText = ""
     @Published private(set) var remoteResults: [Book] = []
+    @Published private(set) var searched = ""
+    private var searchTask: Task<Void, Never>?
     @Published private(set) var isSearching = false
     @Published var searchError: String?
     @Published var proxy: ProxyConfiguration { didSet { persistProxy() } }
@@ -70,68 +72,72 @@ final class AppState: ObservableObject {
         }
     }
 
-    var filteredBooks: [Book] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return books }
-        return books.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.author.localizedCaseInsensitiveContains(query) }
+    var shelfBooks: [Book] { books.filter(\.onShelf) }
+
+    var comicSources: [ComicSourceEntry] {
+        ComicSourceEntry.builtins + ruleSources.compactMap { rule in
+            guard rule.enabled, rule.content?.images != nil, let base = URL(string: rule.baseURL) else { return nil }
+            return .rule(rule, base)
+        }
+    }
+    @Published var comicShelf: [ComicItem] = {
+        guard let data = UserDefaults.standard.data(forKey: "comic.shelf") else { return [] }
+        return (try? JSONDecoder().decode([ComicItem].self, from: data)) ?? []
+    }() {
+        didSet { if let data = try? JSONEncoder().encode(comicShelf) { UserDefaults.standard.set(data, forKey: "comic.shelf") } }
     }
 
     func searchRemote() {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { remoteResults = []; return }
-        isSearching = true
+        searchTask?.cancel()
+        searched = keyword
+        isSearching = !keyword.isEmpty
         searchError = nil
-        remoteResults = Wenku8Catalog.search(keyword: keyword).map { remote in
-            Book(title: remote.title, author: remote.author, sourceURL: remote.url,
-                 sourceName: remote.sourceName, coverURL: remote.coverURL, intro: remote.intro)
-        }
-        let urls = sources.filter(\.enabled).map(\.baseURL)
+        remoteResults = []
+        guard !keyword.isEmpty else { return }
+        remoteResults = shelfBooks.filter { $0.title.localizedCaseInsensitiveContains(keyword) || $0.author.localizedCaseInsensitiveContains(keyword) }
+        let catalogs = sources.filter(\.enabled)
         let activeRuleSources = ruleSources.filter { $0.enabled && $0.content?.images == nil }
-        guard !urls.isEmpty || !activeRuleSources.isEmpty else {
-            if remoteResults.isEmpty { searchError = "本地文库索引没有匹配结果；可在设置中导入规则书源。" }
-            isSearching = false
-            return
-        }
-        Task {
-            let outcomes = await withTaskGroup(of: ([RemoteBook], String?).self, returning: [([RemoteBook], String?)].self) { group in
-                for url in urls {
+        searchTask = Task {
+            var seen = Set(remoteResults.compactMap(\.sourceURL))
+            var lastError: String?
+            await withTaskGroup(of: ([RemoteBook], String?).self) { group in
+                group.addTask { (Wenku8Catalog.search(keyword: keyword), nil) }
+                for catalog in catalogs {
                     group.addTask {
-                        do { return (try await RemoteCatalog(proxyBaseURL: url).search(keyword: keyword), nil) }
+                        do { return (try await RemoteCatalog(proxyBaseURL: catalog.baseURL).search(keyword: keyword, sourceName: catalog.name), nil) }
                         catch { return ([], error.localizedDescription) }
                     }
                 }
                 for source in activeRuleSources {
                     group.addTask {
                         do {
-                            let books = try await RuleEngine(source: source).search(keyword: keyword).map { remote in
-                                RemoteBook(title: remote.title, author: remote.author, url: remote.url,
-                                           sourceName: remote.sourceName, coverURL: remote.coverURL, intro: remote.intro)
-                            }
-                            return (books, nil)
+                            return (try await RuleEngine(source: source, timeout: 8).search(keyword: keyword), nil)
                         } catch {
                             return ([], "\(source.name)：\(error.localizedDescription)")
                         }
                     }
                 }
-                var values: [([RemoteBook], String?)] = []
-                for await value in group { values.append(value) }
-                return values
+                for await (items, error) in group {
+                    guard !Task.isCancelled else { break }
+                    if let error { lastError = error }
+                    var batch: [Book] = []
+                    for item in items where seen.insert(item.url).inserted {
+                        if let i = books.firstIndex(where: { $0.sourceURL == item.url }) {
+                            if books[i].title == "未命名" && item.title != "未命名" {
+                                books[i].mergeMetadata(title: item.title, author: item.author, intro: item.intro, cover: item.coverURL)
+                            }
+                            batch.append(books[i])
+                        } else {
+                            batch.append(Book(title: item.title, author: item.author, sourceURL: item.url,
+                                              sourceName: item.sourceName, coverURL: item.coverURL, intro: NovelText.plain(item.intro)))
+                        }
+                    }
+                    if !batch.isEmpty { remoteResults.append(contentsOf: batch) }
+                }
             }
-            var seen = Set(remoteResults.map { "\($0.title.lowercased())|\($0.author.lowercased())" })
-            let onlineResults = outcomes.flatMap { $0.0 }.compactMap { item -> Book? in
-                let key = "\(item.title.lowercased())|\(item.author.lowercased())"
-                guard seen.insert(key).inserted else { return nil }
-                return Book(title: item.title, author: item.author, progress: 0,
-                            isDownloaded: false, chapters: [], sourceURL: item.url,
-                            sourceName: item.sourceName, coverURL: item.coverURL, intro: item.intro)
-            }
-            remoteResults.append(contentsOf: onlineResults)
-            let errors = outcomes.compactMap { $0.1 }
-            if remoteResults.isEmpty {
-                searchError = errors.first ?? "没有找到结果"
-            } else if let error = errors.first {
-                searchError = "部分书源加载失败：\(error)"
-            }
+            guard !Task.isCancelled else { return }
+            if remoteResults.isEmpty { searchError = lastError ?? "试试其他书名或作者" }
             isSearching = false
         }
     }
@@ -215,21 +221,17 @@ final class AppState: ObservableObject {
     /// Fetches detail/toc through the rule engine when the book belongs to a
     /// rule source (sourceName matches the rule source name), falling back to
     /// the proxy catalog otherwise.
-    func loadDetailForBook(bookID: UUID) async {
+    func loadDetailForBook(bookID: UUID) async throws {
         guard let index = books.firstIndex(where: { $0.id == bookID }) else { return }
         let book = books[index]
         if let ruleSource = ruleSources.first(where: { $0.name == book.sourceName }),
            let bookURL = book.sourceURL {
-            do {
-                let engine = RuleEngine(source: ruleSource)
-                let detail = try await engine.detail(bookURL: bookURL)
-                await MainActor.run { mergeRemoteDetail(bookID: bookID, detail: detail) }
-                return
-            } catch {
-                await MainActor.run { searchError = "规则书源详情加载失败: \(error.localizedDescription)" }
-            }
+            let detail = try await RuleEngine(source: ruleSource).detail(bookURL: bookURL)
+            try Task.checkCancellation()
+            mergeRemoteDetail(bookID: bookID, detail: detail)
+            return
         }
-        await loadRemoteDetail(bookID: bookID)
+        try await loadRemoteDetail(bookID: bookID)
     }
 
     /// Loads chapter content when empty (UI entry point). Downloads route
@@ -257,20 +259,28 @@ final class AppState: ObservableObject {
 
     enum SourceError: LocalizedError { case invalidURL; var errorDescription: String? { "书源地址无效" } }
 
-    func addRemoteBook(_ remote: RemoteBook) {
-        guard !books.contains(where: { $0.title == remote.title && $0.author == remote.author }) else { return }
-        books.insert(Book(title: remote.title, author: remote.author, sourceURL: remote.url,
-                          sourceName: remote.sourceName, coverURL: remote.coverURL, intro: remote.intro), at: 0)
+    func openResult(_ result: Book) -> UUID {
+        if let saved = books.first(where: { $0.id == result.id || (result.sourceURL != nil && $0.sourceURL == result.sourceURL) }) { return saved.id }
+        var record = result
+        record.isShelved = false
+        books.insert(record, at: 0)
+        return record.id
     }
 
     func mergeRemoteDetail(bookID: UUID, detail: RemoteDetail) {
         guard let index = books.firstIndex(where: { $0.id == bookID }) else { return }
-        if !detail.title.isEmpty { books[index].title = detail.title }
-        if !detail.author.isEmpty { books[index].author = detail.author }
-        if !detail.intro.isEmpty { books[index].intro = detail.intro }
-        if let coverURL = detail.coverURL { books[index].coverURL = coverURL }
-        var usedChapterIDs = Set<Int>()
-        books[index].chapters = detail.chapters.enumerated().map { offset, summary in
+        var book = books[index]
+        book.mergeMetadata(title: detail.title, author: detail.author, intro: detail.intro, cover: detail.coverURL)
+        guard !detail.chapters.isEmpty else { books[index] = book; return }
+        var previous: [URL: Chapter] = [:]
+        for chapter in book.chapters { if let url = chapter.url { previous[url] = chapter } }
+        var usedChapterIDs = Set(book.chapters.map(\.id))
+        var seen = Set<URL>()
+        book.chapters = detail.chapters.enumerated().compactMap { offset, summary in
+            guard seen.insert(summary.url).inserted else { return nil }
+            if let old = previous[summary.url] {
+                return Chapter(id: old.id, title: summary.title, url: summary.url, content: old.content, isCached: old.isCached || summary.isCached)
+            }
             var chapterID = summary.id
             if usedChapterIDs.contains(chapterID) {
                 chapterID = offset
@@ -281,7 +291,8 @@ final class AppState: ObservableObject {
             usedChapterIDs.insert(chapterID)
             return Chapter(id: chapterID, title: summary.title, url: summary.url, isCached: summary.isCached)
         }
-        books[index].isDownloaded = !detail.chapters.isEmpty && detail.chapters.allSatisfy(\.isCached)
+        book.isDownloaded = !book.chapters.isEmpty && book.chapters.allSatisfy(\.isCached)
+        books[index] = book
     }
 
     // MARK: - File-backed chapter bodies
@@ -299,32 +310,26 @@ final class AppState: ObservableObject {
     }
 
     /// Loads a remote book's directory using the configured proxy.
-    func loadRemoteDetail(bookID: UUID) async {
+    private func loadRemoteDetail(bookID: UUID) async throws {
         guard let book = books.first(where: { $0.id == bookID }),
               let sourceURL = book.sourceURL else { return }
         if book.sourceName == Wenku8Catalog.sourceName {
             guard let aid = Wenku8Catalog.bookID(from: sourceURL) else {
-                searchError = "无法识别文库书籍编号"
-                return
+                throw URLError(.badURL)
             }
-            do { try await loadWenku8Book(bookID: bookID, aid: aid) }
-            catch { searchError = "加载文库目录失败：\(error.localizedDescription)" }
+            try await loadWenku8Book(bookID: bookID, aid: aid)
             return
         }
-        do {
-            let remote = RemoteBook(title: book.title, author: book.author, url: sourceURL,
-                                    sourceName: book.sourceName)
-            let base = catalogBase(for: book)
-            let detail = try await RemoteCatalog(proxyBaseURL: base).detail(for: remote)
-            mergeRemoteDetail(bookID: bookID, detail: detail)
-        } catch {
-            searchError = "加载目录失败：\(error.localizedDescription)"
-        }
+        let remote = RemoteBook(title: book.title, author: book.author, url: sourceURL, sourceName: book.sourceName)
+        let detail = try await RemoteCatalog(proxyBaseURL: catalogBase(for: book)).detail(for: remote)
+        try Task.checkCancellation()
+        mergeRemoteDetail(bookID: bookID, detail: detail)
     }
 
     private func loadWenku8Book(bookID: UUID, aid: Int) async throws {
         guard let book = books.first(where: { $0.id == bookID }) else { return }
         let bodies = try await Wenku8Catalog.downloadChapters(bookID: aid)
+        try Task.checkCancellation()
         let summaries = bodies.enumerated().map { index, body in
             ChapterSummary(id: index, title: body.title,
                            url: URL(string: "wenku8://\(aid)/chapter/\(index)")!,
@@ -371,7 +376,13 @@ final class AppState: ObservableObject {
 
     /// Resolves a chapter's displayable body, reading from files on demand.
     func chapterContent(bookID: UUID, chapterID: Int) -> String {
-        storedContent(bookID: bookID, chapterID: chapterID)
+        guard let book = books.first(where: { $0.id == bookID }) else { return "" }
+        let body = ContentStore.shared.content(bookID: bookID, chapterID: chapterID)
+            ?? book.chapters.first { $0.id == chapterID }?.content ?? ""
+        guard book.sourceURL != nil, body.contains("<") || body.contains("&") else { return body }
+        let plain = NovelText.plain(body)
+        if plain != body { ContentStore.shared.save(plain, bookID: bookID, chapterID: chapterID) }
+        return plain
     }
 
     // MARK: - Cloudflare clearance
@@ -516,7 +527,7 @@ final class AppState: ObservableObject {
         guard let task = task as? BGProcessingTask else { return }
         scheduleCacheRefresh()
         let work = Task { @MainActor in
-            for book in books where !book.isDownloaded && book.sourceURL != nil {
+            for book in shelfBooks where !book.isDownloaded && book.sourceURL != nil {
                 await cacheRemaining(bookID: book.id)
                 if let refreshed = books.first(where: { $0.id == book.id }) {
                     postCacheNotification(book: refreshed, completed: refreshed.isDownloaded)

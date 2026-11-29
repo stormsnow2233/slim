@@ -83,29 +83,15 @@ struct RemoteCatalog {
         if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             for key in ["content", "text", "body", "html"] {
                 if let value = object[key] as? String, !value.isEmpty {
-                    return Self.cleanContent(value)
+                    return NovelText.plain(value)
                 }
             }
         }
         let raw = String(decoding: data, as: UTF8.self)
-        return Self.cleanContent(raw)
+        return NovelText.plain(raw)
     }
 
-    private static func cleanContent(_ raw: String) -> String {
-        // Sources commonly return HTML fragments; keep readable text for the SwiftUI reader.
-        var text = raw.replacingOccurrences(of: "<br\\s*/?>", with: "\\n", options: .regularExpression)
-        text = text.replacingOccurrences(of: "<p\\b[^>]*>", with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: "</div\\s*>", with: "\\n", options: .regularExpression)
-        text = text.replacingOccurrences(of: "</p\\s*>", with: "\\n", options: .regularExpression)
-        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    func search(keyword: String) async throws -> [RemoteBook] {
+    func search(keyword: String, sourceName: String) async throws -> [RemoteBook] {
         guard !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         var components = URLComponents(url: proxyBaseURL.appendingPathComponent("search"), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "q", value: keyword)]
@@ -135,7 +121,7 @@ struct RemoteCatalog {
                     : cover
             }
             return RemoteBook(title: item.title, author: item.author, url: resolvedURL,
-                              sourceName: item.sourceName, coverURL: resolvedCover, intro: item.intro)
+                              sourceName: sourceName, coverURL: resolvedCover, intro: item.intro)
         }
     }
 }
