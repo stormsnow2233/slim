@@ -89,6 +89,7 @@ final class AppState: ObservableObject {
 
     func searchRemote() {
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isSearching && keyword == searched { return }
         searchTask?.cancel()
         searched = keyword
         isSearching = !keyword.isEmpty
@@ -102,7 +103,9 @@ final class AppState: ObservableObject {
             var seen = Set(remoteResults.compactMap(\.sourceURL))
             var lastError: String?
             await withTaskGroup(of: ([RemoteBook], String?).self) { group in
-                group.addTask { (Wenku8Catalog.search(keyword: keyword), nil) }
+                if activeRuleSources.contains(where: { $0.id == "wenku8" }) {
+                    group.addTask { (Wenku8Catalog.search(keyword: keyword), nil) }
+                }
                 for catalog in catalogs {
                     group.addTask {
                         do { return (try await RemoteCatalog(proxyBaseURL: catalog.baseURL).search(keyword: keyword, sourceName: catalog.name), nil) }
@@ -122,13 +125,14 @@ final class AppState: ObservableObject {
                     guard !Task.isCancelled else { break }
                     if let error { lastError = error }
                     var batch: [Book] = []
-                    for item in items where seen.insert(item.url).inserted {
+                    for item in items {
                         if let i = books.firstIndex(where: { $0.sourceURL == item.url }) {
                             if books[i].title == "未命名" && item.title != "未命名" {
                                 books[i].mergeMetadata(title: item.title, author: item.author, intro: item.intro, cover: item.coverURL)
+                                if let row = remoteResults.firstIndex(where: { $0.id == books[i].id }) { remoteResults[row] = books[i] }
                             }
-                            batch.append(books[i])
-                        } else {
+                            if seen.insert(item.url).inserted { batch.append(books[i]) }
+                        } else if seen.insert(item.url).inserted {
                             batch.append(Book(title: item.title, author: item.author, sourceURL: item.url,
                                               sourceName: item.sourceName, coverURL: item.coverURL, intro: NovelText.plain(item.intro)))
                         }
@@ -224,6 +228,13 @@ final class AppState: ObservableObject {
     func loadDetailForBook(bookID: UUID) async throws {
         guard let index = books.firstIndex(where: { $0.id == bookID }) else { return }
         let book = books[index]
+        if book.sourceName == Wenku8Catalog.sourceName, let url = book.sourceURL,
+           let aid = Wenku8Catalog.bookID(from: url) {
+            if book.title == "未命名", let title = await Wenku8Catalog.indexedTitle(for: aid),
+               let current = books.firstIndex(where: { $0.id == bookID && $0.title == "未命名" }) { books[current].title = title }
+            if book.chapters.isEmpty { try await loadWenku8Book(bookID: bookID, aid: aid) }
+            return
+        }
         if let ruleSource = ruleSources.first(where: { $0.name == book.sourceName }),
            let bookURL = book.sourceURL {
             let detail = try await RuleEngine(source: ruleSource).detail(bookURL: bookURL)
@@ -297,29 +308,17 @@ final class AppState: ObservableObject {
 
     // MARK: - File-backed chapter bodies
 
-    /// Chapter content is persisted as files via ContentStore; the in-memory
-    /// `Chapter.content` is only a cache for the currently shown chapter.
-    private func storedContent(bookID: UUID, chapterID: Int) -> String {
-        ContentStore.shared.content(bookID: bookID, chapterID: chapterID) ?? ""
-    }
-
-    /// Removes the downloaded bodies of an imported book from disk.
+    /// Removes the record and its downloaded bodies.
     func deleteBook(_ book: Book) {
         ContentStore.shared.remove(bookID: book.id)
         books.removeAll { $0.id == book.id }
+        remoteResults.removeAll { $0.id == book.id }
     }
 
     /// Loads a remote book's directory using the configured proxy.
     private func loadRemoteDetail(bookID: UUID) async throws {
         guard let book = books.first(where: { $0.id == bookID }),
               let sourceURL = book.sourceURL else { return }
-        if book.sourceName == Wenku8Catalog.sourceName {
-            guard let aid = Wenku8Catalog.bookID(from: sourceURL) else {
-                throw URLError(.badURL)
-            }
-            try await loadWenku8Book(bookID: bookID, aid: aid)
-            return
-        }
         let remote = RemoteBook(title: book.title, author: book.author, url: sourceURL, sourceName: book.sourceName)
         let detail = try await RemoteCatalog(proxyBaseURL: catalogBase(for: book)).detail(for: remote)
         try Task.checkCancellation()
@@ -335,13 +334,14 @@ final class AppState: ObservableObject {
                            url: URL(string: "wenku8://\(aid)/chapter/\(index)")!,
                            isCached: true)
         }
-        for (index, body) in bodies.enumerated() {
-            ContentStore.shared.save(body.content, bookID: bookID, chapterID: index)
-        }
         mergeRemoteDetail(bookID: bookID,
                           detail: RemoteDetail(title: book.title, author: book.author,
                                                intro: book.intro, chapters: summaries,
-                                               coverURL: book.coverURL))
+                                                coverURL: book.coverURL))
+        guard let chapters = books.first(where: { $0.id == bookID })?.chapters else { return }
+        for (chapter, body) in zip(chapters, bodies) {
+            ContentStore.shared.save(body.content, bookID: bookID, chapterID: chapter.id)
+        }
     }
 
     private func catalogBase(for book: Book) -> URL {

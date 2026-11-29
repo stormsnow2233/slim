@@ -10,6 +10,8 @@ struct ReaderView: View {
     @AppStorage("reader.theme") private var readerTheme = 0
     @AppStorage("reader.showProgress") private var showProgress = false
     @State private var showSettings = false
+    @State private var controls = true
+    @State private var showDirectory = false
     @State private var loading = true
     @State private var retry = 0
     @State private var bodyText = ""
@@ -28,21 +30,30 @@ struct ReaderView: View {
     private var chapter: Chapter? { book?.chapters.first(where: { $0.id == chapterID }) }
 
     var body: some View {
-        ScrollView {
+        GeometryReader { bounds in
+          ScrollView {
             if loading { ProgressView("正在加载正文…").padding() }
             else if bodyText.isEmpty {
                 Text("本章暂无正文。").foregroundStyle(readerForeground).padding()
                 if chapter?.url != nil { Button("重新加载正文") { retry += 1 } }
             } else {
-                Text(bodyText)
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(chapter?.title ?? "").font(.title2.bold())
+                    Text(bodyText)
                     .font(.system(size: fontSize))
                     .lineSpacing(lineSpacing)
-                    .foregroundStyle(readerForeground)
                     .textSelection(.enabled)
-                    .padding()
+                }.foregroundStyle(readerForeground).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.vertical, 12)
             }
+          }.id(chapterID).frame(maxWidth: .infinity).contentShape(Rectangle())
+            .simultaneousGesture(SpatialTapGesture().onEnded { event in
+                guard !bodyText.isEmpty else { return }
+                let fraction = event.location.x / max(bounds.size.width, 1)
+                if fraction < 0.28 { switchChapter(-1) }
+                else if fraction > 0.72 { switchChapter(1) }
+                else { controls.toggle() }
+            })
         }
-        .id(chapterID)
         .background(readerBackground.ignoresSafeArea())
         .task(id: "\(bookID.uuidString)-\(chapterID)-\(retry)") {
             let requested = chapterID
@@ -56,21 +67,30 @@ struct ReaderView: View {
             loading = false
             if !bodyText.isEmpty { updateProgress() }
         }
-        .navigationTitle(chapter?.title ?? "阅读")
+        .navigationTitle(book?.title ?? "阅读").navigationBarTitleDisplayMode(.inline)
+        .toolbar(controls ? .visible : .hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom) {
-            if let book, let index = book.chapters.firstIndex(where: { $0.id == chapterID }) {
-                HStack {
-                    Button("上一章") { chapterID = book.chapters[index - 1].id }.disabled(index == 0)
-                    Spacer()
+            if controls, let book, let index = book.chapters.firstIndex(where: { $0.id == chapterID }) {
+                VStack(spacing: 8) {
                     if showProgress { Text("\(index + 1) / \(book.chapters.count)").font(.caption) }
-                    Spacer()
-                    Button("下一章") { chapterID = book.chapters[index + 1].id }.disabled(index + 1 >= book.chapters.count)
+                    HStack {
+                        Button("上一章") { switchChapter(-1) }.disabled(index == 0)
+                        Spacer(); Button("目录") { showDirectory = true }
+                        Spacer(); Button("设置") { showSettings = true }
+                        Spacer(); Button("下一章") { switchChapter(1) }.disabled(index + 1 >= book.chapters.count)
+                    }
                 }.padding().background(.regularMaterial)
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button { showSettings = true } label: { Label("排版", systemImage: "textformat.size") }
+        .sheet(isPresented: $showDirectory) {
+            NavigationStack {
+                ScrollViewReader { proxy in
+                    List(book?.chapters ?? []) { entry in
+                        Button { chapterID = entry.id; showDirectory = false } label: {
+                            HStack { Text(entry.title); Spacer(); if entry.id == chapterID { Text("读到这").font(.caption) } }
+                        }.id(entry.id)
+                    }.onAppear { proxy.scrollTo(chapterID, anchor: .center) }
+                }.navigationTitle("目录").navigationBarTitleDisplayMode(.inline).toolbar { Button("完成") { showDirectory = false } }
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -89,6 +109,12 @@ struct ReaderView: View {
                     .toolbar { Button("完成") { showSettings = false } }
             }
         }
+    }
+
+    private func switchChapter(_ delta: Int) {
+        guard let book, let current = book.chapters.firstIndex(where: { $0.id == chapterID }),
+              book.chapters.indices.contains(current + delta) else { controls = true; return }
+        chapterID = book.chapters[current + delta].id
     }
 
     private func updateProgress() {

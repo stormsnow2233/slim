@@ -80,11 +80,19 @@ struct RemoteCatalog {
         }
         // Accept either an HTML/text response or a small JSON envelope used by
         // common reading proxies ({"content": "..."}, {"text": "..."}, {"body": "..."}).
-        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            for key in ["content", "text", "body", "html"] {
-                if let value = object[key] as? String, !value.isEmpty {
-                    return NovelText.plain(value)
+        return try Self.decodeContent(data)
+    }
+
+    static func decodeContent(_ data: Data) throws -> String {
+        if let object = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) {
+            if let value = object as? String { return NovelText.plain(value) }
+            if let envelope = object as? [String: Any] {
+                for fields in [envelope, envelope["data"] as? [String: Any] ?? [:]] {
+                    for key in ["content", "text", "body", "html", "data"] {
+                        if let value = fields[key] as? String, !value.isEmpty { return NovelText.plain(value) }
+                    }
                 }
+                throw URLError(.cannotDecodeContentData)
             }
         }
         let raw = String(decoding: data, as: UTF8.self)

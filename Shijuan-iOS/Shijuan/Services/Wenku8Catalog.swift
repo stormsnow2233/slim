@@ -32,6 +32,10 @@ enum Wenku8Catalog {
         }
     }()
 
+    static func indexedTitle(for id: Int) async -> String? {
+        entries.first { $0.id == String(id) }?.title
+    }
+
     static func search(keyword: String) -> [RemoteBook] {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
