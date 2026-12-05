@@ -124,7 +124,7 @@ object CacheManager {
                 val good = ArrayList<File>()
                 var broken = 0
                 images.forEach { f ->
-                    if (f.length() > 256 && looksLikeImage(f)) good.add(f) else broken++
+                    if (f.length() >= 12 && looksLikeImage(f)) good.add(f) else broken++
                 }
                 brokenTotal += broken
                 pagesTotal += good.size

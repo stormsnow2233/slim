@@ -65,6 +65,7 @@ fun SourcesScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     var checks by remember { mutableStateOf<Map<String, SourceResult>>(emptyMap()) }
     var checking by remember { mutableStateOf(false) }
+    var checkProgress by remember { mutableStateOf(0 to 0) }
     var verifyTarget by remember { mutableStateOf<Source?>(null) }
 
     var showImportSheet by remember { mutableStateOf(false) }
@@ -226,6 +227,46 @@ fun SourcesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (store.isDevModeEnabled) {
+                    var showSrcDevLog by remember { mutableStateOf(false) }
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    TextButton(onClick = { showSrcDevLog = true }) {
+                        Text("日志", fontSize = 13.sp)
+                    }
+                    if (showSrcDevLog) {
+                        val rev = com.storm.shijuan.data.DevLog.revision
+                        val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
+                        AlertDialog(
+                            onDismissRequest = { showSrcDevLog = false },
+                            title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
+                            text = {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 160.dp, max = 380.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                ) {
+                                    Text(
+                                        if (logLines.isEmpty()) "暂无日志" else logLines.joinToString("\n"),
+                                        fontSize = 10.sp,
+                                        lineHeight = 14.sp,
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showSrcDevLog = false }) { Text("关闭") }
+                            },
+                            dismissButton = {
+                                Row {
+                                    TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
+                                    TextButton(onClick = {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                                    }) { Text("复制") }
+                                }
+                            },
+                        )
+                    }
+                }
                 IconButton(onClick = { showImportSheet = true }) {
                     Icon(
                         Icons.Rounded.Add,
@@ -241,18 +282,29 @@ fun SourcesScreen(
                         checking = true
                         scope.launch {
                             val targets = allSources.filter { it.apiKind != "zlib" }
-                            val got = withContext(Dispatchers.IO) {
-                                coroutineScope {
-                                    targets.map { s ->
-                                        async {
-                                            val rep = runCatching { BookRepo.healthDeep(s) }
-                                                .getOrElse { com.storm.shijuan.data.DeepHealthResult(false, "检测异常：${it.message}", com.storm.shijuan.data.SourceStatus.SITE_ERROR) }
-                                            s.id to SourceResult(s.id, s.name, rep.ok, emptyList(), rep.detail, status = rep.status, httpCode = rep.httpCode)
+                            checkProgress = 0 to targets.size
+                            checks = emptyMap()
+                            val sem = kotlinx.coroutines.sync.Semaphore(6)
+                            coroutineScope {
+                                targets.map { s ->
+                                    launch(Dispatchers.IO) {
+                                        sem.acquire()
+                                        val rep = try {
+                                            kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                                                runCatching { BookRepo.healthDeep(s) }
+                                                    .getOrElse { com.storm.shijuan.data.DeepHealthResult(false, "检测异常：${it.message}", com.storm.shijuan.data.SourceStatus.SITE_ERROR) }
+                                            } ?: com.storm.shijuan.data.DeepHealthResult(false, "检测超时（>15s）", com.storm.shijuan.data.SourceStatus.SITE_ERROR)
+                                        } finally {
+                                            sem.release()
                                         }
-                                    }.awaitAll()
-                                }
+                                        val res = SourceResult(s.id, s.name, rep.ok, emptyList(), rep.detail, status = rep.status, httpCode = rep.httpCode)
+                                        withContext(Dispatchers.Main) {
+                                            checks = checks + (s.id to res)
+                                            checkProgress = (checkProgress.first + 1) to targets.size
+                                        }
+                                    }
+                                }.forEach { it.join() }
                             }
-                            checks = got.toMap()
                             checking = false
                         }
                     },
@@ -264,7 +316,7 @@ fun SourcesScreen(
                         Icon(Icons.Rounded.NetworkCheck, null, Modifier.size(17.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Text(if (checking) "检测中" else "全部体检")
+                    Text(if (checking) "检测中 ${checkProgress.first}/${checkProgress.second}" else "全部体检")
                 }
             }
         }
@@ -274,6 +326,7 @@ fun SourcesScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxSize()
+                .adaptiveOverScroll()
                 .navigationBarsPadding(),
         ) {
             groups.forEach { (group, list) ->

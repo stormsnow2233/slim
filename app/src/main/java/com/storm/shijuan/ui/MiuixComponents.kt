@@ -52,6 +52,7 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card as MiuixOfficialCard
 import top.yukonga.miuix.kmp.basic.Slider as MiuixOfficialSlider
 import top.yukonga.miuix.kmp.basic.Switch as MiuixOfficialSwitch
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import kotlin.math.roundToInt
 
 /**
@@ -649,3 +650,14 @@ fun <T> MiuixSegmentedPicker(
         }
     }
 }
+
+/**
+ * MiuiX 物理弹簧越界回弹修饰符（仅在 MiuiX 主题下启用，对标原生 HyperOS / LSPosed / CZeroX 丝滑阻尼手感）
+ */
+@Composable
+fun Modifier.adaptiveOverScroll(): Modifier =
+    if (LocalAppThemeStyle.current == AppThemeStyle.MiuiX && !LocalEinkMode.current) {
+        this.overScrollVertical()
+    } else {
+        this
+    }

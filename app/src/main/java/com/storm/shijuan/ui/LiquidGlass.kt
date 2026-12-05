@@ -27,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -90,59 +91,45 @@ fun LiquidGlassAtmosphere(
     Box(
         modifier = modifier
             .background(baseBg)
-            .drawWithContent {
-                // 1. 右上方漂浮极光光斑 (主色扩散)
+            .drawWithCache {
                 val orb1Center = Offset(size.width * 0.88f, size.height * 0.14f)
-                val orb1Radius = size.width * 0.72f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = if (isDark) 0.22f else 0.14f),
-                            accent.copy(alpha = if (isDark) 0.08f else 0.05f),
-                            Color.Transparent
-                        ),
-                        center = orb1Center,
-                        radius = orb1Radius
+                val orb1Radius = (size.width * 0.72f).coerceAtLeast(1f)
+                val brush1 = Brush.radialGradient(
+                    colors = listOf(
+                        accent.copy(alpha = if (isDark) 0.22f else 0.14f),
+                        accent.copy(alpha = if (isDark) 0.08f else 0.05f),
+                        Color.Transparent
                     ),
-                    radius = orb1Radius,
-                    center = orb1Center
+                    center = orb1Center,
+                    radius = orb1Radius
                 )
-
-                // 2. 左中部柔和次级极光云 (丰富折射色彩层次)
                 val orb2Center = Offset(size.width * 0.08f, size.height * 0.48f)
-                val orb2Radius = size.width * 0.68f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            secondaryTint,
-                            accent.copy(alpha = if (isDark) 0.06f else 0.03f),
-                            Color.Transparent
-                        ),
-                        center = orb2Center,
-                        radius = orb2Radius
+                val orb2Radius = (size.width * 0.68f).coerceAtLeast(1f)
+                val brush2 = Brush.radialGradient(
+                    colors = listOf(
+                        secondaryTint,
+                        accent.copy(alpha = if (isDark) 0.06f else 0.03f),
+                        Color.Transparent
                     ),
-                    radius = orb2Radius,
-                    center = orb2Center
+                    center = orb2Center,
+                    radius = orb2Radius
                 )
-
-                // 3. 底部微光漫反射
                 val orb3Center = Offset(size.width * 0.75f, size.height * 0.86f)
-                val orb3Radius = size.width * 0.60f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = if (isDark) 0.14f else 0.08f),
-                            Color.Transparent
-                        ),
-                        center = orb3Center,
-                        radius = orb3Radius
+                val orb3Radius = (size.width * 0.60f).coerceAtLeast(1f)
+                val brush3 = Brush.radialGradient(
+                    colors = listOf(
+                        accent.copy(alpha = if (isDark) 0.14f else 0.08f),
+                        Color.Transparent
                     ),
-                    radius = orb3Radius,
-                    center = orb3Center
+                    center = orb3Center,
+                    radius = orb3Radius
                 )
-
-                // 绘制内部实际页面内容
-                drawContent()
+                onDrawWithContent {
+                    drawCircle(brush = brush1, radius = orb1Radius, center = orb1Center)
+                    drawCircle(brush = brush2, radius = orb2Radius, center = orb2Center)
+                    drawCircle(brush = brush3, radius = orb3Radius, center = orb3Center)
+                    drawContent()
+                }
             },
         content = content
     )

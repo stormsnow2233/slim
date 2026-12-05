@@ -15,6 +15,7 @@ captures/
 *.ipa
 output/
 .kotlin/
+.wrangler/
 
 # 签名文件与私有密钥
 *.jks

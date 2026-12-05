@@ -121,14 +121,44 @@ enum ComicCatalog {
     private static func candidateBases(for source: ComicSourceEntry) -> [URL] {
         switch source {
         case .baozi:
-            return ["cn.webmota.com", "cn.baozimh.com", "www.baozimh.com", "cn.dzmanga.com"]
+            return ["cn.webmota.com", "www.webmota.com", "baozimh.org", "cn.baozimh.com", "www.baozimh.com"]
                 .compactMap { URL(string: "https://\($0)/") }
         case .manhuagui:
             return ["m.manhuagui.com", "www.manhuagui.com"]
                 .compactMap { URL(string: "https://\($0)/") }
+        case .dm5:
+            return ["m.dm5.com", "www.dm5.com"]
+                .compactMap { URL(string: "https://\($0)/") }
+        case .speed:
+            return ["m.1kkk.com", "www.1kkk.com"]
+                .compactMap { URL(string: "https://\($0)/") }
         default:
             return [source.base]
         }
+    }
+
+    private static func fetchHtmlWithMirrors(_ target: URL, source: ComicSourceEntry, referer: URL? = nil) async throws -> (String, URL) {
+        var candidates: [URL] = [target]
+        if var comps = URLComponents(url: target, resolvingAgainstBaseURL: false) {
+            for base in candidateBases(for: source) {
+                comps.scheme = base.scheme ?? "https"
+                comps.host = base.host
+                if let alt = comps.url, !candidates.contains(alt) {
+                    candidates.append(alt)
+                }
+            }
+        }
+        var lastError: Error?
+        for cand in candidates {
+            let ref = referer ?? URL(string: "\(cand.scheme ?? "https")://\(cand.host ?? "")/") ?? source.base
+            do {
+                let text = try await html(cand, referer: ref)
+                return (text, cand)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? ComicFailure("源站暂时无法连接")
     }
 
     private static func sameSite(_ a: URL, _ b: URL) -> Bool {
@@ -247,8 +277,36 @@ enum ComicCatalog {
 
     static func detail(_ comic: ComicItem) async throws -> ComicDetail {
         if comic.source == .jm { return try await JMService.detail(comic) }
-        var full = comic
+        if case .rule = comic.source {
+            return try await singleSourceDetail(comic)
+        }
+        do {
+            return try await singleSourceDetail(comic)
+        } catch {
+            let primaryError = error
+            guard ComicSourceEntry.builtins.contains(comic.source), !comic.title.isEmpty else {
+                throw primaryError
+            }
+            let normTarget = comic.title.lowercased().filter { !$0.isWhitespace && !$0.isPunctuation }
+            let fallbackSources: [ComicSourceEntry] = [.baozi, .manhuagui, .manhuaren, .dm5, .speed].filter { $0 != comic.source }
+            for altSource in fallbackSources {
+                guard let candidates = try? await list(altSource, keyword: comic.title), !candidates.isEmpty else { continue }
+                let matched = candidates.first { item in
+                    let normCand = item.title.lowercased().filter { !$0.isWhitespace && !$0.isPunctuation }
+                    return normCand == normTarget || normCand.contains(normTarget) || normTarget.contains(normCand)
+                }
+                guard let chosen = matched else { continue }
+                if let resolved = try? await singleSourceDetail(chosen), !resolved.chapters.isEmpty {
+                    return resolved
+                }
+            }
+            throw primaryError
+        }
+    }
+
+    private static func singleSourceDetail(_ comic: ComicItem) async throws -> ComicDetail {
         if case let .rule(rule, _) = comic.source {
+            var full = comic
             let detail = try await RuleEngine(source: rule).detail(bookURL: comic.url)
             let chapters = detail.chapters.compactMap { chapter -> ComicEpisode? in
                 guard let url = webURL(chapter.url.absoluteString, base: comic.url) else { return nil }
@@ -260,15 +318,23 @@ enum ComicCatalog {
             if !detail.author.isEmpty { full.author = detail.author }
             return ComicDetail(comic: full, chapters: chapters)
         }
-        let body = try await html(comic.url, referer: comic.source.base)
+        let (body, resolvedURL) = try await fetchHtmlWithMirrors(comic.url, source: comic.source)
+        var full = ComicItem(
+            title: comic.title,
+            url: resolvedURL,
+            source: comic.source,
+            coverURL: comic.coverURL,
+            author: comic.author,
+            summary: comic.summary,
+            latest: comic.latest
+        )
         let root = MiniHTML.parse(body)
-        full.coverURL = full.coverURL ?? detailCover(root, base: comic.url)
+        full.coverURL = full.coverURL ?? detailCover(root, base: resolvedURL)
         full.author = root.first(".detail-main-info-author a, .comics-detail__author")?.allText.trimmingCharacters(in: .whitespacesAndNewlines) ?? full.author
         full.summary = root.first(".detail-desc, .comics-detail__desc, #intro-all, .book-intro")?.allText.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? root.first("meta[name=description],meta[name=Description]")?.attribute("content") ?? full.summary
-        // Baozi redirects older slugs; chapter links use the canonical slug from the detail page.
-        let canonical = webURL(root.first("link[rel=canonical]")?.attribute("href"), base: comic.url)
-        let slug = (canonical?.host == comic.url.host ? canonical : nil)?.lastPathComponent ?? comic.url.lastPathComponent
+        let canonical = webURL(root.first("link[rel=canonical], meta[property='og:url']")?.attribute("href") ?? root.first("meta[property='og:url']")?.attribute("content"), base: resolvedURL)
+        let slug = canonical?.lastPathComponent ?? resolvedURL.lastPathComponent
         var nodes: [MiniHTMLNode]
         switch comic.source {
         case .manhuagui:
@@ -278,29 +344,40 @@ enum ComicCatalog {
                 nodes += MiniHTML.parse(extra).select("a")
             }
         case .baozi:
-            let directory = root.first("#chapter-items")
-            nodes = (directory?.select("a") ?? []) + root.select("a")
+            let dir1 = root.first("#chapter-items")?.select("a") ?? []
+            let dir2 = root.first("#chapters_other_list")?.select("a") ?? []
+            let catalogNodes = dir1 + dir2
+            nodes = catalogNodes.isEmpty ? root.select("a") : catalogNodes
         default:
-            nodes = root.select(".detail-list-select a, .detail-list-2 a, a.chapteritem, a.detail-list-title")
+            nodes = root.select(".detail-list-select a, #chapterlistload a, .detail-list-2 a, a.chapteritem, a.detail-list-title")
         }
+        let baseDir = resolvedURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         var seen = Set<URL>()
         var chapters: [ComicEpisode] = []
         for node in nodes {
-            guard var link = webURL(node.attribute("href"), base: comic.url), link.host == comic.url.host else { continue }
+            guard var link = webURL(node.attribute("href"), base: resolvedURL),
+                  sameSite(link, resolvedURL) || comic.source == .baozi else { continue }
             switch comic.source {
             case .manhuagui:
-                guard link.deletingLastPathComponent().pathComponents == comic.url.pathComponents,
+                let linkDir = link.deletingLastPathComponent().path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                guard linkDir == baseDir,
                       link.lastPathComponent.range(of: #"^\d+\.html$"#, options: .regularExpression) != nil else { continue }
             case .baozi:
                 if link.path == "/user/page_direct" {
                     let q = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems ?? []
                     func value(_ key: String) -> String? { q.first { $0.name == key }?.value }
-                    guard value("comic_id") == slug, let ch = Int(value("chapter_slot") ?? "") else { continue }
-                    link = try url("/comic/chapter/\(slug)/\(Int(value("section_slot") ?? "") ?? 0)_\(ch).html", base: comic.url)
+                    guard let cid = value("comic_id"), !cid.isEmpty, let ch = Int(value("chapter_slot") ?? "") else { continue }
+                    link = try url("/comic/chapter/\(cid)/\(Int(value("section_slot") ?? "") ?? 0)_\(ch).html", base: resolvedURL)
+                } else {
+                    guard link.path.hasPrefix("/comic/chapter/\(slug)/") || link.path.hasPrefix("/comic/chapter/") else { continue }
+                    link = try url(link.path, base: resolvedURL)
                 }
-                guard link.path.hasPrefix("/comic/chapter/\(slug)/") else { continue }
             default:
                 guard link.path.range(of: #"^/(?:[mt]\d+|ch[\w-]+|vol[\w-]+)/?$"#, options: .regularExpression) != nil else { continue }
+                var comps = URLComponents(url: link, resolvingAgainstBaseURL: false)
+                comps?.scheme = resolvedURL.scheme
+                comps?.host = resolvedURL.host
+                if let normalized = comps?.url { link = normalized }
             }
             guard seen.insert(link).inserted else { continue }
             let title = node.allText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -315,18 +392,18 @@ enum ComicCatalog {
 
     static func pages(_ episode: ComicEpisode, comic: ComicItem) async throws -> ComicPageList {
         if comic.source == .jm { return try await JMService.pages(episode) }
-        let body = try await html(episode.url, referer: comic.url)
+        let (body, resolvedEpisodeURL) = try await fetchHtmlWithMirrors(episode.url, source: comic.source, referer: comic.url)
         if case let .rule(rule, _) = comic.source, let expression = rule.content?.images, let at = expression.lastIndex(of: "@") {
             let selector = String(expression[..<at]), attr = String(expression[expression.index(after: at)...])
-            let urls = MiniHTML.parse(body).select(selector).compactMap { webURL($0.attribute(attr), base: episode.url) }
+            let urls = MiniHTML.parse(body).select(selector).compactMap { webURL($0.attribute(attr), base: resolvedEpisodeURL) }
             guard !urls.isEmpty else { throw ComicFailure("此源的图片规则没有匹配到页面") }
-            return ComicPageList(images: urls, referer: episode.url)
+            return ComicPageList(images: urls, referer: resolvedEpisodeURL)
         }
-        if comic.source == .baozi { return try await baoziPages(body, episode: episode) }
+        if comic.source == .baozi { return try await baoziPages(body, episode: ComicEpisode(title: episode.title, url: resolvedEpisodeURL)) }
         let paths = try payloadFunction("comicImagePaths", body)?.toArray() as? [String] ?? []
-        let images = paths.compactMap { webURL($0, base: episode.url) }
+        let images = paths.compactMap { webURL($0, base: resolvedEpisodeURL) }
         guard !images.isEmpty else { throw ComicFailure("未能从本话解析出图片") }
-        return ComicPageList(images: images, referer: episode.url)
+        return ComicPageList(images: images, referer: resolvedEpisodeURL)
     }
 
     private static func baoziPages(_ first: String, episode: ComicEpisode) async throws -> ComicPageList {

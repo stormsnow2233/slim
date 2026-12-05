@@ -155,6 +155,28 @@ object Rules {
     private fun linkText(a: Element): String =
         (a.attr("title").ifBlank { a.text() }).replace(Regex("\\s+"), " ").trim()
 
+    private val CATEGORY_HREF = Regex(
+        "/(?:sort|fenlei|category|cate|type|top|rank|quanben|over|all|history|user|login|register|tags|author)/",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val CATEGORY_NAMES = setOf(
+        "玄幻小说", "奇幻小说", "武侠小说", "仙侠小说", "修真小说", "都市小说",
+        "言情小说", "历史小说", "军事小说", "游戏小说", "竞技小说", "科幻小说",
+        "灵异小说", "悬疑小说", "恐怖小说", "同人小说", "耽美小说", "穿越小说",
+        "网游小说", "轻小说", "女生小说", "男生小说", "完结小说", "全本小说",
+        "连载小说", "其他小说", "全部小说", "小说分类", "排行榜", "排行榜单",
+        "总点击榜", "月点击榜", "周点击榜", "最近更新", "首页", "阅读记录",
+    )
+
+    internal fun isCategoryOrNav(el: Element, href: String, text: String): Boolean {
+        if (text in CATEGORY_NAMES) return true
+        val lowerHref = href.lowercase()
+        if (CATEGORY_HREF.containsMatchIn(lowerHref)) return true
+        if (el.parents().any { it.tagName().lowercase() in setOf("nav", "header", "footer") }) return true
+        return false
+    }
+
     fun autoList(doc: Document, baseUrl: String, chapterMode: Boolean = false): List<Book> {
         val groups = LinkedHashMap<String, MutableList<Triple<Element, String, String>>>()
 
@@ -163,6 +185,7 @@ object Rules {
             if (href.isBlank() || href.startsWith("#") || href.startsWith("javascript")) continue
             val text = linkText(a)
             if (text.isEmpty() || text.length > 60) continue
+            if (!chapterMode && isCategoryOrNav(a, href, text)) continue
             val looks = if (chapterMode) {
                 Regex("\\d{4,}").containsMatchIn(href) || Regex("第.{1,8}[章节回]").containsMatchIn(text)
             } else {

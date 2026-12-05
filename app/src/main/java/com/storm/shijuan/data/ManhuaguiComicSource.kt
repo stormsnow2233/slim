@@ -12,21 +12,46 @@ class ManhuaguiComicSource : ComicSource {
     override val id: String = "manhuagui"
     override val name: String = "漫画柜"
 
-    private val base: String = "https://m.manhuagui.com"
+    private val proxyBase: String = "https://manhuagui-proxy.pages.dev"
+    private val bases: List<String> = listOf(proxyBase, "https://m.manhuagui.com")
+    @Volatile
+    private var liveBase: String = proxyBase
+    private val base: String get() = liveBase
     private val imageServers = listOf("https://i.hamreus.com", "https://cf.hamreus.com")
 
+    private fun extractPath(urlOrPath: String): String {
+        val s = urlOrPath.trim()
+        if (s.startsWith("http://") || s.startsWith("https://")) {
+            val schemeEnd = s.indexOf("://")
+            val pathStart = s.indexOf('/', schemeEnd + 3)
+            return if (pathStart >= 0) s.substring(pathStart) else "/"
+        }
+        return if (s.startsWith("/")) s else "/$s"
+    }
+
     private fun fetch(url: String, referer: String = "$base/", fast: Boolean = false): Net.Resp {
-        val fullUrl = if (url.startsWith("http")) url else "$base$url"
-        return Net.get(
-            fullUrl,
-            referer = referer,
-            headers = mapOf(
-                "User-Agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-                "Accept-Language" to "zh-CN,zh;q=0.9,en;q=0.8",
-            ),
-            useCache = true,
-            fast = fast,
-        )
+        val relPath = extractPath(url)
+        val order = listOf(liveBase) + bases.filter { it != liveBase }
+        var last = Net.Resp(false, 0, "", "漫画柜暂时无法连接")
+        for (b in order) {
+            val fullUrl = "$b$relPath"
+            val r = Net.get(
+                fullUrl,
+                referer = if (referer.startsWith(b)) referer else "$b/",
+                headers = mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+                    "Accept-Language" to "zh-CN,zh;q=0.9,en;q=0.8",
+                ),
+                useCache = true,
+                fast = fast,
+            )
+            if (r.ok) {
+                liveBase = b
+                return r
+            }
+            last = r
+        }
+        return last
     }
 
     override fun home(): List<Comic> {
@@ -70,14 +95,22 @@ class ManhuaguiComicSource : ComicSource {
             title = stripHtml(title).removePrefix("《").removeSuffix("》").trim()
             if (title.isBlank()) continue
 
-            val cover = Regex("""(?:src|data-src)="([^"]+)"\s*(?:alt|class)""", RegexOption.IGNORE_CASE)
+            val cover = Regex("""<img[^>]+(?:data-src|src)="([^"]+)"""", RegexOption.IGNORE_CASE)
                 .find(inner)?.groupValues?.get(1).orEmpty()
 
-            val author = Regex("""(?:作者|原著)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
-                .find(content)?.groupValues?.get(1)?.trim().orEmpty()
+            val author = (
+                Regex("""(?:作\s*者|原\s*著)[：:]\s*</dt>\s*<dd[^>]*>([\s\S]*?)</dd>""", RegexOption.IGNORE_CASE)
+                    .find(content)?.groupValues?.get(1)?.let { stripHtml(it) }
+                    ?: Regex("""(?:作\s*者|原\s*著)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
+                        .find(content)?.groupValues?.get(1)
+                )?.trim().orEmpty()
 
-            val latest = Regex("""(?:更新至|最新)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
-                .find(content)?.groupValues?.get(1)?.trim().orEmpty()
+            val latest = (
+                Regex("""(?:更新至|最\s*新)[：:]\s*</dt>\s*<dd[^>]*>([\s\S]*?)</dd>""", RegexOption.IGNORE_CASE)
+                    .find(content)?.groupValues?.get(1)?.let { stripHtml(it) }
+                    ?: Regex("""(?:更新至|最\s*新)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
+                        .find(content)?.groupValues?.get(1)
+                )?.trim().orEmpty()
 
             val cleanUrl = if (href.startsWith("http")) href else "$base$href"
             list.add(
@@ -237,7 +270,8 @@ class ManhuaguiComicSource : ComicSource {
         val images = mutableListOf<String>()
         for (i in 0 until filesArr.length()) {
             val f = filesArr.getString(i)
-            images.add("$server$path$f$query")
+            val rawImg = "$server$path$f$query"
+            images.add(wrapImageIfProxied(rawImg))
         }
 
         if (images.isEmpty()) {
@@ -286,12 +320,26 @@ class ManhuaguiComicSource : ComicSource {
         "User-Agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
     )
 
-    private fun absUrl(url: String): String = when {
-        url.isBlank() -> ""
-        url.startsWith("http://") || url.startsWith("https://") -> url
-        url.startsWith("//") -> "https:$url"
-        url.startsWith("/") -> "$base$url"
-        else -> "$base/$url"
+    private fun wrapImageIfProxied(rawUrl: String): String {
+        if (rawUrl.isBlank()) return ""
+        if (liveBase == proxyBase && !rawUrl.startsWith(proxyBase)) {
+            return "$proxyBase/_img?u=" + URLEncoder.encode(rawUrl, "UTF-8")
+        }
+        return rawUrl
+    }
+
+    private fun absUrl(url: String): String {
+        val resolved = when {
+            url.isBlank() -> ""
+            url.startsWith("http://") || url.startsWith("https://") -> url
+            url.startsWith("//") -> "https:$url"
+            url.startsWith("/") -> "$base$url"
+            else -> "$base/$url"
+        }
+        if (resolved.contains("mhgui.com") || resolved.contains("hamreus.com")) {
+            return wrapImageIfProxied(resolved)
+        }
+        return resolved
     }
 
     private fun stripHtml(s: String): String =

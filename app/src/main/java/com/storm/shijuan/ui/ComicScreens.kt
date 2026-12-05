@@ -3,6 +3,8 @@ package com.storm.shijuan.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -39,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +85,9 @@ class ComicSearchState {
     var searchToken by mutableIntStateOf(0)
     var error by mutableStateOf("")
     var tick by mutableIntStateOf(0)
+    var rankLoaded by mutableStateOf(false)
+    var lastRankTick by mutableIntStateOf(-1)
+    val gridState = androidx.compose.foundation.lazy.grid.LazyGridState()
 }
 
 /* ──────────────────────────── 漫画首页 ──────────────────────────── */
@@ -135,6 +142,8 @@ fun ComicScreen(
     LaunchedEffect(tick, query.isNotBlank()) {
         if (offline) return@LaunchedEffect
         if (query.isNotBlank()) return@LaunchedEffect
+        if (state.rankLoaded && tick == state.lastRankTick && hits.isNotEmpty()) return@LaunchedEffect
+        state.lastRankTick = tick
         if (hits.isEmpty()) loading = true
         error = ""
         val activeSources = ComicRepo.sources
@@ -174,12 +183,13 @@ fun ComicScreen(
                 }
             }
         }
+        if (list.isNotEmpty()) state.rankLoaded = true
         if (list.isEmpty()) error = "榜单没解析出内容，换个时间再试"
         loading = false
     }
 
-    // 搜索触发：用 searchToken 驱动（支持毫秒级流式响应，谁快谁先上）
-    val gridState = rememberLazyGridState()
+    // 搜索触发：用 searchToken 驱动（复用状态容器里的 gridState，详情页返回时保持滚动位置不回顶）
+    val gridState = state.gridState
     LaunchedEffect(searchToken) {
         val kw = query.trim()
         if (searchToken == 0) return@LaunchedEffect
@@ -298,13 +308,12 @@ fun ComicScreen(
         Spacer(Modifier.height(8.dp))
 
         Row(
-            Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (isMiuix) {
                 top.yukonga.miuix.kmp.basic.SmallTitle(
                     text = if (fromRank) "热门榜" else "搜索结果",
-                    modifier = Modifier.weight(1f, fill = false),
                     insideMargin = PaddingValues(0.dp),
                 )
             } else {
@@ -325,6 +334,96 @@ fun ComicScreen(
                 if (query.isBlank()) tick++ else searchToken++
             }) {
                 Icon(Icons.Rounded.Refresh, "刷新", Modifier.size(19.dp))
+            }
+        }
+
+        if (store.isDevModeEnabled) {
+            var showComicDevLog by remember { mutableStateOf(false) }
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "开发者 · 漫画源详情 (${hits.size}/${ComicRepo.sources.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { showComicDevLog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) { Text("完整日志", fontSize = 12.sp) }
+                    }
+                    val hitMap = hits.associateBy { it.sourceId }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 150.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        ComicRepo.sources.forEach { src ->
+                            val h = hitMap[src.id]
+                            val txt = when {
+                                h == null -> if (loading) "请求中…" else "未触发"
+                                h.ok -> "成功 · ${h.list.size}部 · ${h.ms}ms"
+                                else -> "失败 · ${h.ms}ms · ${h.error}"
+                            }
+                            val col = when {
+                                h == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                h.ok -> Color(0xFF4C7A54)
+                                else -> MaterialTheme.colorScheme.error
+                            }
+                            Text(
+                                "${src.name}: $txt",
+                                fontSize = 11.sp,
+                                color = col,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            if (showComicDevLog) {
+                val rev = com.storm.shijuan.data.DevLog.revision
+                val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
+                AlertDialog(
+                    onDismissRequest = { showComicDevLog = false },
+                    title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
+                    text = {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 160.dp, max = 380.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(
+                                if (logLines.isEmpty()) "暂无日志" else logLines.joinToString("\n"),
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showComicDevLog = false }) { Text("关闭") }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
+                            TextButton(onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                            }) { Text("复制") }
+                        }
+                    },
+                )
             }
         }
 
@@ -357,7 +456,7 @@ fun ComicScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             state = gridState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().adaptiveOverScroll(),
         ) {
             if (records.isNotEmpty()) {
                 item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
@@ -710,16 +809,18 @@ fun ComicDetailScreen(
         }
         runCatching {
             withContext(Dispatchers.IO) {
-                val d = ComicRepo.detail(comic)
-                val c = ComicRepo.chapters(comic)
-                d to c
+                ComicRepo.detailAndChaptersWithFallback(comic)
             }
-        }.onSuccess { (d, c) ->
+        }.onSuccess { (d, c, switched) ->
             full = d
             if (c.isNotEmpty()) {
                 chapters = c
                 error = ""
-                offlineNote = ""
+                offlineNote = if (switched) {
+                    "原源「${comic.sourceName.ifBlank { comic.sourceId }}」暂无目录，已自动切换至「${d.sourceName}」"
+                } else {
+                    ""
+                }
             } else if (local.isEmpty()) {
                 error = "没解析到话数，可能站点结构变了"
             } else {
@@ -736,11 +837,11 @@ fun ComicDetailScreen(
     }
 
     // 哪几话本地真的有图（离线能直接看）
-    val cachedSet = remember(comic.url, chapters.size, tick) {
+    val cachedSet = remember(full.url, chapters.size, tick) {
         runCatching { ComicDownloader.cachedChapters(full) }.getOrDefault(emptySet())
     }
 
-    val record = remember(comic.url, chapters.size, tick) { store.comicRecordOf(comic) }
+    val record = remember(full.url, chapters.size, tick) { store.comicRecordOf(full) ?: store.comicRecordOf(comic) }
     val startIdx = run {
         val base = (record?.chapterIndex ?: 0).coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
         // 离线时上次看到的那话要是没存过，就近落到已缓存的话上，别点进去空欢喜
@@ -849,10 +950,9 @@ fun ComicDetailScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    when (dlTask?.state) {
-                                        STATE_RUNNING -> ComicDownloader.pause(dlTask.key)
-                                        STATE_PAUSED, STATE_ERROR -> ComicDownloader.resume(dlTask.key)
-                                        STATE_DONE -> onRead(full, chapters, 0, 0)
+                                    when {
+                                        dlTask?.state == STATE_RUNNING -> ComicDownloader.pause(dlTask.key)
+                                        dlTask?.state == STATE_PAUSED || dlTask?.state == STATE_ERROR -> ComicDownloader.resume(dlTask.key)
                                         else -> cacheDialog = true
                                     }
                                 },
@@ -870,8 +970,7 @@ fun ComicDetailScreen(
                                         }
                                         STATE_PAUSED -> "继续缓存"
                                         STATE_ERROR -> "重试缓存"
-                                        STATE_DONE -> "已缓存完"
-                                        else -> "缓存整本"
+                                        else -> "缓存"
                                     }
                                 }
                                 if (dlTask?.state == STATE_RUNNING) {
@@ -935,12 +1034,60 @@ fun ComicDetailScreen(
                 }
             }
             item {
-                if (cacheDialog) AlertDialog(onDismissRequest = { cacheDialog = false }, title = { Text("选择缓存方式") }, text = { Text("分卷下载可勾选章节，全卷下载全部章节，更新下载只下载最新一话。") }, confirmButton = { Column {
-                    TextButton(onClick = { cacheDialog = false; ComicDownloader.start(full, chapters) }) { Text("全卷下载") }
-                    TextButton(onClick = { cacheDialog = false; selectedChapters = emptySet(); chapterPicker = true }) { Text("分卷下载") }
-                    TextButton(onClick = { cacheDialog = false; if (!ComicDownloader.startLatestIfMissing(full, chapters)) android.widget.Toast.makeText(ctx, "最新一话已经缓存，没有更新", android.widget.Toast.LENGTH_SHORT).show() }) { Text("更新下载") }
-                } })
-                if (chapterPicker) AlertDialog(onDismissRequest = { chapterPicker = false }, title = { Text("选择章节") }, text = { LazyColumn(Modifier.heightIn(max = 480.dp)) { items(chapters) { ch -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { selectedChapters = if (ch.index in selectedChapters) selectedChapters - ch.index else selectedChapters + ch.index }) { Checkbox(ch.index in selectedChapters, { checked -> selectedChapters = if (checked) selectedChapters + ch.index else selectedChapters - ch.index }); Text(ch.name) } } } }, confirmButton = { TextButton(onClick = { chapterPicker = false; ComicDownloader.startSelected(full, chapters.filter { it.index in selectedChapters }) }) { Text("开始下载") } }, dismissButton = { TextButton(onClick = { chapterPicker = false }) { Text("取消") } })
+                if (cacheDialog) AlertDialog(
+                    onDismissRequest = { cacheDialog = false },
+                    title = { Text("选择缓存方式") },
+                    text = { Text("分卷下载可勾选或取消勾选章节（取消已缓存话数会删除本地缓存），全卷下载全部章节，更新下载只下载最新一话。") },
+                    confirmButton = {
+                        Column {
+                            TextButton(onClick = { cacheDialog = false; ComicDownloader.start(full, chapters, force = true) }) { Text("全卷下载") }
+                            TextButton(onClick = { cacheDialog = false; selectedChapters = cachedSet; chapterPicker = true }) { Text("分卷下载") }
+                            TextButton(onClick = { cacheDialog = false; if (!ComicDownloader.startLatestIfMissing(full, chapters)) android.widget.Toast.makeText(ctx, "最新一话已经缓存，没有更新", android.widget.Toast.LENGTH_SHORT).show() }) { Text("更新下载") }
+                        }
+                    },
+                )
+                if (chapterPicker) AlertDialog(
+                    onDismissRequest = { chapterPicker = false },
+                    title = { Text("选择章节（已缓存 ${cachedSet.size} 话）") },
+                    text = {
+                        LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                            items(chapters) { ch ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        selectedChapters = if (ch.index in selectedChapters) selectedChapters - ch.index else selectedChapters + ch.index
+                                    },
+                                ) {
+                                    Checkbox(
+                                        checked = ch.index in selectedChapters,
+                                        onCheckedChange = { checked ->
+                                            selectedChapters = if (checked) selectedChapters + ch.index else selectedChapters - ch.index
+                                        },
+                                    )
+                                    Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            chapterPicker = false
+                            val toDelete = cachedSet - selectedChapters
+                            val toDownload = selectedChapters - cachedSet
+                            if (toDelete.isNotEmpty()) {
+                                ComicDownloader.deleteChapters(full, toDelete)
+                                tick++
+                            }
+                            if (toDownload.isNotEmpty()) {
+                                ComicDownloader.startSelected(full, chapters.filter { it.index in toDownload })
+                            }
+                            if (toDelete.isNotEmpty() && toDownload.isEmpty()) {
+                                android.widget.Toast.makeText(ctx, "已删除 ${toDelete.size} 话本地缓存", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }) { Text("确认") }
+                    },
+                    dismissButton = { TextButton(onClick = { chapterPicker = false }) { Text("取消") } },
+                )
             }
             if (error.isNotBlank()) {
                 item {
@@ -1017,15 +1164,22 @@ fun ComicReaderScreen(
     onBack: () -> Unit,
     initialPage: Int = 0,
 ) {
+    var activeComic by remember(comic.url) { mutableStateOf(comic) }
+    var activeChapters by remember(comic.url) { mutableStateOf(chapters) }
     var index by remember(comic.url, startIndex) { mutableIntStateOf(startIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))) }
     var targetPage by remember(comic.url) { mutableIntStateOf(initialPage) }
-    var images by remember(comic.url, index) { mutableStateOf<List<String>>(emptyList()) }
-    var pageHeaders by remember(comic.url) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var loading by remember(comic.url, index) { mutableStateOf(true) }
-    var error by remember(comic.url, index) { mutableStateOf("") }
-    var attempt by remember(comic.url, index) { mutableIntStateOf(0) }
+    var images by remember(activeComic.url, index) { mutableStateOf<List<String>>(emptyList()) }
+    var pageHeaders by remember(activeComic.url) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var loading by remember(activeComic.url, index) { mutableStateOf(true) }
+    var error by remember(activeComic.url, index) { mutableStateOf("") }
+    var attempt by remember(activeComic.url, index) { mutableIntStateOf(0) }
     var chrome by remember { mutableStateOf(true) }
     var showSettings by remember { mutableStateOf(false) }
+    var showSourceSwitcher by remember { mutableStateOf(false) }
+    var searchingAltSources by remember { mutableStateOf(false) }
+    var altComics by remember { mutableStateOf<List<Comic>>(emptyList()) }
+    var altSourceError by remember { mutableStateOf("") }
+    val einkMode = LocalEinkMode.current
     var mode by remember { mutableStateOf(store.comicMode()) }
     var zoomable by remember { mutableStateOf(store.comicZoom()) }
     var fromCache by remember { mutableStateOf(false) }
@@ -1034,16 +1188,16 @@ fun ComicReaderScreen(
     var zoomOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
 
     val scope = rememberCoroutineScope()
-    val listState = key(comic.url, index) {
+    val listState = key(activeComic.url, index) {
         androidx.compose.foundation.lazy.rememberLazyListState()
     }
-    val pagerState = key(comic.url, index) {
+    val pagerState = key(activeComic.url, index) {
         androidx.compose.foundation.pager.rememberPagerState(
             initialPage = 0,
             pageCount = { images.size }
         )
     }
-    val defaultHeaders = remember(comic.sourceId) { ComicRepo.imageHeaders(comic) }
+    val defaultHeaders = remember(activeComic.sourceId) { ComicRepo.imageHeaders(activeComic) }
     val activeHeaders = if (pageHeaders.isNotEmpty()) pageHeaders else defaultHeaders
 
     // HorizontalPager keeps the adjacent page composed; the lazy list prefetches as it scrolls.
@@ -1053,7 +1207,7 @@ fun ComicReaderScreen(
     LaunchedEffect(images, fromCache) {
         if (images.isEmpty() || fromCache) return@LaunchedEffect
         // 下一话的图地址也顺手要回来
-        ComicRepo.prefetchPages(comic, chapters.getOrNull(index + 1))
+        ComicRepo.prefetchPages(activeComic, activeChapters.getOrNull(index + 1))
     }
 
     // 章节图片加载完成后，精确定位目标页码（下一话定位至第 0 页，上一话定位至末页，重开定位至记忆页）
@@ -1067,18 +1221,29 @@ fun ComicReaderScreen(
                     runCatching { listState.scrollToItem(dest) }
                 }
             }
-            store.putComicRecord(comic, index, chapters.getOrNull(index)?.name.orEmpty(), dest)
+            store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), dest)
         }
     }
 
     LaunchedEffect(images.size, mode, activeHeaders, index) {
         if (images.isEmpty()) return@LaunchedEffect
         snapshotFlow { if (mode == "page") pagerState.currentPage else listState.firstVisibleItemIndex }.collect { p ->
-            if (p in images.indices) store.putComicRecord(comic, index, chapters.getOrNull(index)?.name.orEmpty(), p)
+            if (p in images.indices) store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), p)
         }
     }
 
-    val chapter = chapters.getOrNull(index)
+    val chapter = activeChapters.getOrNull(index)
+
+    fun switchComicChapter(newIndex: Int, fallbackLastPage: Boolean = false) {
+        if (newIndex !in activeChapters.indices || newIndex == index) return
+        val curPage = if (mode == "page") pagerState.currentPage else listState.firstVisibleItemIndex
+        if (images.isNotEmpty() && curPage in images.indices) {
+            store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), curPage)
+        }
+        val saved = store.loadComicChapterPage(activeComic.url, newIndex)
+        targetPage = if (saved > 0) saved else if (fallbackLastPage) -1 else 0
+        index = newIndex
+    }
 
     // 点屏幕：左边上一页、右边下一页，到头了才切话；中间叫出/隐藏工具栏
     fun tapAt(x: Float, width: Int) {
@@ -1088,35 +1253,32 @@ fun ComicReaderScreen(
             when {
                 f < 0.30f -> when {
                     pagerState.currentPage > 0 ->
-                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
-                    index > 0 -> {
-                        targetPage = -1
-                        index--
-                    }
+                        scope.launch {
+                            if (einkMode) pagerState.scrollToPage(pagerState.currentPage - 1)
+                            else pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                        }
+                    index > 0 -> switchComicChapter(index - 1, fallbackLastPage = true)
                     else -> chrome = !chrome
                 }
                 f > 0.70f -> when {
                     pagerState.currentPage < images.size - 1 ->
-                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                    index < chapters.size - 1 -> {
-                        targetPage = 0
-                        index++
-                    }
+                        scope.launch {
+                            if (einkMode) pagerState.scrollToPage(pagerState.currentPage + 1)
+                            else pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                        }
+                    index < activeChapters.size - 1 -> switchComicChapter(index + 1)
                     else -> chrome = !chrome
                 }
                 else -> chrome = !chrome
             }
         } else {
-            when {
-                f < 0.28f -> if (index > 0) { targetPage = -1; index-- } else chrome = !chrome
-                f > 0.72f -> if (index < chapters.size - 1) { targetPage = 0; index++ } else chrome = !chrome
-                else -> chrome = !chrome
-            }
+            // 上下滚动模式：单击屏幕只呼出/隐藏工具栏，避免滑动看漫画时误触左右边缘切话
+            chrome = !chrome
         }
     }
 
     LaunchedEffect(index, attempt) {
-        val ch = chapters.getOrNull(index) ?: return@LaunchedEffect
+        val ch = activeChapters.getOrNull(index) ?: return@LaunchedEffect
         loading = true
         error = ""
         images = emptyList() // 清空上一话图片，防止换章时老章节残影或末页闪现
@@ -1124,9 +1286,9 @@ fun ComicReaderScreen(
         zoomScale = 1f
         zoomOffset = androidx.compose.ui.geometry.Offset.Zero
         // 本地缓存优先：这一话存过就直接读文件，不碰网络
-        val local = runCatching { ComicDownloader.localPages(comic, index) }.getOrDefault(emptyList())
+        val local = runCatching { ComicDownloader.localPages(activeComic, index) }.getOrDefault(emptyList())
         val online = Offline.isOnline(ctx)
-        val completeLocal = local.isNotEmpty() && ComicDownloader.isChapterComplete(comic, index)
+        val completeLocal = local.isNotEmpty() && ComicDownloader.isChapterComplete(activeComic, index)
         if (local.isNotEmpty() && (completeLocal || !online)) {
             images = local.map { "file://" + it.absolutePath }
             fromCache = true
@@ -1141,7 +1303,7 @@ fun ComicReaderScreen(
             return@LaunchedEffect
         }
         fromCache = false
-        runCatching { withContext(Dispatchers.IO) { ComicRepo.pages(comic, ch) } }
+        runCatching { withContext(Dispatchers.IO) { ComicRepo.pages(activeComic, ch) } }
             .onSuccess {
                 images = it.images
                 val merged = defaultHeaders.toMutableMap()
@@ -1177,7 +1339,7 @@ fun ComicReaderScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
             // 点击：左边上一页、右边下一页、中间开关工具栏
-            .pointerInput(mode, images.size, chapters.size, zoomable) {
+            .pointerInput(mode, images.size, activeChapters.size, zoomable) {
                 val onDouble: ((androidx.compose.ui.geometry.Offset) -> Unit)? = if (zoomable) {
                     { _: androidx.compose.ui.geometry.Offset ->
                         if (zoomScale > 1f) {
@@ -1243,9 +1405,38 @@ fun ComicReaderScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(12.dp))
-                    OutlinedButton(onClick = { attempt++ }) { Text("重试") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = { attempt++ }) { Text("重试") }
+                        if (activeComic.sourceId !in listOf("jm", "local")) {
+                            Button(onClick = {
+                                showSourceSwitcher = true
+                                searchingAltSources = true
+                                altSourceError = ""
+                                altComics = emptyList()
+                                scope.launch {
+                                    val hits = withContext(Dispatchers.IO) {
+                                        val otherIds = ComicRepo.sources.map { it.id }.filter { it != activeComic.sourceId }
+                                        ComicRepo.searchAll(activeComic.name, otherIds)
+                                    }
+                                    val matched = hits.filter { it.ok }.flatMap { it.list }
+                                        .filter {
+                                            com.storm.shijuan.data.NovelAliasHelper.matchScore(
+                                                it.name,
+                                                it.author,
+                                                activeComic.name,
+                                            ) >= 1.5
+                                        }
+                                    altComics = matched
+                                    if (matched.isEmpty()) {
+                                        altSourceError = "其他漫画源暂未搜到「${activeComic.name}」"
+                                    }
+                                    searchingAltSources = false
+                                }
+                            }) { Text("切换其他漫画源") }
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = { if (index < chapters.size - 1) index++ }) { Text("下一话") }
+                    TextButton(onClick = { switchComicChapter(index + 1) }) { Text("下一话") }
                 }
             }
 
@@ -1279,9 +1470,9 @@ fun ComicReaderScreen(
                 items(1) {
                     Column(Modifier.fillMaxWidth().padding(bottom = 96.dp)) {
                         TextButton(
-                            onClick = { if (index < chapters.size - 1) index++ },
+                            onClick = { switchComicChapter(index + 1) },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text(if (index < chapters.size - 1) "下一话" else "已经是最后一话") }
+                        ) { Text(if (index < activeChapters.size - 1) "下一话" else "已经是最后一话") }
                     }
                 }
             }
@@ -1334,7 +1525,7 @@ fun ComicReaderScreen(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        comic.name,
+                        activeComic.name,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -1346,7 +1537,7 @@ fun ComicReaderScreen(
                             append(" · ")
                             append(index + 1)
                             append("/")
-                            append(chapters.size)
+                            append(activeChapters.size)
                             if (fromCache) append(" · 本地")
                         },
                         fontSize = 11.sp,
@@ -1414,12 +1605,7 @@ fun ComicReaderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            if (index > 0) {
-                                targetPage = 0
-                                index--
-                            }
-                        },
+                        onClick = { switchComicChapter(index - 1) },
                         enabled = index > 0,
                         modifier = Modifier.weight(1f),
                     ) { Text("上一话") }
@@ -1428,13 +1614,8 @@ fun ComicReaderScreen(
                         shape = RoundedCornerShape(10.dp),
                     ) { Text("设置", fontSize = 12.sp) }
                     Button(
-                        onClick = {
-                            if (index < chapters.size - 1) {
-                                targetPage = 0
-                                index++
-                            }
-                        },
-                        enabled = index < chapters.size - 1,
+                        onClick = { switchComicChapter(index + 1) },
+                        enabled = index < activeChapters.size - 1,
                         modifier = Modifier.weight(1f),
                     ) { Text("下一话") }
                 }
@@ -1482,6 +1663,81 @@ fun ComicReaderScreen(
             },
         )
     }
+
+    if (showSourceSwitcher) {
+        AlertDialog(
+            onDismissRequest = { showSourceSwitcher = false },
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("切换漫画源", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    if (searchingAltSources) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在搜索其他免费漫画源…", fontSize = 13.sp)
+                        }
+                    } else if (altSourceError.isNotBlank()) {
+                        Text(altSourceError, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(altComics, key = { it.sourceId + "|" + it.url }) { cand ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        showSourceSwitcher = false
+                                        loading = true
+                                        error = ""
+                                        val curChapterName = chapter?.name.orEmpty()
+                                        val curIdx = index
+                                        scope.launch {
+                                            val newChs = withContext(Dispatchers.IO) {
+                                                runCatching { ComicRepo.chapters(cand) }.getOrDefault(emptyList())
+                                            }
+                                            if (newChs.isEmpty()) {
+                                                error = "目标源「${cand.sourceName}」目录加载失败"
+                                                loading = false
+                                            } else {
+                                                val mappedIdx = com.storm.shijuan.data.NovelAliasHelper.matchChapterIndex(
+                                                    curChapterName,
+                                                    curIdx,
+                                                    newChs.map { com.storm.shijuan.data.Chapter(it.name, it.url, it.index) },
+                                                ).coerceIn(0, newChs.lastIndex)
+                                                activeComic = cand
+                                                activeChapters = newChs
+                                                targetPage = 0
+                                                index = mappedIdx
+                                                attempt++
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(cand.sourceName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                                        Text(
+                                            listOfNotNull(cand.name, cand.latest.ifBlank { null }).joinToString(" · "),
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSourceSwitcher = false }) { Text("关闭") }
+            },
+        )
+    }
 }
 
 /** 一页漫画。缩放和翻页手势统一在阅读器外层处理，这里只管把图画好 */
@@ -1492,6 +1748,10 @@ private fun ComicPage(
     fillWidth: Boolean = false,
 ) {
     val ctx = LocalContext.current
+    val einkMode = LocalEinkMode.current
+    val grayscaleFilter = remember(einkMode) {
+        if (einkMode) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
+    }
     var retryKey by remember(src) { mutableIntStateOf(0) }
     key(src, retryKey) { SubcomposeAsyncImage(
         model = remember(ctx, src, headers, retryKey) {
@@ -1501,6 +1761,7 @@ private fun ComicPage(
         },
         contentDescription = null,
         contentScale = if (fillWidth) ContentScale.FillWidth else ContentScale.Fit,
+        colorFilter = grayscaleFilter,
         modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
         loading = {
             Box(

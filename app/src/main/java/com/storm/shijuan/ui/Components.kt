@@ -7,11 +7,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,23 +71,31 @@ fun BookCover(
     modifier: Modifier = Modifier,
     corner: Dp = 8.dp,
 ) {
+    val einkMode = LocalEinkMode.current
     val palette = listOf(
         Color(0xFF8C5A2B), Color(0xFF6B7A5A), Color(0xFF7A5560),
         Color(0xFF4F6B78), Color(0xFF8A6A3A), Color(0xFF6A5A78),
     )
-    val color = palette[Math.abs(name.hashCode()) % palette.size]
+    val color = if (einkMode) Color(0xFF333333) else palette[Math.abs(name.hashCode()) % palette.size]
     val shape = RoundedCornerShape(corner)
+    val grayscaleFilter = remember(einkMode) {
+        if (einkMode) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
+    }
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.72f))))
+            .background(
+                if (einkMode) Brush.linearGradient(listOf(color, color))
+                else Brush.linearGradient(listOf(color, color.copy(alpha = 0.72f)))
+            )
     ) {
         if (cover.isNotBlank()) {
             AsyncImage(
                 model = cover,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
+                colorFilter = grayscaleFilter,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {

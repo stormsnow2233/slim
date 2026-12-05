@@ -248,6 +248,7 @@ fun PagedChapter(
     onPageChanged: (Int) -> Unit,
     onNextChapter: () -> Unit,
     onImageClick: (String) -> Unit = {},
+    onPagesContent: (List<String>) -> Unit = {},
 ) {
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
@@ -334,6 +335,7 @@ fun PagedChapter(
             val nextChapter = rememberUpdatedState(onNextChapter)
             LaunchedEffect(pager, pages.size, hasNextChapter) {
                 onPagerReady(pager, pages.size)
+                onPagesContent(pages.map { if (it is PageSlice.Text) it.content else "" })
                 snapshotFlow { pager.settledPage }.collect { page ->
                     if (hasNextChapter && page == pages.size) {
                         nextChapter.value()

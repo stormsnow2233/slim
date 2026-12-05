@@ -128,6 +128,38 @@ class Store(val context: Context) {
     )
 
     private val progressCache = ConcurrentHashMap<String, BookProgress>()
+    private val chapterProgressCache = ConcurrentHashMap<String, LinkedHashMap<Int, Pair<Int, Int>>>()
+    private val comicChapterPageCache = ConcurrentHashMap<String, LinkedHashMap<Int, Int>>()
+
+    private fun parseChapterHistory(historyPart: String): LinkedHashMap<Int, Pair<Int, Int>> {
+        val map = LinkedHashMap<Int, Pair<Int, Int>>()
+        if (historyPart.isBlank()) return map
+        for (entry in historyPart.split(';')) {
+            val kv = entry.split(':')
+            if (kv.size >= 3) {
+                val ch = kv[0].toIntOrNull() ?: continue
+                val p = kv[1].toIntOrNull() ?: 0
+                val s = kv[2].toIntOrNull() ?: 0
+                map[ch] = p to s
+            }
+        }
+        return map
+    }
+
+    private fun serializeChapterHistory(map: LinkedHashMap<Int, Pair<Int, Int>>): String {
+        if (map.isEmpty()) return ""
+        return map.entries.joinToString(";") { (ch, ps) -> "$ch:${ps.first}:${ps.second}" }
+    }
+
+    private fun updateChapterHistory(bookUrl: String, chapterIndex: Int, page: Int?, scrollY: Int?) {
+        val map = chapterProgressCache.getOrPut(bookUrl) { LinkedHashMap() }
+        val prev = map.remove(chapterIndex) ?: (0 to 0)
+        map[chapterIndex] = (page ?: prev.first) to (scrollY ?: prev.second)
+        while (map.size > 20) {
+            val eldestKey = map.keys.firstOrNull() ?: break
+            map.remove(eldestKey)
+        }
+    }
 
     /**
      * 基于 SHA-256 生成每本书专属的唯一 SP 键，彻底避免 hashCode() 碰撞导致两本书同章进度串书
@@ -148,7 +180,12 @@ class Store(val context: Context) {
 
         val raw = sp.getString(bookProgressKey(bookUrl), null)
         if (!raw.isNullOrBlank()) {
-            val parts = raw.split(',')
+            val mainPart = raw.substringBefore('|')
+            val historyPart = raw.substringAfter('|', "")
+            if (historyPart.isNotBlank() && !chapterProgressCache.containsKey(bookUrl)) {
+                chapterProgressCache[bookUrl] = parseChapterHistory(historyPart)
+            }
+            val parts = mainPart.split(',')
             if (parts.size >= 3) {
                 val ch = parts[0].toIntOrNull() ?: 0
                 val p = parts[1].toIntOrNull() ?: 0
@@ -183,44 +220,52 @@ class Store(val context: Context) {
     fun saveBookProgress(bookUrl: String, progress: BookProgress) {
         if (bookUrl.isBlank()) return
         progressCache[bookUrl] = progress
-        sp.edit().putString(
-            bookProgressKey(bookUrl),
+        updateChapterHistory(bookUrl, progress.chapterIndex, progress.page, progress.scrollY)
+        val historyStr = serializeChapterHistory(chapterProgressCache[bookUrl] ?: LinkedHashMap())
+        val encoded = if (historyStr.isNotEmpty()) {
+            "${progress.chapterIndex},${progress.page},${progress.scrollY}|$historyStr"
+        } else {
             "${progress.chapterIndex},${progress.page},${progress.scrollY}"
-        ).apply()
+        }
+        sp.edit().putString(bookProgressKey(bookUrl), encoded).apply()
     }
 
     @Synchronized
     fun saveBookPage(bookUrl: String, chapterIndex: Int, page: Int) {
         val cur = loadBookProgress(bookUrl)
-        val updated = if (cur.chapterIndex == chapterIndex) {
-            cur.copy(page = page)
+        val existingScroll = if (cur.chapterIndex == chapterIndex) {
+            cur.scrollY
         } else {
-            BookProgress(chapterIndex = chapterIndex, page = page, scrollY = 0)
+            chapterProgressCache[bookUrl]?.get(chapterIndex)?.second ?: 0
         }
+        val updated = BookProgress(chapterIndex = chapterIndex, page = page, scrollY = existingScroll)
         saveBookProgress(bookUrl, updated)
     }
 
     @Synchronized
     fun loadBookPage(bookUrl: String, chapterIndex: Int): Int {
         val prog = loadBookProgress(bookUrl)
-        return if (prog.chapterIndex == chapterIndex) prog.page else 0
+        if (prog.chapterIndex == chapterIndex) return prog.page
+        return chapterProgressCache[bookUrl]?.get(chapterIndex)?.first ?: 0
     }
 
     @Synchronized
     fun saveBookScroll(bookUrl: String, chapterIndex: Int, scrollY: Int) {
         val cur = loadBookProgress(bookUrl)
-        val updated = if (cur.chapterIndex == chapterIndex) {
-            cur.copy(scrollY = scrollY)
+        val existingPage = if (cur.chapterIndex == chapterIndex) {
+            cur.page
         } else {
-            BookProgress(chapterIndex = chapterIndex, page = 0, scrollY = scrollY)
+            chapterProgressCache[bookUrl]?.get(chapterIndex)?.first ?: 0
         }
+        val updated = BookProgress(chapterIndex = chapterIndex, page = existingPage, scrollY = scrollY)
         saveBookProgress(bookUrl, updated)
     }
 
     @Synchronized
     fun loadBookScroll(bookUrl: String, chapterIndex: Int): Int {
         val prog = loadBookProgress(bookUrl)
-        return if (prog.chapterIndex == chapterIndex) prog.scrollY else 0
+        if (prog.chapterIndex == chapterIndex) return prog.scrollY
+        return chapterProgressCache[bookUrl]?.get(chapterIndex)?.second ?: 0
     }
 
     /** 清理旧版本遗留的每章一个键的 p_*_* 与 s_*_* 孤儿键，给 SharedPreferences 彻底瘦身 */
@@ -347,7 +392,59 @@ class Store(val context: Context) {
     fun comicRecordOf(comic: Comic): ComicRecord? =
         comicRecords().firstOrNull { it.comic.url == comic.url }
 
+    private fun comicChapterPagesKey(comicUrl: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val bytes = md.digest(comicUrl.toByteArray(Charsets.UTF_8))
+        return "cp_" + bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    @Synchronized
+    fun saveComicChapterPage(comicUrl: String, chapterIndex: Int, pageIndex: Int) {
+        if (comicUrl.isBlank()) return
+        val map = comicChapterPageCache.getOrPut(comicUrl) {
+            val raw = sp.getString(comicChapterPagesKey(comicUrl), null).orEmpty()
+            LinkedHashMap<Int, Int>().apply {
+                for (entry in raw.split(';')) {
+                    val kv = entry.split(':')
+                    if (kv.size >= 2) {
+                        val ch = kv[0].toIntOrNull() ?: continue
+                        val p = kv[1].toIntOrNull() ?: 0
+                        put(ch, p)
+                    }
+                }
+            }
+        }
+        map.remove(chapterIndex)
+        map[chapterIndex] = pageIndex.coerceAtLeast(0)
+        while (map.size > 20) {
+            val eldest = map.keys.firstOrNull() ?: break
+            map.remove(eldest)
+        }
+        val encoded = map.entries.joinToString(";") { (ch, p) -> "$ch:$p" }
+        sp.edit().putString(comicChapterPagesKey(comicUrl), encoded).apply()
+    }
+
+    @Synchronized
+    fun loadComicChapterPage(comicUrl: String, chapterIndex: Int): Int {
+        if (comicUrl.isBlank()) return 0
+        val map = comicChapterPageCache.getOrPut(comicUrl) {
+            val raw = sp.getString(comicChapterPagesKey(comicUrl), null).orEmpty()
+            LinkedHashMap<Int, Int>().apply {
+                for (entry in raw.split(';')) {
+                    val kv = entry.split(':')
+                    if (kv.size >= 2) {
+                        val ch = kv[0].toIntOrNull() ?: continue
+                        val p = kv[1].toIntOrNull() ?: 0
+                        put(ch, p)
+                    }
+                }
+            }
+        }
+        return map[chapterIndex] ?: 0
+    }
+
     fun putComicRecord(comic: Comic, chapterIndex: Int, chapterName: String, pageIndex: Int = 0) {
+        saveComicChapterPage(comic.url, chapterIndex, pageIndex)
         val list = comicRecords().toMutableList()
         val idx = list.indexOfFirst { it.comic.url == comic.url }
         val rec = ComicRecord(comic, chapterIndex, chapterName, pageIndex, System.currentTimeMillis())
@@ -616,6 +713,7 @@ class Store(val context: Context) {
         } else {
             Net.setProxy(Net.ProxyCfg(enabled = false))
         }
+        Net.setCloudflarePreferredEnabled(cfPreferredIpEnabled())
     }
 
     fun proxy(): Net.ProxyCfg = Net.ProxyCfg(
@@ -839,6 +937,97 @@ class Store(val context: Context) {
     fun saveLiquidGlassEnabled(enabled: Boolean) {
         isLiquidGlassEnabled = enabled
         sp.edit().putBoolean("liquid_glass_enabled", enabled).apply()
+    }
+
+    // ── 实验性功能：Cloudflare 优选 IP（默认关闭，开启后对内置 CF 反代域名启用） ──
+    fun cfPreferredIpEnabled(): Boolean = sp.getBoolean("cf_preferred_ip_enabled", false)
+
+    fun setCfPreferredIpEnabled(enabled: Boolean) {
+        sp.edit().putBoolean("cf_preferred_ip_enabled", enabled).apply()
+        Net.setCloudflarePreferredEnabled(enabled)
+    }
+
+    // ── 实验性功能：电子书模式 (E-Ink 黑白低功耗、减少动画) ──
+    var isEinkModeEnabled: Boolean by mutableStateOf(
+        sp.getBoolean("eink_mode_enabled", false)
+    )
+        private set
+
+    fun saveEinkModeEnabled(enabled: Boolean) {
+        isEinkModeEnabled = enabled
+        sp.edit().putBoolean("eink_mode_enabled", enabled).apply()
+    }
+
+    // ── 实验性功能：AI 听书（本地 TTS + 分角） ──
+    var isTtsExperimentalEnabled: Boolean by mutableStateOf(
+        sp.getBoolean("tts_experimental_enabled", false)
+    )
+        private set
+
+    fun saveTtsExperimentalEnabled(enabled: Boolean) {
+        isTtsExperimentalEnabled = enabled
+        sp.edit().putBoolean("tts_experimental_enabled", enabled).apply()
+    }
+
+    // ── 实验性功能：开发者模式（完整日志 + 搜索诊断） ──
+    var isDevModeEnabled: Boolean by mutableStateOf(
+        sp.getBoolean("dev_mode_experimental_enabled", false)
+    )
+        private set
+
+    fun saveDevModeEnabled(enabled: Boolean) {
+        isDevModeEnabled = enabled
+        DevLog.enabled = enabled
+        sp.edit().putBoolean("dev_mode_experimental_enabled", enabled).apply()
+        if (enabled) DevLog.d("DevMode", "开发者模式已开启，日志文件：${DevLog.logFilePath()}")
+    }
+
+    fun ttsAiRoleEnabled(): Boolean = sp.getBoolean("tts_ai_role_enabled", false)
+    fun setTtsAiRoleEnabled(enabled: Boolean) {
+        sp.edit().putBoolean("tts_ai_role_enabled", enabled).apply()
+    }
+
+    fun ttsAiBaseUrl(): String =
+        sp.getString("tts_ai_base_url", "https://api.siliconflow.cn/v1") ?: "https://api.siliconflow.cn/v1"
+
+    fun setTtsAiBaseUrl(url: String) {
+        sp.edit().putString("tts_ai_base_url", url.trim()).apply()
+    }
+
+    fun ttsAiModel(): String =
+        sp.getString("tts_ai_model", "Qwen/Qwen2.5-7B-Instruct") ?: "Qwen/Qwen2.5-7B-Instruct"
+
+    fun setTtsAiModel(model: String) {
+        sp.edit().putString("tts_ai_model", model.trim()).apply()
+    }
+
+    fun ttsAiApiKey(): String = sp.getString("tts_ai_api_key", "") ?: ""
+    fun setTtsAiApiKey(key: String) {
+        sp.edit().putString("tts_ai_api_key", key.trim()).apply()
+    }
+
+    fun ttsSpeed(): Float = sp.getFloat("tts_speed", 1.0f).coerceIn(0.5f, 2.5f)
+    fun setTtsSpeed(speed: Float) {
+        sp.edit().putFloat("tts_speed", speed.coerceIn(0.5f, 2.5f)).apply()
+    }
+
+    fun ttsPagesUrl(): String =
+        sp.getString("tts_pages_url", TtsAssetManager.DEFAULT_PAGES_URL)
+            ?.trim()?.ifBlank { TtsAssetManager.DEFAULT_PAGES_URL }
+            ?: TtsAssetManager.DEFAULT_PAGES_URL
+
+    fun setTtsPagesUrl(url: String) {
+        sp.edit().putString("tts_pages_url", url.trim()).apply()
+    }
+
+    fun saveTtsProgress(chapterKey: String, segmentIndex: Int) {
+        if (chapterKey.isBlank()) return
+        sp.edit().putInt("tts_seg_${chapterKey.hashCode()}", segmentIndex.coerceAtLeast(0)).apply()
+    }
+
+    fun loadTtsProgress(chapterKey: String): Int {
+        if (chapterKey.isBlank()) return 0
+        return sp.getInt("tts_seg_${chapterKey.hashCode()}", 0).coerceAtLeast(0)
     }
 
     /** 清除离线缓存；保留书架、阅读进度、搜索历史和应用设置。 */

@@ -50,6 +50,7 @@ enum class AppThemeMode(val id: Int, val title: String) {
 
 val LocalAppThemeStyle = compositionLocalOf { AppThemeStyle.Classic }
 val LocalAppThemeSeedColor = compositionLocalOf<Color?> { null }
+val LocalEinkMode = compositionLocalOf { false }
 
 // ── 经典书卷色：暖米白 + 赭石 ──
 val Paper = Color(0xFFF8F3EA)
@@ -274,22 +275,60 @@ private val MiuixShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+private val EinkLightColors = lightColorScheme(
+    primary = Color.Black,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFEAEAEA),
+    onPrimaryContainer = Color.Black,
+    secondary = Color(0xFF333333),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFF0F0F0),
+    onSecondaryContainer = Color.Black,
+    tertiary = Color(0xFF222222),
+    onTertiary = Color.White,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color(0xFFF3F3F3),
+    onSurfaceVariant = Color(0xFF444444),
+    outline = Color(0xFF999999),
+    outlineVariant = Color(0xFFD5D5D5),
+    error = Color.Black,
+    onError = Color.White,
+)
+
 @Composable
 fun ShijuanTheme(
     style: Int = 0,
     dark: Boolean = isSystemInDarkTheme(),
     customSeedColor: Int? = null,
     isLiquidGlass: Boolean = true,
+    isEinkMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val themeStyle = AppThemeStyle.fromId(style)
-    val (colors, miuixColors) = remember(themeStyle, dark, customSeedColor) {
-        if (customSeedColor != null) {
+    val effectiveDark = if (isEinkMode) false else dark
+    val (colors, miuixColors) = remember(themeStyle, effectiveDark, customSeedColor, isEinkMode) {
+        if (isEinkMode) {
+            val mColors = top.yukonga.miuix.kmp.theme.lightColorScheme().copy(
+                primary = Color.Black,
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFEAEAEA),
+                onPrimaryContainer = Color.Black,
+                surface = Color.White,
+                onSurface = Color.Black,
+                background = Color.White,
+                onBackground = Color.Black,
+                dividerLine = Color(0xFFD5D5D5),
+            )
+            Pair(EinkLightColors, mColors)
+        } else if (customSeedColor != null) {
             val seed = Color(customSeedColor)
             when (themeStyle) {
                 AppThemeStyle.Classic -> {
-                    val m3Scheme = ThemeColorGenerator.generateMaterialScheme(seed, dark)
-                    val baseMiuix = if (dark) top.yukonga.miuix.kmp.theme.darkColorScheme() else top.yukonga.miuix.kmp.theme.lightColorScheme()
+                    val m3Scheme = ThemeColorGenerator.generateMaterialScheme(seed, effectiveDark)
+                    val baseMiuix = if (effectiveDark) top.yukonga.miuix.kmp.theme.darkColorScheme() else top.yukonga.miuix.kmp.theme.lightColorScheme()
                     val mColors = baseMiuix.copy(
                         primary = m3Scheme.primary,
                         onPrimary = m3Scheme.onPrimary,
@@ -304,15 +343,15 @@ fun ShijuanTheme(
                     Pair(m3Scheme, mColors)
                 }
                 AppThemeStyle.MiuiX -> {
-                    ThemeColorGenerator.generateMiuixScheme(seed, dark)
+                    ThemeColorGenerator.generateMiuixScheme(seed, effectiveDark)
                 }
             }
         } else {
             val m3Scheme = when (themeStyle) {
-                AppThemeStyle.Classic -> if (dark) ClassicDarkColors else ClassicLightColors
-                AppThemeStyle.MiuiX -> if (dark) MiuixDarkColors else MiuixLightColors
+                AppThemeStyle.Classic -> if (effectiveDark) ClassicDarkColors else ClassicLightColors
+                AppThemeStyle.MiuiX -> if (effectiveDark) MiuixDarkColors else MiuixLightColors
             }
-            val mColors = if (dark) top.yukonga.miuix.kmp.theme.darkColorScheme()
+            val mColors = if (effectiveDark) top.yukonga.miuix.kmp.theme.darkColorScheme()
                           else top.yukonga.miuix.kmp.theme.lightColorScheme()
             Pair(m3Scheme, mColors)
         }
@@ -329,8 +368,8 @@ fun ShijuanTheme(
         SideEffect {
             val window = (context as? Activity)?.window ?: return@SideEffect
             val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !dark
-            controller.isAppearanceLightNavigationBars = !dark
+            controller.isAppearanceLightStatusBars = !effectiveDark
+            controller.isAppearanceLightNavigationBars = !effectiveDark
             @Suppress("DEPRECATION")
             window.statusBarColor = Color.Transparent.toArgb()
             @Suppress("DEPRECATION")
@@ -340,7 +379,8 @@ fun ShijuanTheme(
     CompositionLocalProvider(
         LocalAppThemeStyle provides themeStyle,
         LocalAppThemeSeedColor provides (customSeedColor?.let { Color(it) }),
-        LocalLiquidGlassEnabled provides isLiquidGlass,
+        LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode),
+        LocalEinkMode provides isEinkMode,
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = currentFontFamily),
     ) {
         MaterialTheme(
@@ -379,6 +419,8 @@ data class ReaderTheme(
     val text: Color,
     val bar: Color,
 )
+
+val EinkReaderTheme = ReaderTheme("水墨", Color.White, Color.Black, Color(0xFFF3F3F3))
 
 val ReaderThemes = listOf(
     ReaderTheme("纸白", Color(0xFFF8F3EA), Color(0xFF2B241C), Color(0xFFEFE6D8)),

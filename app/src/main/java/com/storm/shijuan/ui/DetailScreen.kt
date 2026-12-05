@@ -20,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -344,12 +345,12 @@ fun DetailScreen(
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("离线缓存整本") },
+                                    text = { Text("缓存") },
                                     leadingIcon = { Icon(Icons.Rounded.CloudDownload, null) },
                                     trailingIcon = { Text("${toc.size} 章", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                     onClick = {
                                         menuOpen = false
-                                        NovelDownloader.start(full, toc)
+                                        NovelDownloader.start(full, toc, force = true)
                                         Toast.makeText(ctx, "已开始后台离线缓存", Toast.LENGTH_SHORT).show()
                                     },
                                 )
@@ -532,12 +533,21 @@ fun DetailScreen(
                 }
 
                 // ── 离线缓存整本状态条 ──
+                val dlTask = if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
+                    NovelDownloader.tasks.firstOrNull { it.key == NovelDownloader.keyOf(full) }
+                } else null
+                var cacheTick by remember { mutableIntStateOf(0) }
+                val cachedIndices = remember(full.url, toc.size, dlTask?.doneChapters, cacheTick) {
+                    if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
+                        NovelDownloader.cachedIndices(full, toc)
+                    } else emptySet()
+                }
                 if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
-                    val dlTask = NovelDownloader.tasks.firstOrNull { it.key == NovelDownloader.keyOf(full) }
                     val isRunning = dlTask?.state == STATE_RUNNING
-                    val cachedCount = remember(full.url, toc.size, dlTask?.doneChapters) {
-                        NovelDownloader.cachedCount(full, toc)
-                    }
+                    var cacheDialog by remember { mutableStateOf(false) }
+                    var chapterPicker by remember { mutableStateOf(false) }
+                    var selectedChapters by remember { mutableStateOf<Set<Int>>(emptySet()) }
+                    val cachedCount = cachedIndices.size
                     val isAllCached = toc.isNotEmpty() && cachedCount >= toc.size
 
                     Surface(
@@ -590,10 +600,7 @@ fun DetailScreen(
                                     when {
                                         isRunning -> NovelDownloader.pause(dlTask!!.key)
                                         dlTask?.state == STATE_PAUSED || dlTask?.state == com.storm.shijuan.data.STATE_ERROR -> NovelDownloader.resume(dlTask.key)
-                                        isAllCached -> {
-                                            Toast.makeText(ctx, "全本已完成离线，断网可随时阅读", Toast.LENGTH_SHORT).show()
-                                        }
-                                        else -> NovelDownloader.start(full, toc)
+                                        else -> cacheDialog = true
                                     }
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
@@ -609,13 +616,93 @@ fun DetailScreen(
                                         isRunning -> "暂停"
                                         dlTask?.state == STATE_PAUSED -> "继续"
                                         dlTask?.state == com.storm.shijuan.data.STATE_ERROR -> "重试"
-                                        isAllCached -> "已完备"
-                                        else -> "缓存整本"
+                                        else -> "缓存"
                                     },
                                     fontSize = 11.sp
                                 )
                             }
                         }
+                    }
+                    if (cacheDialog) {
+                        AlertDialog(
+                            onDismissRequest = { cacheDialog = false },
+                            title = { Text("选择缓存方式") },
+                            text = { Text("分卷下载可勾选或取消勾选章节（取消已缓存章节会删除本地缓存），全卷下载全部章节，更新下载只下载最新一章。") },
+                            confirmButton = {
+                                Column {
+                                    TextButton(onClick = {
+                                        cacheDialog = false
+                                        NovelDownloader.start(full, toc, force = true)
+                                    }) { Text("全卷下载") }
+                                    TextButton(onClick = {
+                                        cacheDialog = false
+                                        selectedChapters = cachedIndices
+                                        chapterPicker = true
+                                    }) { Text("分卷下载") }
+                                    TextButton(onClick = {
+                                        cacheDialog = false
+                                        if (!NovelDownloader.startLatestIfMissing(full, toc)) {
+                                            Toast.makeText(ctx, "最新一章已经缓存，没有更新", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) { Text("更新下载") }
+                                }
+                            },
+                        )
+                    }
+                    if (chapterPicker) {
+                        AlertDialog(
+                            onDismissRequest = { chapterPicker = false },
+                            title = { Text("选择章节（已缓存 ${cachedIndices.size} 章）") },
+                            text = {
+                                LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                                    items(toc, key = { it.url + it.index }) { ch ->
+                                        val checked = ch.index in selectedChapters
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    selectedChapters = if (checked) selectedChapters - ch.index else selectedChapters + ch.index
+                                                }
+                                                .padding(vertical = 2.dp),
+                                        ) {
+                                            Checkbox(
+                                                checked = checked,
+                                                onCheckedChange = { isChecked ->
+                                                    selectedChapters = if (isChecked) selectedChapters + ch.index else selectedChapters - ch.index
+                                                },
+                                            )
+                                            Text(
+                                                formatTocTitle(ch),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    chapterPicker = false
+                                    val toDelete = cachedIndices - selectedChapters
+                                    val toDownload = selectedChapters - cachedIndices
+                                    if (toDelete.isNotEmpty()) {
+                                        NovelDownloader.deleteChapters(full, toc.filter { it.index in toDelete })
+                                        cacheTick++
+                                    }
+                                    if (toDownload.isNotEmpty()) {
+                                        NovelDownloader.startSelected(full, toc.filter { it.index in toDownload })
+                                    }
+                                    if (toDelete.isNotEmpty() && toDownload.isEmpty()) {
+                                        Toast.makeText(ctx, "已删除 ${toDelete.size} 章本地缓存", Toast.LENGTH_SHORT).show()
+                                    }
+                                }) { Text("确认") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { chapterPicker = false }) { Text("取消") }
+                            },
+                        )
                     }
                 }
 
@@ -667,16 +754,46 @@ fun DetailScreen(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(previewToc, key = { it.url + it.index }) { ch ->
+                        itemsIndexed(previewToc, key = { _, it -> it.url + it.index }) { idx, ch ->
+                            val prevVol = previewToc.getOrNull(idx - 1)?.volume.orEmpty()
+                            if (ch.volume.isNotBlank() && ch.volume != prevVol) {
+                                Text(
+                                    ch.volume,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                                )
+                            }
+                            val shownTitle = formatTocTitle(ch)
+                            val isCached = ch.index in cachedIndices
+                            val isCurrent = ch.index == startIdx && startName.isNotBlank()
                             if (isMiuix) {
                                 MiuixCard(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 3.dp),
                                     cornerRadius = 16.dp,
                                 ) {
                                     MiuixBasicComponent(onClick = { read(ch.index) }) {
-                                        Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                                        if (ch.index == startIdx && startName.isNotBlank()) TinyTag("上次读到")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                shownTitle,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (isCached) {
+                                                Spacer(Modifier.width(6.dp))
+                                                TinyTag("已缓存", OK_GREEN)
+                                            }
+                                            if (isCurrent) {
+                                                Spacer(Modifier.width(6.dp))
+                                                TinyTag("上次读到")
+                                            }
+                                        }
                                     }
                                 }
                             } else Row(
@@ -687,15 +804,20 @@ fun DetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    ch.name,
+                                    shownTitle,
                                     style = MaterialTheme.typography.bodyLarge,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                Spacer(Modifier.weight(1f))
-                                if (ch.index == startIdx && startName.isNotBlank()) {
+                                if (isCached) {
+                                    Spacer(Modifier.width(6.dp))
+                                    TinyTag("已缓存", OK_GREEN)
+                                }
+                                if (isCurrent) {
+                                    Spacer(Modifier.width(6.dp))
                                     TinyTag("上次读到")
                                 }
                             }
@@ -725,6 +847,11 @@ fun DetailScreen(
 
     // 全屏目录抽屉
     if (showToc) {
+        val sheetCachedIndices = remember(full.url, toc.size, showToc) {
+            if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
+                NovelDownloader.cachedIndices(full, toc)
+            } else emptySet()
+        }
         ModalBottomSheet(onDismissRequest = { showToc = false }) {
             Column(Modifier.fillMaxHeight(0.86f)) {
                 Row(
@@ -763,7 +890,20 @@ fun DetailScreen(
                     leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
                 )
                 LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(chapterList, key = { it.url + it.index }) { ch ->
+                    itemsIndexed(chapterList, key = { _, it -> it.url + it.index }) { idx, ch ->
+                        val prevVol = chapterList.getOrNull(idx - 1)?.volume.orEmpty()
+                        if (ch.volume.isNotBlank() && ch.volume != prevVol) {
+                            Text(
+                                ch.volume,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                            )
+                        }
+                        val shownTitle = formatTocTitle(ch)
+                        val isCached = ch.index in sheetCachedIndices
+                        val isCurrent = ch.index == startIdx && startName.isNotBlank()
                         if (isMiuix) {
                             MiuixCard(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
@@ -773,8 +913,26 @@ fun DetailScreen(
                                     showToc = false
                                     read(ch.index)
                                 }) {
-                                    Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            shownTitle,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (isCached) {
+                                            Spacer(Modifier.width(6.dp))
+                                            TinyTag("已缓存", OK_GREEN)
+                                        }
+                                        if (isCurrent) {
+                                            Spacer(Modifier.width(6.dp))
+                                            TinyTag("上次读到")
+                                        }
+                                    }
                                 }
                             }
                         } else Row(
@@ -784,14 +942,24 @@ fun DetailScreen(
                                     showToc = false
                                     read(ch.index)
                                 }
-                                .padding(horizontal = 22.dp, vertical = 13.dp)
+                                .padding(horizontal = 22.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                ch.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                                shownTitle, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f),
                             )
+                            if (isCached) {
+                                Spacer(Modifier.width(6.dp))
+                                TinyTag("已缓存", OK_GREEN)
+                            }
+                            if (isCurrent) {
+                                Spacer(Modifier.width(6.dp))
+                                TinyTag("上次读到")
+                            }
                         }
                     }
                 }
@@ -886,4 +1054,12 @@ private fun AsyncImageBlur(url: String) {
             )
         )
     }
+}
+
+private val TOC_PREFIX_REGEX = Regex("""^(第[一二三四五六七八九十百千万\d]+[章节回话卷部篇集]|\d+[\.、\s]|序[曲章言]?|引子|楔子|尾声|终章|后记|番外|插[图画]|特典|人物)""")
+
+private fun formatTocTitle(ch: Chapter): String {
+    val name = ch.name.trim()
+    if (name.isEmpty()) return "第${ch.index + 1}章"
+    return if (TOC_PREFIX_REGEX.containsMatchIn(name)) name else "第${ch.index + 1}章 $name"
 }

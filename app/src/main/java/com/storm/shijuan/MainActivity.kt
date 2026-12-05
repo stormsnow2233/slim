@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -51,6 +53,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val store = Store(this)
+        com.storm.shijuan.data.DevLog.init(this, store.isDevModeEnabled)
         setContent {
             val style = store.currentThemeStyle
             val mode = store.currentThemeMode
@@ -61,8 +64,15 @@ class MainActivity : ComponentActivity() {
                 else -> isSystemInDarkTheme()
             }
             val isLiquidGlass = store.isLiquidGlassEnabled
-            ShijuanTheme(style = style, dark = dark, customSeedColor = customSeedColor, isLiquidGlass = isLiquidGlass) {
-                LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass) {
+            val isEinkMode = store.isEinkModeEnabled
+            ShijuanTheme(
+                style = style,
+                dark = dark,
+                customSeedColor = customSeedColor,
+                isLiquidGlass = isLiquidGlass,
+                isEinkMode = isEinkMode,
+            ) {
+                LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
                     ShijuanApp(store)
                 }
             }
@@ -84,6 +94,9 @@ sealed class Route {
     data class Sources(val fromSettings: Boolean = false) : Route()
     data object Settings : Route()
     data object Theme : Route()
+    data object About : Route()
+    data object TtsSettings : Route()
+    data object ExperimentalSettings : Route()
     data class Cache(val fromSettings: Boolean = false) : Route()
     data class Network(val fromSettings: Boolean = true) : Route()
     /** 自定义书源编辑；id 为 null 表示新建 */
@@ -105,6 +118,9 @@ private fun routeDepth(r: Route): Int = when (r) {
     is Route.Search -> 1
     is Route.Settings -> 1
     is Route.Theme -> 2
+    is Route.About -> 2
+    is Route.TtsSettings -> 3
+    is Route.ExperimentalSettings -> 2
     is Route.Detail -> 1
     is Route.ComicDetail -> if (r.fromCache) 3 else 1
     is Route.Cache -> if (r.fromSettings) 2 else 1
@@ -189,6 +205,10 @@ fun ShijuanApp(store: Store) {
                 is Route.Sources -> if (r.fromSettings) Route.Settings else Route.Main
                 is Route.Network -> if (r.fromSettings) Route.Settings else Route.Main
                 is Route.Cache -> if (r.fromSettings) Route.Settings else Route.Main
+                is Route.About -> Route.Settings
+                is Route.Theme -> Route.Settings
+                is Route.TtsSettings -> Route.ExperimentalSettings
+                is Route.ExperimentalSettings -> Route.Settings
                 is Route.Settings -> Route.Main
                 else -> Route.Main
             }
@@ -270,24 +290,30 @@ fun ShijuanApp(store: Store) {
 
             Box(Modifier.weight(1f)) {
                 val isLiquidGlass = LocalLiquidGlassEnabled.current
+                val isEinkMode = LocalEinkMode.current
+                val isMiuixStyle = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+                val miuixEasing = remember { top.yukonga.miuix.kmp.anim.DecelerateEasing(1.5f) }
                 AnimatedContent(
                     targetState = route,
                     modifier = Modifier.fillMaxSize().background(if (isLiquidGlass) Color.Transparent else MaterialTheme.colorScheme.background),
                     transitionSpec = {
-                        val initialDepth = routeDepth(initialState)
-                        val targetDepth = routeDepth(targetState)
-                        if (targetDepth > initialDepth) {
-                            // 前进（下钻进入二级/三级页面）：新页从右向左推入，旧页向左微移
-                            (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { fullWidth -> fullWidth } + fadeIn(tween(260))) togetherWith
-                                (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { fullWidth -> -fullWidth / 3 } + fadeOut(tween(200)))
-                        } else if (targetDepth < initialDepth) {
-                            // 后退（返回上一层）：旧页向右滑出，上一层从左边回弹推入
-                            (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { fullWidth -> -fullWidth / 3 } + fadeIn(tween(240))) togetherWith
-                                (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { fullWidth -> fullWidth } + fadeOut(tween(200)))
+                        if (isEinkMode) {
+                            EnterTransition.None togetherWith ExitTransition.None
                         } else {
-                            // 同级平级页面切换：微弱横向位移 + 平滑淡入淡出
-                            (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { fullWidth -> fullWidth / 4 } + fadeIn(tween(240))) togetherWith
-                                (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { fullWidth -> -fullWidth / 4 } + fadeOut(tween(200)))
+                            val initialDepth = routeDepth(initialState)
+                            val targetDepth = routeDepth(targetState)
+                            val dur = if (isMiuixStyle) 220 else 280
+                            val ease = if (isMiuixStyle) miuixEasing else FastOutSlowInEasing
+                            if (targetDepth > initialDepth) {
+                                (slideInHorizontally(tween(dur, easing = ease)) { fullWidth -> fullWidth }) togetherWith
+                                    (slideOutHorizontally(tween(dur, easing = ease)) { fullWidth -> -fullWidth / 4 } + fadeOut(tween(dur)))
+                            } else if (targetDepth < initialDepth) {
+                                (slideInHorizontally(tween(dur, easing = ease)) { fullWidth -> -fullWidth / 4 } + fadeIn(tween(dur))) togetherWith
+                                    (slideOutHorizontally(tween(dur, easing = ease)) { fullWidth -> fullWidth })
+                            } else {
+                                (slideInHorizontally(tween(dur, easing = ease)) { fullWidth -> fullWidth / 4 } + fadeIn(tween(dur))) togetherWith
+                                    (slideOutHorizontally(tween(dur, easing = ease)) { fullWidth -> -fullWidth / 4 } + fadeOut(tween(dur)))
+                            }
                         }
                     },
                     label = "route",
@@ -300,14 +326,18 @@ fun ShijuanApp(store: Store) {
                         is Route.Main -> AnimatedContent(
                             targetState = section,
                             transitionSpec = {
-                                if (targetState.ordinal > initialState.ordinal) {
-                                    // 往右侧 Tab 切换（书架 -> 小说 -> 漫画 -> JM）：从右向左推进
-                                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { fullWidth -> fullWidth } + fadeIn(tween(220))) togetherWith
-                                        (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { fullWidth -> -fullWidth } + fadeOut(tween(180)))
+                                if (isEinkMode) {
+                                    EnterTransition.None togetherWith ExitTransition.None
                                 } else {
-                                    // 往左侧 Tab 切换（JM -> 漫画 -> 小说 -> 书架）：从左向右推进
-                                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { fullWidth -> -fullWidth } + fadeIn(tween(220))) togetherWith
-                                        (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { fullWidth -> fullWidth } + fadeOut(tween(180)))
+                                    val dur = if (isMiuixStyle) 210 else 260
+                                    val ease = if (isMiuixStyle) miuixEasing else FastOutSlowInEasing
+                                    if (targetState.ordinal > initialState.ordinal) {
+                                        (slideInHorizontally(tween(dur, easing = ease)) { fullWidth -> fullWidth }) togetherWith
+                                            (slideOutHorizontally(tween(dur, easing = ease)) { fullWidth -> -fullWidth / 3 } + fadeOut(tween(dur)))
+                                    } else {
+                                        (slideInHorizontally(tween(dur, easing = ease)) { fullWidth -> -fullWidth }) togetherWith
+                                            (slideOutHorizontally(tween(dur, easing = ease)) { fullWidth -> fullWidth / 3 } + fadeOut(tween(dur)))
+                                    }
                                 }
                             },
                             label = "section",
@@ -390,6 +420,16 @@ fun ShijuanApp(store: Store) {
 
                         is Route.Theme -> ThemeSettingsScreen(store = store, onBack = { route = Route.Settings })
 
+                        is Route.About -> AboutScreen(onBack = { route = Route.Settings })
+
+                        is Route.TtsSettings -> TtsSettingsScreen(store = store, onBack = { route = Route.ExperimentalSettings })
+
+                        is Route.ExperimentalSettings -> ExperimentalSettingsScreen(
+                            store = store,
+                            onOpenTtsSettings = { route = Route.TtsSettings },
+                            onBack = { route = Route.Settings },
+                        )
+
                         is Route.Settings -> SettingsScreen(
                             store = store,
                             onBack = {
@@ -399,6 +439,8 @@ fun ShijuanApp(store: Store) {
                             onOpenCache = { route = Route.Cache(fromSettings = true) },
                             onOpenSources = { route = Route.Sources(fromSettings = true) },
                             onOpenTheme = { route = Route.Theme },
+                            onOpenAbout = { route = Route.About },
+                            onOpenExperimentalSettings = { route = Route.ExperimentalSettings },
                             jmEnabled = isJmEnabled,
                             onJmEnabledChanged = { enabled ->
                                 store.setJmEnabled(enabled)

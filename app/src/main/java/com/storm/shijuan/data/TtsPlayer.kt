@@ -1,0 +1,419 @@
+package com.storm.shijuan.data
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * 本地 Android TextToSpeech 听书播放器：
+ * - 支持旁白 / 男声 / 女声分角朗读（优先匹配系统多音色 Voice；单音色引擎自动微调音高区分）
+ * - 支持语速调节、上/下一句、定时关闭与读完自动切章
+ */
+object TtsPlayer {
+
+    var isActive by mutableStateOf(false)
+        private set
+    var isPlaying by mutableStateOf(false)
+        private set
+    var isLoading by mutableStateOf(false)
+        private set
+    var currentIndex by mutableIntStateOf(0)
+        private set
+    var totalCount by mutableIntStateOf(0)
+        private set
+    var currentGender by mutableStateOf("N")
+        private set
+    var currentText by mutableStateOf("")
+        private set
+    var speed by mutableFloatStateOf(1.0f)
+        private set
+    var sleepRemainingMin by mutableIntStateOf(0)
+        private set
+    var voiceCount by mutableIntStateOf(0)
+        private set
+    var errorMsg by mutableStateOf("")
+        private set
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var segments: List<TtsSegment> = emptyList()
+    private var activeChapterKey: String = ""
+    private var activeStore: Store? = null
+    private var activeUtteranceId: String = ""
+    private var onChapterFinished: (() -> Unit)? = null
+    private var loadJob: Job? = null
+    private var sleepJob: Job? = null
+    private var watchdogRunnable: Runnable? = null
+    @Volatile private var utteranceStarted = false
+
+    private var narratorVoice: Voice? = null
+    private var maleVoice: Voice? = null
+    private var femaleVoice: Voice? = null
+
+    fun startChapter(
+        context: Context,
+        chapterKey: String,
+        paragraphs: List<String>,
+        store: Store,
+        onFinished: () -> Unit,
+    ) {
+        val appCtx = context.applicationContext
+        loadJob?.cancel()
+        stopSpeakingOnly()
+        isActive = true
+        isLoading = true
+        isPlaying = false
+        errorMsg = ""
+        speed = store.ttsSpeed()
+        activeChapterKey = chapterKey
+        activeStore = store
+        onChapterFinished = onFinished
+
+        loadJob = scope.launch {
+            val split = withContext(Dispatchers.IO) {
+                TtsRoleSplitter.splitChapter(appCtx, chapterKey, paragraphs, store)
+            }
+            if (split.isEmpty()) {
+                isLoading = false
+                errorMsg = "本章暂无可朗读文本"
+                return@launch
+            }
+            segments = split
+            totalCount = split.size
+            currentIndex = store.loadTtsProgress(chapterKey).coerceIn(0, split.lastIndex)
+            DevLog.d("TTS", "startChapter key=$chapterKey segments=${split.size} resumeIndex=$currentIndex")
+            ensureTts(appCtx) { ok ->
+                isLoading = false
+                if (!ok) {
+                    errorMsg = "系统语音引擎初始化失败，请检查手机 TTS 设置"
+                    isPlaying = false
+                } else {
+                    isPlaying = true
+                    speakCurrent()
+                }
+            }
+        }
+    }
+
+    private fun ensureTts(context: Context, onReady: (Boolean) -> Unit) {
+        if (tts != null && ttsReady) {
+            onReady(true)
+            return
+        }
+        runCatching { tts?.shutdown() }
+        ttsReady = false
+        tts = TextToSpeech(context) { status ->
+            mainHandler.post {
+                if (status != TextToSpeech.SUCCESS) {
+                    ttsReady = false
+                    onReady(false)
+                    return@post
+                }
+                val engine = tts ?: run { onReady(false); return@post }
+                val langRes = engine.setLanguage(Locale.SIMPLIFIED_CHINESE)
+                val finalLangRes = if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(Locale.CHINESE)
+                } else {
+                    langRes
+                }
+                if (finalLangRes == TextToSpeech.LANG_MISSING_DATA || finalLangRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    ttsReady = false
+                    errorMsg = "系统 TTS 引擎缺少中文语音包，请在系统「无障碍/文字转语音」设置中下载中文语音"
+                    DevLog.e("TTS", "缺少中文语音包 langRes=$finalLangRes")
+                    onReady(false)
+                    return@post
+                }
+                assignVoices(engine)
+                DevLog.d("TTS", "引擎就绪 zhVoices=$voiceCount narrator=${narratorVoice?.name} male=${maleVoice?.name} female=${femaleVoice?.name}")
+                runCatching {
+                    engine.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                }
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        if (utteranceId == null || !utteranceId.startsWith(activeUtteranceId) || activeUtteranceId.isEmpty()) return
+                        utteranceStarted = true
+                        watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+                    }
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId != activeUtteranceId) return
+                        watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+                        mainHandler.post {
+                            if (!isPlaying) return@post
+                            if (currentIndex + 1 < segments.size) {
+                                currentIndex++
+                                speakCurrent()
+                            } else {
+                                activeStore?.saveTtsProgress(activeChapterKey, 0)
+                                isPlaying = false
+                                onChapterFinished?.invoke()
+                            }
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId != activeUtteranceId) return
+                        watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+                        mainHandler.post {
+                            if (!isPlaying) return@post
+                            if (currentIndex + 1 < segments.size) {
+                                currentIndex++
+                                speakCurrent()
+                            } else {
+                                isPlaying = false
+                            }
+                        }
+                    }
+                })
+                ttsReady = true
+                onReady(true)
+            }
+        }
+    }
+
+    private fun assignVoices(engine: TextToSpeech) {
+        val zhVoices = runCatching {
+            engine.voices
+                ?.filter { it.locale?.language?.startsWith("zh", ignoreCase = true) == true }
+                .orEmpty()
+        }.getOrDefault(emptyList())
+        voiceCount = zhVoices.size
+        if (zhVoices.size >= 2) {
+            val females = zhVoices.filter {
+                val n = it.name.lowercase()
+                n.contains("female") || n.contains("xiaoxiao") || n.contains("xiaoyi") ||
+                    n.contains("woman") || n.contains("girl") || n.contains("-f") || n.contains("_f")
+            }
+            val males = zhVoices.filter {
+                val n = it.name.lowercase()
+                n.contains("male") && !n.contains("female") || n.contains("yunxi") ||
+                    n.contains("yunjian") || n.contains("man") || n.contains("-m") || n.contains("_m")
+            }
+            narratorVoice = zhVoices.firstOrNull()
+            femaleVoice = females.firstOrNull() ?: zhVoices.getOrNull(1) ?: narratorVoice
+            maleVoice = males.firstOrNull() ?: zhVoices.firstOrNull { it != femaleVoice } ?: narratorVoice
+        } else {
+            narratorVoice = zhVoices.firstOrNull()
+            maleVoice = narratorVoice
+            femaleVoice = narratorVoice
+        }
+    }
+
+    private fun speakCurrent() {
+        val engine = tts ?: return
+        val seg = segments.getOrNull(currentIndex) ?: return
+        currentGender = seg.gender
+        currentText = seg.text
+        activeStore?.saveTtsProgress(activeChapterKey, currentIndex)
+        engine.setSpeechRate(speed)
+
+        val targetVoice = when (seg.gender) {
+            "M" -> maleVoice
+            "F" -> femaleVoice
+            else -> narratorVoice
+        }
+        val hasDistinctVoices = voiceCount >= 2 && maleVoice != femaleVoice
+        if (targetVoice != null) {
+            runCatching { engine.voice = targetVoice }
+        }
+        val basePitch = if (hasDistinctVoices) {
+            when (seg.gender) {
+                "M" -> 0.96f
+                "F" -> 1.05f
+                else -> 1.00f
+            }
+        } else {
+            when (seg.gender) {
+                "M" -> 0.86f
+                "F" -> 1.15f
+                else -> 1.00f
+            }
+        }
+
+        val clauses = splitExpressiveClauses(seg.text)
+        val id = UUID.randomUUID().toString()
+        activeUtteranceId = id
+        utteranceStarted = false
+        watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        val wd = Runnable {
+            if (isPlaying && activeUtteranceId == id && !utteranceStarted) {
+                isPlaying = false
+                errorMsg = if (voiceCount == 0) {
+                    "系统 TTS 未提供中文音色（可用中文音色 0 个），请安装中文语音引擎或语音包"
+                } else {
+                    "系统 TTS 引擎无响应，请检查系统语音设置"
+                }
+                DevLog.e("TTS", "起播看门狗超时: $errorMsg")
+            }
+        }
+        watchdogRunnable = wd
+        mainHandler.postDelayed(wd, 4000L)
+
+        var speakOk = true
+        clauses.forEachIndexed { idx, clause ->
+            val isFirst = idx == 0
+            val isLast = idx == clauses.lastIndex
+            val (pitchDelta, rateMul, pauseMs) = prosodyForClause(clause, seg.gender != "N")
+            engine.setPitch((basePitch + pitchDelta).coerceIn(0.65f, 1.45f))
+            engine.setSpeechRate((speed * rateMul).coerceIn(0.5f, 2.5f))
+            val queueMode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val uttId = if (isLast) id else "${id}_p$idx"
+            val res = engine.speak(clause, queueMode, null, uttId)
+            if (res != TextToSpeech.SUCCESS) {
+                speakOk = false
+                return@forEachIndexed
+            }
+            if (!isLast && pauseMs > 0L) {
+                engine.playSilentUtterance(pauseMs, TextToSpeech.QUEUE_ADD, "${id}_s$idx")
+            }
+        }
+        if (!speakOk) {
+            mainHandler.removeCallbacks(wd)
+            isPlaying = false
+            errorMsg = "系统语音播报失败，请检查系统 TTS 设置"
+        }
+    }
+
+    fun togglePause() {
+        if (!isActive || segments.isEmpty()) return
+        if (isPlaying) {
+            isPlaying = false
+            stopSpeakingOnly()
+        } else {
+            isPlaying = true
+            speakCurrent()
+        }
+    }
+
+    fun prevSegment() {
+        if (segments.isEmpty()) return
+        currentIndex = (currentIndex - 1).coerceAtLeast(0)
+        if (isPlaying) speakCurrent() else {
+            currentGender = segments[currentIndex].gender
+            currentText = segments[currentIndex].text
+        }
+    }
+
+    fun nextSegment() {
+        if (segments.isEmpty()) return
+        if (currentIndex + 1 < segments.size) {
+            currentIndex++
+            if (isPlaying) speakCurrent() else {
+                currentGender = segments[currentIndex].gender
+                currentText = segments[currentIndex].text
+            }
+        } else {
+            isPlaying = false
+            onChapterFinished?.invoke()
+        }
+    }
+
+    fun cycleSpeed(store: Store) {
+        val steps = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.85f)
+        val idx = steps.indexOfFirst { kotlin.math.abs(it - speed) < 0.05f }
+        speed = steps[(idx + 1) % steps.size]
+        store.setTtsSpeed(speed)
+        if (isPlaying) speakCurrent()
+    }
+
+    fun cycleSleepTimer() {
+        val options = listOf(0, 15, 30, 60)
+        val idx = options.indexOf(sleepRemainingMin)
+        val next = options[(idx + 1) % options.size]
+        sleepRemainingMin = next
+        sleepJob?.cancel()
+        if (next > 0) {
+            sleepJob = scope.launch {
+                while (sleepRemainingMin > 0) {
+                    delay(60_000L)
+                    sleepRemainingMin = (sleepRemainingMin - 1).coerceAtLeast(0)
+                    if (sleepRemainingMin == 0) {
+                        if (isPlaying) togglePause()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopSpeakingOnly() {
+        activeUtteranceId = ""
+        utteranceStarted = false
+        watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        runCatching { tts?.stop() }
+    }
+
+    private fun splitExpressiveClauses(text: String): List<String> {
+        val raw = text.trim()
+        if (raw.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        val sb = StringBuilder()
+        for (ch in raw) {
+            sb.append(ch)
+            if (ch == '。' || ch == '！' || ch == '？' || ch == '!' || ch == '?' || ch == '；' || ch == ';') {
+                val part = sb.toString().trim()
+                if (part.isNotEmpty()) out.add(part)
+                sb.setLength(0)
+            }
+        }
+        val tail = sb.toString().trim()
+        if (tail.isNotEmpty()) out.add(tail)
+        return out.ifEmpty { listOf(raw) }
+    }
+
+    private fun prosodyForClause(clause: String, isDialogue: Boolean): Triple<Float, Float, Long> {
+        val t = clause.trimEnd()
+        val baseRate = if (isDialogue) 1.03f else 1.00f
+        return when {
+            t.endsWith("！") || t.endsWith("!") -> Triple(0.08f, baseRate * 1.05f, 180L)
+            t.endsWith("？") || t.endsWith("?") -> Triple(0.06f, baseRate * 0.98f, 200L)
+            t.endsWith("…") || t.endsWith("...") -> Triple(-0.04f, baseRate * 0.88f, 260L)
+            t.endsWith("；") || t.endsWith(";") -> Triple(0.00f, baseRate, 120L)
+            else -> Triple(0.00f, baseRate, 150L)
+        }
+    }
+
+    fun stop() {
+        if (activeChapterKey.isNotBlank() && segments.isNotEmpty()) {
+            activeStore?.saveTtsProgress(activeChapterKey, currentIndex)
+        }
+        loadJob?.cancel()
+        sleepJob?.cancel()
+        sleepRemainingMin = 0
+        stopSpeakingOnly()
+        isPlaying = false
+        isLoading = false
+        isActive = false
+        segments = emptyList()
+        currentIndex = 0
+        totalCount = 0
+        currentText = ""
+        errorMsg = ""
+        onChapterFinished = null
+    }
+}

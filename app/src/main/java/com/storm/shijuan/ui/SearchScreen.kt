@@ -3,6 +3,7 @@ package com.storm.shijuan.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -344,6 +345,112 @@ fun SearchScreen(
             )
         }
 
+        // ── 开发者模式：搜索框下方展示所有源的详细诊断 + 完整日志入口 ──
+        if (store.isDevModeEnabled) {
+            var showDevLogDialog by remember { mutableStateOf(false) }
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "开发者 · 全源详情 (${results.size}/${activeSources.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { showDevLogDialog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text("完整日志", fontSize = 12.sp)
+                        }
+                    }
+                    if (searched.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                                .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            activeSources.forEach { src ->
+                                val h = results[src.id]
+                                val statusText = when {
+                                    h == null -> if (running) "请求中…" else "未触发"
+                                    h.ok -> "成功 · ${h.books.size}本 · ${h.ms}ms"
+                                    else -> "失败(${h.status.label}) · ${h.ms}ms · ${h.error}"
+                                }
+                                val color = when {
+                                    h == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    h.ok -> androidx.compose.ui.graphics.Color(0xFF4C7A54)
+                                    else -> MaterialTheme.colorScheme.error
+                                }
+                                Text(
+                                    "${src.name}: $statusText",
+                                    fontSize = 11.sp,
+                                    color = color,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            "已启用 ${activeSources.size} 个书源，输入关键词后在此显示各源耗时、结果数与报错详情",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (showDevLogDialog) {
+                val rev = com.storm.shijuan.data.DevLog.revision
+                val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
+                AlertDialog(
+                    onDismissRequest = { showDevLogDialog = false },
+                    title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
+                    text = {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 160.dp, max = 380.dp)
+                                .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                        ) {
+                            Text(
+                                if (logLines.isEmpty()) "暂无日志，请先执行搜索或打开书籍目录"
+                                else logLines.joinToString("\n"),
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showDevLogDialog = false }) { Text("关闭") }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
+                            TextButton(onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                            }) { Text("复制") }
+                        }
+                    },
+                )
+            }
+        }
+
         // ── 内容区 ──
         if (searched.isBlank()) {
             // 初始状态：历史 + 推荐词
@@ -399,6 +506,7 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .adaptiveOverScroll()
                     .navigationBarsPadding(),
             ) {
                 items(merged, key = { it.name + it.primary.sourceId }) { m ->

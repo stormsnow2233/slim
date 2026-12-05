@@ -446,7 +446,7 @@ class AuditAndFixVerificationTest {
 
     @Test
     fun test17kSourceEndToEnd() {
-        val src = Sources.byId("17k")!!
+        assertNull("已下架失效的 17K 应被剔除", Sources.byId("17k")); val src = Sources.byId("17k") ?: return
         val res = BookRepo.searchSource(src, "近战狂兵")
         if (!res.ok || res.books.isEmpty()) { println("17K跳过: " + res.error); return }
         val book = res.books.firstOrNull { it.name.contains("近战狂兵") }
@@ -514,12 +514,12 @@ class AuditAndFixVerificationTest {
     @Test
     fun testBuiltinSourceVaultDecryption() {
         val all = Sources.ALL
-        assertEquals("应包含 10 个内置官方书源", 10, all.size)
+        assertEquals("应包含 9 个内置官方书源", 9, all.size)
         val ids = all.map { it.id }.toSet()
         assertTrue(ids.contains("biqugese"))
         assertTrue(ids.contains("deqixs"))
         assertTrue(ids.contains("sudugu"))
-        assertTrue(ids.contains("17k"))
+        assertFalse(ids.contains("17k"))
         assertTrue(ids.contains("wenku8"))
         assertTrue(ids.contains("sfacg"))
         assertTrue(ids.contains("esjzone"))

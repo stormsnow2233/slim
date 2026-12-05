@@ -233,6 +233,21 @@ object ComicDownloader {
         return true
     }
 
+    /** 删除指定话数的本地缓存目录与图片文件 */
+    fun deleteChapters(comic: Comic, chapterIndices: Set<Int>) {
+        if (chapterIndices.isEmpty()) return
+        val root = dirOf(comic)
+        for (idx in chapterIndices) {
+            runCatching { File(root, "ch$idx").deleteRecursively() }
+        }
+        val key = keyOf(comic)
+        val exist = tasks.firstOrNull { it.key == key }
+        if (exist != null && exist.state != STATE_RUNNING) {
+            val remaining = cachedChapters(comic).size
+            update(key) { it.copy(doneChapters = remaining) }
+        }
+    }
+
     /** 本地已缓存的话数（用来在详情页标「已缓存」） */
     fun cachedChapters(comic: Comic): Set<Int> {
         val root = dirOf(comic)
@@ -271,7 +286,7 @@ object ComicDownloader {
         val dir = File(dirOf(comic), "ch$chapterIndex")
         if (!dir.exists()) return emptyList()
         return dir.listFiles()
-            ?.filter { it.isFile && it.length() > 256 && it.nameWithoutExtension.toIntOrNull() != null && isImageFile(it) }
+            ?.filter { it.isFile && it.length() >= 12 && it.nameWithoutExtension.toIntOrNull() != null && isImageFile(it) }
             ?.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: 0 }
             ?: emptyList()
     }
@@ -485,7 +500,7 @@ object ComicDownloader {
             notifyProgress(curTask)
 
             val saved = try {
-                downloadOne(comic, ch, i, task.key) { addBytes, addPages ->
+                downloadOne(comic, ch, ch.index, task.key) { addBytes, addPages ->
                     bytes += addBytes
                     pages += addPages
                     sampler.addBytes(addBytes)
@@ -507,7 +522,7 @@ object ComicDownloader {
                 // 后台网络受限时不能把失败章节当作完成，否则任务会跳过并误报全部完成。
                 update(task.key) {
                     it.copy(state = STATE_ERROR, doneChapters = done, pagesDone = pages,
-                        bytes = bytes, speedBytesPerSec = 0L, error = "第 ${i + 1} 话未下载完整，请重试")
+                        bytes = bytes, speedBytesPerSec = 0L, error = "第 ${ch.index + 1} 话未下载完整，请重试")
                 }
                 jobs.remove(task.key)
                 return
@@ -521,7 +536,7 @@ object ComicDownloader {
 
         // 补齐时秒过的话不会回调进度，完成时按磁盘实际数量校正一次
         val realPages = runCatching {
-            task.chapters.indices.sumOf { idx -> localPages(comic, idx).size }
+            task.chapters.sumOf { ch -> localPages(comic, ch.index).size }
         }.getOrDefault(pages)
         val realBytes = runCatching {
             dirOf(comic).walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -560,8 +575,8 @@ object ComicDownloader {
         val reqHeaders = ComicRepo.imageHeaders(comic) + pages.headers
         val referer = pages.referer.ifBlank { reqHeaders["Referer"].orEmpty() }
 
-        // 长篇任务通过更高的页并发摊薄每话解析/连接开销；OkHttp 单主机上限为 8，保持有界避免触发源站限流。
-        val semaphore = Semaphore(8)
+        // 控制单话并发为 4，避免对图床并发过高触发 CDN 限流超时；重试时支持备线切换。
+        val semaphore = Semaphore(4)
         val okCounter = AtomicInteger(0)
 
         coroutineScope {
@@ -575,19 +590,21 @@ object ComicDownloader {
                         val ext = url.substringAfterLast('.').substringBefore('?').take(5)
                             .lowercase().ifBlank { "jpg" }.let { if (it.length > 4) "jpg" else it }
                         val f = File(dir, "${idx + 1}.$ext")
-                        if (f.exists() && f.length() > 512 && isImageFile(f)) {
+                        if (f.exists() && f.length() >= 12 && isImageFile(f)) {
                             okCounter.incrementAndGet()
                             return@withPermit
                         } else if (f.exists() && !isImageFile(f)) {
                             f.delete()
                         }
                         var got = -1L
-                        for (attempt in 0 until 3) {
+                        val urlsToTry = candidateImageUrls(url)
+                        for (attempt in 0 until 4) {
                             if (cancelled[taskKey] == true) break
-                            got = downloadPage(url, f, reqHeaders, referer)
+                            val targetUrl = urlsToTry[attempt % urlsToTry.size]
+                            got = downloadPage(targetUrl, f, reqHeaders, referer)
                             if (got > 0 && isImageFile(f)) break
                             f.delete()
-                            if (attempt < 2) delay(400L * (attempt + 1))
+                            if (attempt < 3) delay(500L * (attempt + 1))
                         }
                         if (got > 0 && isImageFile(f)) {
                             okCounter.incrementAndGet()
@@ -607,8 +624,19 @@ object ComicDownloader {
         if (ok > 0 && ok >= pages.images.size) {
             runCatching { File(dir, DONE_MARK).writeText(ok.toString()) }
         }
-        // 有部分图片并不代表整话完成；重试时复用已验证的本地图片。
-        return if (ok == pages.images.size) ok else 0
+        // 允许极少数图床永久坏图（>=85% 成功且缺页 <=2）不阻断后续整本下载队列；其余情况返回 0 触发重试。
+        val mostlyDone = ok > 0 && (ok >= pages.images.size || (pages.images.size - ok <= 2 && ok * 100 >= pages.images.size * 85))
+        return if (mostlyDone) ok else 0
+    }
+
+    private fun candidateImageUrls(url: String): List<String> {
+        val list = mutableListOf(url)
+        if (url.contains(".baozicdn.com")) {
+            list.add(url.replace(".baozicdn.com", ".bzcdn.net"))
+        } else if (url.contains(".bzcdn.net")) {
+            list.add(url.replace(".bzcdn.net", ".baozicdn.com"))
+        }
+        return list.distinct()
     }
 
     private fun downloadPage(url: String, file: File, headers: Map<String, String>, referer: String): Long {

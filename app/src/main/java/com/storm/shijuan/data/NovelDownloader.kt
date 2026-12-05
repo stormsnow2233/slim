@@ -209,6 +209,43 @@ object NovelDownloader {
         return count
     }
 
+    /** 返回本地已缓存的章节索引集合 */
+    fun cachedIndices(book: Book, chapters: List<Chapter>): Set<Int> {
+        if (chapters.isEmpty()) return emptySet()
+        val set = HashSet<Int>()
+        for (c in chapters) {
+            if (isChapterCached(book.sourceId, c.url)) set.add(c.index)
+        }
+        return set
+    }
+
+    /** 按用户勾选的章节发起缓存下载 */
+    fun startSelected(book: Book, chapters: List<Chapter>) {
+        if (chapters.isNotEmpty()) start(book, chapters, force = true)
+    }
+
+    /** 只下载最新一章；若已缓存则返回 false */
+    fun startLatestIfMissing(book: Book, chapters: List<Chapter>): Boolean {
+        val latest = chapters.lastOrNull() ?: return false
+        if (isChapterCached(book.sourceId, latest.url)) return false
+        start(book, listOf(latest), force = true)
+        return true
+    }
+
+    /** 删除指定章节的本地正文缓存 */
+    fun deleteChapters(book: Book, chapters: List<Chapter>) {
+        if (chapters.isEmpty()) return
+        for (c in chapters) {
+            NovelContentCache.remove(book.sourceId, c.url)
+        }
+        val key = keyOf(book)
+        val exist = tasks.firstOrNull { it.key == key }
+        if (exist != null && exist.state != STATE_RUNNING) {
+            val remaining = cachedCount(book, exist.chapters)
+            update(key) { it.copy(doneChapters = remaining) }
+        }
+    }
+
     fun start(book: Book, chapters: List<Chapter>, force: Boolean = false) {
         if (chapters.isEmpty()) return
         val key = keyOf(book)

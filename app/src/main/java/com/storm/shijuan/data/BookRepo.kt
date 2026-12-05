@@ -333,7 +333,7 @@ object BookRepo {
 
     fun resolveBase(src: Source): String {
         when (src.id) {
-            "wenku8" -> storeRef?.wenku8ProxyUrl()?.takeIf { it.isNotBlank() }?.let { return it }
+            // wenku8-proxy 仅反代 /down.php 全本通道，不反代 /novel/.../index.htm 等静态网页；网页直连 src.base
             "esjzone" -> storeRef?.esjProxyUrl()?.takeIf { it.isNotBlank() }?.let { return it }
         }
         return getActiveBase(src) ?: src.base
@@ -347,16 +347,6 @@ object BookRepo {
                 val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return url
                 val host = uri.host?.lowercase().orEmpty()
                 if (host.contains("esjzone.")) {
-                    val pUri = runCatching { java.net.URI(proxy) }.getOrNull() ?: return url
-                    return java.net.URI(pUri.scheme, pUri.authority, uri.rawPath, uri.rawQuery, uri.rawFragment).toString()
-                }
-            }
-        } else if (src.id == "wenku8") {
-            val proxy = storeRef?.wenku8ProxyUrl().orEmpty().trim().trimEnd('/')
-            if (proxy.isNotBlank()) {
-                val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return url
-                val host = uri.host?.lowercase().orEmpty()
-                if (host.contains("wenku8.cc") || host.contains("wenku8.net")) {
                     val pUri = runCatching { java.net.URI(proxy) }.getOrNull() ?: return url
                     return java.net.URI(pUri.scheme, pUri.authority, uri.rawPath, uri.rawQuery, uri.rawFragment).toString()
                 }
@@ -442,7 +432,6 @@ object BookRepo {
         var lastHttpCode = 0
         val known = getActiveBase(src)
         val customProxyBase = when (src.id) {
-            "wenku8" -> storeRef?.wenku8ProxyUrl()?.takeIf { it.isNotBlank() }
             "esjzone" -> storeRef?.esjProxyUrl()?.takeIf { it.isNotBlank() }
             else -> null
         }
@@ -623,7 +612,6 @@ object BookRepo {
         var lastCode = 0
         val known = getActiveBase(src)
         val customProxyBase = when (src.id) {
-            "wenku8" -> storeRef?.wenku8ProxyUrl()?.takeIf { it.isNotBlank() }
             "esjzone" -> storeRef?.esjProxyUrl()?.takeIf { it.isNotBlank() }
             else -> null
         }
@@ -716,12 +704,21 @@ object BookRepo {
         ).any { heads.contains(it, ignoreCase = true) }
     }
 
-    /** 过滤误将站点登录/注册/找回密码链接当成书籍的假条目 */
-    private fun isFakeBook(name: String, url: String): Boolean {
+    /** 过滤误将站点登录/注册/找回密码/分类分区导航链接当成书籍的假条目 */
+    fun isFakeBook(name: String, url: String): Boolean {
         val lowerUrl = url.lowercase()
         if (lowerUrl.contains("login") || lowerUrl.contains("register") || lowerUrl.contains("getpass")) return true
-        val blockedNames = listOf("新用户注册", "用户登录", "注册新用户", "取回密码", "忘记密码", "退出登录")
-        return blockedNames.any { name.equals(it, ignoreCase = true) || name.contains(it) }
+        if (Regex("/(?:sort|fenlei|category|cate|type|top|rank|quanben|over)/").containsMatchIn(lowerUrl)) return true
+        val blockedNames = listOf(
+            "新用户注册", "用户登录", "注册新用户", "取回密码", "忘记密码", "退出登录",
+            "玄幻小说", "奇幻小说", "武侠小说", "仙侠小说", "修真小说", "都市小说",
+            "言情小说", "历史小说", "军事小说", "游戏小说", "竞技小说", "科幻小说",
+            "灵异小说", "悬疑小说", "恐怖小说", "同人小说", "耽美小说", "穿越小说",
+            "网游小说", "女生小说", "男生小说", "完结小说", "全本小说", "连载小说",
+            "其他小说", "全部小说", "小说分类", "排行榜单", "总点击榜", "月点击榜", "周点击榜", "最近更新",
+        )
+        return blockedNames.any { name.equals(it, ignoreCase = true) || (it.length >= 4 && name.equals(it, ignoreCase = true)) }
+            || listOf("新用户注册", "用户登录", "注册新用户", "取回密码", "忘记密码", "退出登录").any { name.contains(it) }
     }
 
     internal fun normalizeCover(src: Source, cover: String, bookUrl: String): String {
@@ -1029,17 +1026,6 @@ object BookRepo {
             return QqReading.toc(book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
         }
         if (src.id == "local") return Result.success(Toc(chapters = emptyList()))
-        // 轻小说文库官方全本直下通道优先：绕过源站 Cloudflare 5秒盾与地区屏蔽
-        if (src.id == "wenku8") {
-            val aid = Wenku8Direct.extractAid(book.url)
-            if (aid != null) {
-                val directRes = Wenku8Direct.fetchAndUnpack(aid)
-                if (directRes.isSuccess && directRes.getOrNull()?.chapters?.isNotEmpty() == true) {
-                    recordTocResult(src.id, ok = true)
-                    return directRes
-                }
-            }
-        }
         val base = resolveBase(src)
         val targetBookUrl = applyProxyBase(src, book.url)
         val t = src.toc
@@ -1048,6 +1034,7 @@ object BookRepo {
         val tocUrl = if (tocTpl.isBlank()) targetBookUrl
         else Rules.absUrl(base + "/", fillTocPage(tocTpl, targetBookUrl, page = 1))
         var resp = Net.get(tocUrl, src.charset, base + "/", useCache = true)
+        DevLog.d("Toc", "[${src.id}] book=${book.url} -> tocUrl=$tocUrl ok=${resp.ok} code=${resp.code} len=${resp.body.length} err=${resp.error}")
         // 目录页偶发挂了（限流/换版），回书页再试一次，别直接判死
         if (!resp.ok && tocUrl != targetBookUrl) {
             val alt = Net.get(targetBookUrl, src.charset, base + "/", useCache = true)
@@ -1070,12 +1057,23 @@ object BookRepo {
             }
         }
         if (!resp.ok) {
+            if (src.id == "wenku8") {
+                val aid = Wenku8Direct.extractAid(book.url)
+                if (aid != null) {
+                    val directRes = Wenku8Direct.fetchAndUnpack(aid)
+                    if (directRes.isSuccess && directRes.getOrNull()?.chapters?.isNotEmpty() == true) {
+                        recordTocResult(src.id, ok = true)
+                        return directRes
+                    }
+                }
+            }
             recordTocResult(src.id, ok = false, error = resp.error)
             return Result.failure(Exception(resp.error))
         }
         var doc = Rules.parse(resp.body)
         var pageUrl = resp.via.ifBlank { tocUrl }
         var list = parseTocList(doc, pageUrl, t)
+        DevLog.d("Toc", "[${src.id}] parseTocList size=${list.size} via=$pageUrl")
 
         // 若当前页尚未解析出目录（如搜索结果直接落到详情页），尝试按 link 规则或「小说目录」链接跳转真实章节页
         if (list.size < 2) {
@@ -1117,6 +1115,16 @@ object BookRepo {
                 return Result.failure(Exception("该书在SF手机站暂未开放或已清空章节，建议换源阅读同名书"))
             }
             if (isTakenDownPage(doc, "")) {
+                if (src.id == "wenku8") {
+                    val aid = Wenku8Direct.extractAid(book.url)
+                    if (aid != null) {
+                        val directRes = Wenku8Direct.fetchAndUnpack(aid)
+                        if (directRes.isSuccess && directRes.getOrNull()?.chapters?.isNotEmpty() == true) {
+                            recordTocResult(src.id, ok = true)
+                            return directRes
+                        }
+                    }
+                }
                 recordTocResult(src.id, ok = false, error = "书籍已下架")
                 return Result.failure(Exception("该书已下架（源站因版权或作者要求已停止提供在线阅读）"))
             }
@@ -1269,8 +1277,10 @@ object BookRepo {
         // 1. 优先命中正文两级缓存（L1 内存 / L2 磁盘）
         val cached = NovelContentCache.get(src.id, chapter.url)
         if (cached != null) {
+            DevLog.d("Chapter", "[${src.id}] 命中缓存 ${chapter.name} len=${cached.length}")
             return Result.success(Content(chapter.name, cached, cached))
         }
+        DevLog.d("Chapter", "[${src.id}] 请求正文 ${chapter.name} url=${chapter.url}")
 
         // 1.1 轻小说文库官方直解引擎：规避源站 403 与 Cloudflare 5秒盾
         if (src.id == "wenku8") {
@@ -1412,8 +1422,13 @@ object BookRepo {
         val minLenCheck = if (src.id == "esjzone" || src.id == "sfacg") 15 else 120
         if (html.replace(Regex("\\s"), "").length < minLenCheck && !hasHtmlImages) {
             val page = doc.text()
+            val isSfacgSfacgSoftError = src.id == "sfacg" && (page.contains("暂未开放") || page.contains("已下线") || page.contains("外链") || page.contains("公告"))
             val vipMark = listOf("VIP章节", "vip章节", "购买本章", "订阅本章", "本章需购买", "余额不足", "充值后阅读", "登录后阅读", "请支持作者", "VIP章节必须登录购买")
                 .firstOrNull { page.contains(it) }
+            if (isSfacgSfacgSoftError) {
+                recordContentResult(src.id, ok = false, error = "SF 手机站未开放")
+                return Result.failure(Exception("该章节在SF手机站暂未开放或已下线（如外链/公告），建议换下一章或选择目录"))
+            }
             if (vipMark != null) {
                 recordContentResult(src.id, ok = false, error = "VIP 章节")
                 return Result.failure(Exception("这章是源站的付费/VIP 章节，得先在源站登录购买才能看，建议换个源搜同名书"))
@@ -1636,6 +1651,7 @@ object BookRepo {
      */
     fun healthDeep(src: Source): DeepHealthResult {
         val s = health(src)
+        DevLog.d("SourceCheck", "[${src.id}/${src.name}] search ok=${s.ok} books=${s.books.size} ms=${s.ms} err=${s.error}")
         if (!s.ok) {
             return DeepHealthResult(false, "搜索/连接：${s.error.ifBlank { "异常" }}", s.status, s.httpCode)
         }
@@ -1646,48 +1662,56 @@ object BookRepo {
             val key = if (src.probeKeyword.isNotBlank()) src.probeKeyword else if (src.apiKind == "sfacg" || src.group.contains("轻小说")) "魔王" else "凡人修仙传"
             return DeepHealthResult(false, "搜索无匹配结果（HTTP ${if (s.httpCode > 0) s.httpCode else 200}，但未搜到「$key」，可能源站未收录该词）", SourceStatus.RULE_INVALID, s.httpCode)
         }
-        val book = s.books.first()
-        val tocRes = runCatching { getToc(src, book) }
-        val toc = tocRes.getOrNull()
-        if (toc == null) {
-            val err = tocRes.exceptionOrNull()?.message ?: "目录获取失败"
-            val st = classifyStatus(false, 0, err, 0)
-            return DeepHealthResult(false, "目录：$err", st)
-        }
-        val list = toc.getOrElse {
-            val err = it.message ?: "目录解析失败"
-            val st = classifyStatus(false, 0, err, 0)
-            return DeepHealthResult(false, "目录：$err", st)
-        }
-        if (list.chapters.size < 2) {
-            return DeepHealthResult(false, "目录：只认出 ${list.chapters.size} 章", SourceStatus.RULE_INVALID)
-        }
-        // 抽查正文：第1章、中间章节、1/4章节
-        val probes = listOfNotNull(
-            list.chapters.firstOrNull(),
-            list.chapters.getOrNull(list.chapters.size / 2),
-            list.chapters.getOrNull(list.chapters.size / 4),
-        ).distinctBy { it.url }
-        var lastErr = ""
-        var tried = 0
-        for (ch in probes) {
-            tried++
-            val res = runCatching { getChapter(src, ch) }
-            val out = res.getOrNull()?.getOrNull()
-            if (out == null) {
-                val e = res.getOrNull()?.exceptionOrNull() ?: res.exceptionOrNull()
-                lastErr = e?.message ?: "正文取不到"
+        // 顺延检测搜索结果前 5 本书，避免第一条命中单章同人/空壳书导致误判整个源站改版
+        val candidates = s.books.take(5)
+        var lastFailure: DeepHealthResult? = null
+        for (book in candidates) {
+            val tocRes = runCatching { getToc(src, book) }
+            val toc = tocRes.getOrNull()
+            if (toc == null) {
+                val err = tocRes.exceptionOrNull()?.message ?: "目录获取失败"
+                val st = classifyStatus(false, 0, err, 0)
+                lastFailure = DeepHealthResult(false, "目录：$err", st)
                 continue
             }
-            val n = out.text.count { !it.isWhitespace() }
-            if (n >= 120) {
-                val where = if (tried == 1) "" else "（换到第 ${ch.index + 1} 章试的）"
-                return DeepHealthResult(true, "目录 ${list.chapters.size} 章 · 正文 $n 字$where", SourceStatus.NORMAL, 200)
+            val list = toc.getOrElse {
+                val err = it.message ?: "目录解析失败"
+                val st = classifyStatus(false, 0, err, 0)
+                lastFailure = DeepHealthResult(false, "目录：$err", st)
+                continue
             }
-            lastErr = "正文内容过短（仅 $n 字）"
+            if (list.chapters.size < 2) {
+                lastFailure = DeepHealthResult(false, "目录：只认出 ${list.chapters.size} 章", SourceStatus.RULE_INVALID)
+                continue
+            }
+            // 抽查正文：第1章、中间章节、1/4章节
+            val probes = listOfNotNull(
+                list.chapters.firstOrNull(),
+                list.chapters.getOrNull(list.chapters.size / 2),
+                list.chapters.getOrNull(list.chapters.size / 4),
+            ).distinctBy { it.url }
+            var lastErr = ""
+            var tried = 0
+            for (ch in probes) {
+                tried++
+                val res = runCatching { getChapter(src, ch) }
+                val out = res.getOrNull()?.getOrNull()
+                if (out == null) {
+                    val e = res.getOrNull()?.exceptionOrNull() ?: res.exceptionOrNull()
+                    lastErr = e?.message ?: "正文取不到"
+                    continue
+                }
+                val n = out.text.count { !it.isWhitespace() }
+                if (n >= 120) {
+                    val where = if (tried == 1) "" else "（换到第 ${ch.index + 1} 章试的）"
+                    return DeepHealthResult(true, "目录 ${list.chapters.size} 章 · 正文 $n 字$where", SourceStatus.NORMAL, 200)
+                }
+                lastErr = "正文内容过短（仅 $n 字）"
+            }
+            val finalStatus = classifyStatus(false, 0, lastErr, 0)
+            lastFailure = DeepHealthResult(false, "目录 ${list.chapters.size} 章 · 正文：${lastErr.ifBlank { "抽了 $tried 章都取不到正文" }}", finalStatus)
         }
-        val finalStatus = classifyStatus(false, 0, lastErr, 0)
-        return DeepHealthResult(false, "目录 ${list.chapters.size} 章 · 正文：${lastErr.ifBlank { "抽了 $tried 章都取不到正文" }}", finalStatus)
+        return lastFailure ?: DeepHealthResult(false, "目录获取失败", SourceStatus.RULE_INVALID)
     }
 
     /** 并发多源搜索，边出结果边回调，支持底层任务取消与统一 Deadline */
@@ -1697,7 +1721,22 @@ object BookRepo {
         tag: Any? = null,
         onUpdate: (SourceResult) -> Unit,
     ) {
-        val active = sources.filterNot { isBlacklisted(it.id) }
+        val reported = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val active = mutableListOf<Source>()
+        for (src in sources) {
+            if (isBlacklisted(src.id)) {
+                reported.add(src.id)
+                val skipRes = SourceResult(
+                    src.id, src.name, false,
+                    error = "冷却中（刚才连接失败，60秒内跳过）",
+                    status = SourceStatus.SITE_ERROR,
+                )
+                DevLog.d("Search", "[${src.id}/${src.name}] skipped: 60s冷却中")
+                onUpdate(skipRes)
+            } else {
+                active.add(src)
+            }
+        }
         if (active.isEmpty()) return
         val latch = java.util.concurrent.CountDownLatch(active.size)
         val deadlineMs = System.currentTimeMillis() + 16_000L
@@ -1718,7 +1757,15 @@ object BookRepo {
                 if (!r.ok && (r.error.contains("502") || r.error.contains("504") || r.error.contains("拒绝连接"))) {
                     markFailed(src.id, 60_000L)
                 }
-                try { onUpdate(r) } finally { latch.countDown() }
+                DevLog.d(
+                    "Search",
+                    "[${src.id}/${src.name}] ok=${r.ok} books=${r.books.size} ms=${r.ms} code=${r.httpCode} status=${r.status.label} err=${r.error}"
+                )
+                if (reported.add(src.id)) {
+                    try { onUpdate(r) } finally { latch.countDown() }
+                } else {
+                    latch.countDown()
+                }
             }
             futures.add(future)
         }
@@ -1727,10 +1774,22 @@ object BookRepo {
         } catch (_: InterruptedException) {
             // interrupted
         } finally {
-            // 超时后尚未完成的任务调用 cancel，并真正取消未完成的网络请求
+            // 超时后尚未完成的任务调用 cancel，并为未回报的源补发超时结果，避免 UI 显示「未触发」
             for (f in futures) {
                 if (!f.isDone) {
                     runCatching { f.cancel(true) }
+                }
+            }
+            for (src in active) {
+                if (reported.add(src.id)) {
+                    val timeoutRes = SourceResult(
+                        src.id, src.name, false,
+                        error = "搜索超时（超过 14s 全局等待）",
+                        ms = 14_000L,
+                        status = SourceStatus.SITE_ERROR,
+                    )
+                    DevLog.e("Search", "[${src.id}/${src.name}] 全局 14s 超时取消")
+                    runCatching { onUpdate(timeoutRes) }
                 }
             }
             activeSearchFutures.remove(searchTag)

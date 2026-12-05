@@ -34,7 +34,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -45,9 +49,12 @@ import com.storm.shijuan.BuildConfig
 import com.storm.shijuan.data.Net
 import com.storm.shijuan.data.ReleaseInfo
 import com.storm.shijuan.data.Store
+import com.storm.shijuan.data.TtsRoleSplitter
 import com.storm.shijuan.data.UpdateManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -60,6 +67,8 @@ fun SettingsScreen(
     onOpenCache: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenTheme: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
+    onOpenExperimentalSettings: () -> Unit = {},
     jmEnabled: Boolean,
     onJmEnabledChanged: (Boolean) -> Unit,
     onShowUpdate: (ReleaseInfo) -> Unit,
@@ -77,13 +86,10 @@ fun SettingsScreen(
     var jmUnlockMessage by remember { mutableStateOf<String?>(null) }
 
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
-    val isLiquidGlass = LocalLiquidGlassEnabled.current
+    val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
 
-    LiquidGlassAtmosphere(
-        modifier = Modifier.fillMaxSize(),
-        enabled = isLiquidGlass,
-    ) {
-        Scaffold(
+    Scaffold(
+            modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
             containerColor = Color.Transparent,
             snackbarHost = {
                 jmUnlockMessage?.let { message ->
@@ -108,6 +114,7 @@ fun SettingsScreen(
                     top.yukonga.miuix.kmp.basic.SmallTopAppBar(
                         title = "设置",
                         color = Color.Transparent,
+                        scrollBehavior = miuixScrollBehavior,
                         navigationIcon = {
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -137,6 +144,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .adaptiveOverScroll()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
@@ -145,12 +153,11 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "主题",
-                    subtitle = "调色盘、衍生颜色、显示模式与液态玻璃",
+                    subtitle = "调色盘、衍生颜色与显示模式",
                     icon = Icons.Rounded.Palette,
                     onClick = onOpenTheme,
                 )
-            }
-            MiuixCardGroup {
+                MiuixDivider(hasIcon = true)
                 Column(Modifier.padding(16.dp)) {
                     Text("主题风格", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(10.dp))
@@ -420,6 +427,17 @@ fun SettingsScreen(
                 )
             }
 
+            // ── 实验性功能（独立二级页面，风格与网络设置一致） ──
+            MiuixSectionHeader("实验室")
+            MiuixCardGroup {
+                MiuixPreferenceItem(
+                    title = "实验性功能",
+                    subtitle = "Cloudflare 优选 IP、液态玻璃、E-Ink、AI 听书、开发者模式",
+                    icon = Icons.Rounded.AutoAwesome,
+                    onClick = onOpenExperimentalSettings,
+                )
+            }
+
             // ── 关于 ──
             MiuixSectionHeader("关于")
             MiuixCardGroup {
@@ -453,25 +471,547 @@ fun SettingsScreen(
                         ctx.startActivity(intent)
                     }
                 )
+                MiuixDivider(hasIcon = true)
+                MiuixPreferenceItem(
+                    title = "关于",
+                    subtitle = "版本信息与维护者",
+                    icon = Icons.Rounded.Info,
+                    onClick = onOpenAbout,
+                )
             }
 
             Spacer(Modifier.height(32.dp))
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExperimentalSettingsScreen(
+    store: Store,
+    onOpenTtsSettings: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var cfPreferredIp by remember { mutableStateOf(store.cfPreferredIpEnabled()) }
+    var showLogDialog by remember { mutableStateOf(false) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("实验性功能", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { pad ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 32.dp),
+        ) {
+            MiuixSectionHeader("网络与渲染")
+            MiuixCardGroup {
+                MiuixSwitchPreference(
+                    title = "Cloudflare 优选 IP",
+                    subtitle = "自动测速并优选低延迟节点访问内置反代，关闭则使用系统默认 DNS",
+                    icon = Icons.Rounded.Speed,
+                    checked = cfPreferredIp,
+                    onCheckedChange = { checked ->
+                        cfPreferredIp = checked
+                        store.setCfPreferredIpEnabled(checked)
+                    },
+                )
+                MiuixDivider(hasIcon = true)
+                MiuixSwitchPreference(
+                    title = "液态玻璃质感 (Liquid Glass)",
+                    subtitle = "Shu Ding 边缘物理透镜折射与高光（兼容 Android 8+）",
+                    icon = Icons.Rounded.AutoAwesome,
+                    checked = store.isLiquidGlassEnabled,
+                    onCheckedChange = { store.saveLiquidGlassEnabled(it) },
+                )
+                MiuixDivider(hasIcon = true)
+                MiuixSwitchPreference(
+                    title = "电子书模式 (E-Ink)",
+                    subtitle = "黑白高对比界面，减少动画并关闭液态玻璃以降低功耗",
+                    icon = Icons.Rounded.MenuBook,
+                    checked = store.isEinkModeEnabled,
+                    onCheckedChange = { store.saveEinkModeEnabled(it) },
+                )
+            }
+
+            MiuixSectionHeader("AI 听书")
+            MiuixCardGroup {
+                MiuixSwitchPreference(
+                    title = "AI 听书（本地 TTS + 分角）",
+                    subtitle = "阅读器启用本地语音听书，支持男女旁白分角与免费小模型识别",
+                    icon = Icons.Rounded.Headphones,
+                    checked = store.isTtsExperimentalEnabled,
+                    onCheckedChange = { store.saveTtsExperimentalEnabled(it) },
+                )
+                if (store.isTtsExperimentalEnabled) {
+                    MiuixDivider(hasIcon = true)
+                    MiuixPreferenceItem(
+                        title = "听书与 AI 分角配置",
+                        subtitle = if (store.ttsAiRoleEnabled() && store.ttsAiApiKey().isNotBlank()) {
+                            "AI 全文分角 · ${store.ttsAiModel()}"
+                        } else {
+                            "本地规则分角（离线免 Key，点此配置接口与模型）"
+                        },
+                        icon = Icons.Rounded.Tune,
+                        onClick = onOpenTtsSettings,
+                    )
+                }
+            }
+
+            MiuixSectionHeader("开发者诊断")
+            MiuixCardGroup {
+                MiuixSwitchPreference(
+                    title = "开发者模式（完整日志）",
+                    subtitle = "在小说/漫画搜索框下方展示全源耗时与报错，并记录全链路运行日志",
+                    icon = Icons.Rounded.Build,
+                    checked = store.isDevModeEnabled,
+                    onCheckedChange = { store.saveDevModeEnabled(it) },
+                )
+                if (store.isDevModeEnabled) {
+                    MiuixDivider(hasIcon = true)
+                    MiuixPreferenceItem(
+                        title = "查看完整运行日志",
+                        subtitle = "当前已记录 ${com.storm.shijuan.data.DevLog.entries().size} 条日志，支持一键复制与清空",
+                        icon = Icons.Rounded.Info,
+                        onClick = { showLogDialog = true },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showLogDialog) {
+        val rev = com.storm.shijuan.data.DevLog.revision
+        val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
+        AlertDialog(
+            onDismissRequest = { showLogDialog = false },
+            title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
+            text = {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp, max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        if (logLines.isEmpty()) "暂无日志，请先搜索、看书、看漫画或体检书源"
+                        else logLines.joinToString("\n"),
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLogDialog = false }) { Text("关闭") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
+                    TextButton(onClick = {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                    }) { Text("复制") }
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TtsSettingsScreen(store: Store, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
+
+    var aiEnabled by remember { mutableStateOf(store.ttsAiRoleEnabled()) }
+    var baseUrl by remember { mutableStateOf(store.ttsAiBaseUrl()) }
+    var model by remember { mutableStateOf(store.ttsAiModel()) }
+    var apiKey by remember { mutableStateOf(store.ttsAiApiKey()) }
+    var fetchingModels by remember { mutableStateOf(false) }
+    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var fetchError by remember { mutableStateOf("") }
+
+    fun saveAll() {
+        store.setTtsAiRoleEnabled(aiEnabled)
+        store.setTtsAiBaseUrl(baseUrl)
+        store.setTtsAiModel(model)
+        store.setTtsAiApiKey(apiKey)
+        Toast.makeText(ctx, "听书配置已保存", Toast.LENGTH_SHORT).show()
+    }
+
+    Scaffold(
+        modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
+        containerColor = Color.Transparent,
+        topBar = {
+            TopAppBar(
+                title = { Text("听书与 AI 分角配置", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { saveAll() }) {
+                        Text("保存", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                )
+            )
+        }
+    ) { pad ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .adaptiveOverScroll()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MiuixSectionHeader("分角模式（本地 / 远程）")
+            MiuixCardGroup {
+                MiuixSwitchPreference(
+                    title = "分角方式：${if (aiEnabled) "远程 API" else "本地识别"}",
+                    subtitle = if (aiEnabled) {
+                        "开启远程 API：调用下方模型接口识别旁白/男/女并缓存"
+                    } else {
+                        "关闭即本地识别：离线规则识别男女旁白，不消耗接口额度"
+                    },
+                    icon = Icons.Rounded.AutoAwesome,
+                    checked = aiEnabled,
+                    onCheckedChange = {
+                        aiEnabled = it
+                        store.setTtsAiRoleEnabled(it)
+                    }
+                )
+            }
+
+            if (aiEnabled) {
+                MiuixSectionHeader("接口与模型（不限模型，支持自动获取）")
+                MiuixCardGroup {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            "常用免费接口模板（点选填入 Base URL，也可完全自定义）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { baseUrl = "https://api.siliconflow.cn/v1" },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            ) { Text("硅基流动", fontSize = 12.sp) }
+                            OutlinedButton(
+                                onClick = { baseUrl = "https://open.bigmodel.cn/api/paas/v4" },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            ) { Text("智谱 AI", fontSize = 12.sp) }
+                            OutlinedButton(
+                                onClick = { baseUrl = "https://api.deepseek.com/v1" },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            ) { Text("DeepSeek", fontSize = 12.sp) }
+                        }
+
+                        OutlinedTextField(
+                            value = baseUrl,
+                            onValueChange = { baseUrl = it },
+                            label = { Text("API Base URL") },
+                            placeholder = { Text("https://api.siliconflow.cn/v1") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            label = { Text("API Key（仅保存在本地）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = model,
+                            onValueChange = { model = it },
+                            label = { Text("模型名称（可自由输入或从下方自动获取）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Button(
+                            onClick = {
+                                if (fetchingModels) return@Button
+                                fetchingModels = true
+                                fetchError = ""
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        TtsRoleSplitter.fetchModels(baseUrl, apiKey)
+                                    }
+                                    fetchingModels = false
+                                    res.onSuccess { list ->
+                                        fetchedModels = list
+                                        if (list.isEmpty()) {
+                                            fetchError = "接口未返回模型列表，可直接手动输入模型名"
+                                        } else if (model.isBlank()) {
+                                            model = list.first()
+                                        }
+                                    }.onFailure { e ->
+                                        fetchError = "获取失败：${e.message}"
+                                    }
+                                }
+                            },
+                            enabled = !fetchingModels,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            if (fetchingModels) {
+                                CircularProgressIndicator(
+                                    Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("正在从接口获取模型列表…")
+                            } else {
+                                Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("自动获取可用模型列表")
+                            }
+                        }
+
+                        if (fetchError.isNotBlank()) {
+                            Text(fetchError, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        }
+
+                        if (fetchedModels.isNotEmpty()) {
+                            Text(
+                                "已获取到 ${fetchedModels.size} 个模型（点击即可选用）：",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                for (m in fetchedModels) {
+                                    val selected = m == model
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { model = m },
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                m,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (selected) {
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    null,
+                                                    Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            MiuixSectionHeader("本地语音引擎说明")
+            MiuixCardGroup {
+                Text(
+                    "语音合成直接调用手机本地 TTS 引擎。若系统仅有一个默认音色，听书时会自动微调音高区分旁白/男声/女声；安装 MultiTTS 等多音色本地语音引擎可自动匹配不同的男女声。离线音色包与 .so 增值资源请在「缓存管理 → 资源管理」中下载或导入。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                    lineHeight = 19.sp,
+                )
+            }
+
+            Button(
+                onClick = { saveAll() },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text("保存配置")
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AboutScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
+    val appIcon = remember(ctx) {
+        runCatching {
+            ctx.packageManager.getApplicationIcon(ctx.applicationInfo).toBitmap(192, 192).asImageBitmap()
+        }.getOrNull()
+    }
+    val maintainers = remember {
+        listOf(
+            Triple("stormsnow2233", "项目作者 · 核心维护者", "https://github.com/stormsnow2233"),
+            Triple("StarWhiteIsBusy", "核心贡献者 · 维护者", "https://github.com/StarWhiteIsBusy"),
+        )
+    }
+
+    Scaffold(
+        modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
+        containerColor = Color.Transparent,
+        topBar = {
+            if (isMiuix) {
+                top.yukonga.miuix.kmp.basic.SmallTopAppBar(
+                    title = "关于",
+                    color = Color.Transparent,
+                    scrollBehavior = miuixScrollBehavior,
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("关于", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                )
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .adaptiveOverScroll()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (appIcon != null) {
+                Image(
+                    bitmap = appIcon,
+                    contentDescription = "拾卷",
+                    modifier = Modifier
+                        .size(88.dp)
+                        .clip(RoundedCornerShape(22.dp)),
+                )
+            } else {
+                Surface(
+                    modifier = Modifier.size(88.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.AutoStories,
+                            contentDescription = "拾卷",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(44.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "拾卷",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(28.dp))
+            Column(Modifier.fillMaxWidth()) {
+                MiuixSectionHeader("作者")
+                MiuixCardGroup {
+                    maintainers.forEachIndexed { idx, (name, role, url) ->
+                        if (idx > 0) MiuixDivider(hasIcon = true)
+                        MiuixPreferenceItem(
+                            title = name,
+                            subtitle = role,
+                            icon = Icons.Rounded.Person,
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemeSettingsScreen(store: Store, onBack: () -> Unit) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
     Scaffold(
+        modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
+        containerColor = Color.Transparent,
         topBar = {
-            if (isMiuix) top.yukonga.miuix.kmp.basic.SmallTopAppBar(title = "主题", navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } })
-            else TopAppBar(title = { Text("主题") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } })
+            if (isMiuix) top.yukonga.miuix.kmp.basic.SmallTopAppBar(title = "主题", color = Color.Transparent, scrollBehavior = miuixScrollBehavior, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } })
+            else TopAppBar(title = { Text("主题") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent))
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).adaptiveOverScroll().verticalScroll(rememberScrollState()).padding(16.dp)) {
             ThemeSettingsCard(
                 currentStyle = store.currentThemeStyle,
                 onStyleChange = { store.setAppThemeStyle(it) },
@@ -616,33 +1156,6 @@ private fun ThemeSettingsCard(
                         }
                     }
                 }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // ── 液态玻璃质感全局开关 (方案三 Shu Ding 物理透镜折射算法) ──
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "液态玻璃质感 (Liquid Glass)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Shu Ding 边缘物理透镜折射与高光（兼容 Android 8+）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                AdaptiveSwitch(
-                    checked = isLiquidGlass,
-                    onCheckedChange = { onLiquidGlassChange(it) }
-                )
             }
 
             Spacer(Modifier.height(12.dp))

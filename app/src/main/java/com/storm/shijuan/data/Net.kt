@@ -4,6 +4,7 @@ import okhttp3.Authenticator
 import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -11,9 +12,13 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Route
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -160,6 +165,105 @@ object Net {
 
     @Volatile private var proxyCfg = ProxyCfg()
 
+    // ── Cloudflare 优选 IP（针对 *.us.ci / *.pages.dev / *.workers.dev 反代域名）──
+    private val cfCandidateIps = listOf(
+        "104.16.132.229",
+        "104.16.133.229",
+        "162.159.135.42",
+        "162.159.136.42",
+        "104.26.10.228",
+        "104.26.11.228",
+        "172.64.155.13",
+        "104.18.32.7",
+        "188.114.96.3",
+        "188.114.97.3",
+        "104.21.48.1",
+        "172.67.192.1",
+    )
+    private const val CF_DNS_TTL_MS = 10 * 60 * 1000L
+    private val cfProbeExecutor = Executors.newCachedThreadPool()
+    private val cfProbeLock = Any()
+    @Volatile private var cfPreferredEnabled: Boolean = false
+    @Volatile private var cfCachedIps: List<InetAddress> = emptyList()
+    @Volatile private var cfCachedAtMs: Long = 0L
+
+    fun isCloudflarePreferredEnabled(): Boolean = cfPreferredEnabled
+
+    fun setCloudflarePreferredEnabled(enabled: Boolean) {
+        if (cfPreferredEnabled == enabled) return
+        cfPreferredEnabled = enabled
+        if (!enabled) clearCloudflareDnsCache()
+        pageCache.clear()
+    }
+
+    fun isCloudflareProxyHost(host: String): Boolean {
+        val h = host.trim().lowercase()
+        return h.endsWith(".us.ci") ||
+            h.endsWith(".pages.dev") ||
+            h.endsWith(".workers.dev")
+    }
+
+    fun clearCloudflareDnsCache() {
+        cfCachedAtMs = 0L
+        cfCachedIps = emptyList()
+    }
+
+    private fun resolveBestCloudflareIps(): List<InetAddress> {
+        val now = System.currentTimeMillis()
+        val cached = cfCachedIps
+        if (cached.isNotEmpty() && now - cfCachedAtMs < CF_DNS_TTL_MS) {
+            return cached
+        }
+        synchronized(cfProbeLock) {
+            val now2 = System.currentTimeMillis()
+            if (cfCachedIps.isNotEmpty() && now2 - cfCachedAtMs < CF_DNS_TTL_MS) {
+                return cfCachedIps
+            }
+            val results = java.util.Collections.synchronizedList(ArrayList<Pair<InetAddress, Long>>())
+            val latch = CountDownLatch(cfCandidateIps.size)
+            for (ip in cfCandidateIps) {
+                cfProbeExecutor.execute {
+                    try {
+                        val addr = InetAddress.getByName(ip)
+                        val t0 = System.nanoTime()
+                        Socket().use { s ->
+                            s.connect(InetSocketAddress(addr, 443), 1200)
+                        }
+                        val rtt = System.nanoTime() - t0
+                        results.add(addr to rtt)
+                    } catch (_: Throwable) {
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            }
+            runCatching { latch.await(1500, TimeUnit.MILLISECONDS) }
+            val sorted = results.sortedBy { it.second }.map { it.first }.take(4)
+            if (sorted.isNotEmpty()) {
+                cfCachedIps = sorted
+                cfCachedAtMs = System.currentTimeMillis()
+            }
+            return sorted
+        }
+    }
+
+    val cloudflareDns: Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            if (!cfPreferredEnabled || !isCloudflareProxyHost(hostname)) {
+                return Dns.SYSTEM.lookup(hostname)
+            }
+            val preferred = runCatching { resolveBestCloudflareIps() }.getOrDefault(emptyList())
+            if (preferred.isEmpty()) {
+                return Dns.SYSTEM.lookup(hostname)
+            }
+            val fallback = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
+            val merged = LinkedHashSet<InetAddress>(preferred.size + fallback.size)
+            merged.addAll(preferred)
+            merged.addAll(fallback)
+            return merged.toList()
+        }
+    }
+
     @Volatile private var client: OkHttpClient = buildClient(ProxyCfg())
     @Volatile private var fastClient: OkHttpClient = buildFastClient(ProxyCfg())
     @Volatile private var slowClient: OkHttpClient = buildSlowClient(ProxyCfg())
@@ -245,6 +349,7 @@ object Net {
         val b = OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .cookieJar(cookieJar)
+            .dns(cloudflareDns)
             .connectionPool(ConnectionPool(28, 6, TimeUnit.MINUTES))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
@@ -263,6 +368,7 @@ object Net {
         val b = OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .cookieJar(cookieJar)
+            .dns(cloudflareDns)
             .connectionPool(ConnectionPool(16, 3, TimeUnit.MINUTES))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
@@ -281,6 +387,7 @@ object Net {
         val b = OkHttpClient.Builder()
             .dispatcher(slowDispatcher)
             .cookieJar(cookieJar)
+            .dns(cloudflareDns)
             .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
@@ -296,6 +403,7 @@ object Net {
 
     /** 统一为外部 OkHttpClient.Builder 配置代理（供 Coil 与更新下载器复用） */
     fun applyProxy(b: OkHttpClient.Builder, cfg: ProxyCfg = proxyCfg) {
+        b.dns(cloudflareDns)
         if (cfg.usable) {
             val type = if (cfg.socks) Proxy.Type.SOCKS else Proxy.Type.HTTP
             val proxyObj = Proxy(type, InetSocketAddress.createUnresolved(cfg.host, cfg.port))
@@ -570,7 +678,7 @@ object Net {
                     dest.delete()
                     return -1L
                 }
-                if (dest.length() < 512) {
+                if (dest.length() < 32) {
                     dest.delete()
                     return -1L
                 }
@@ -634,6 +742,7 @@ object Net {
                 .build()
         } else baseClient
 
+        val t0 = System.currentTimeMillis()
         val call = targetClient.newCall(request)
         if (tag != null) registerCall(tag, call)
 
@@ -641,6 +750,7 @@ object Net {
             val maxWait = if (timeoutMs > 0L) timeoutMs else 10_000L
             val acquired = enforceHostInterval(request.url.host, maxWaitMs = maxWait)
             if (!acquired && timeoutMs > 0L) {
+                DevLog.e("Net", "${request.method} ${request.url} -> 限频超时 (${System.currentTimeMillis() - t0}ms)")
                 return Resp(false, 0, "", "域名限频等待超时", request.url.toString())
             }
 
@@ -656,6 +766,7 @@ object Net {
                 if (!r.isSuccessful) {
                     val isCf = isCloudflareChallenge(r.code, text)
                     val err = if (isCf) "访问受限（触发 Cloudflare 浏览器安全质询，需网页验证）" else friendlyCode(r.code)
+                    DevLog.e("Net", "${request.method} $finalUrl -> HTTP ${r.code} (${System.currentTimeMillis() - t0}ms) err=$err")
                     return Resp(false, r.code, text, err, finalUrl)
                 }
 
@@ -674,13 +785,17 @@ object Net {
                         }
                     }
                 }
+                DevLog.d("Net", "${request.method} $finalUrl -> HTTP ${r.code} len=${text.length} (${System.currentTimeMillis() - t0}ms)")
                 Resp(true, r.code, text, via = finalUrl)
             }
         } catch (e: Exception) {
             if (call.isCanceled() || (e is java.io.InterruptedIOException && e.message?.contains("cancel", true) == true)) {
+                DevLog.d("Net", "${request.method} ${request.url} -> 已取消 (${System.currentTimeMillis() - t0}ms)")
                 return Resp(false, -1, "", "已取消", request.url.toString())
             }
-            Resp(false, 0, "", friendlyError(e), request.url.toString())
+            val err = friendlyError(e)
+            DevLog.e("Net", "${request.method} ${request.url} -> 异常 (${System.currentTimeMillis() - t0}ms) $err", e)
+            Resp(false, 0, "", err, request.url.toString())
         } finally {
             if (tag != null) unregisterCall(tag, call)
         }

@@ -247,7 +247,7 @@ class Dm5FamilySource(
     }
 
     override fun chapters(comic: Comic): List<ComicChapter> {
-        val r = Net.get(comic.url, referer = "$origin/", useCache = true)
+        val r = fetch(pathOf(comic.url), referer = "$origin/")
         if (!r.ok) {
             throw IllegalStateException(
                 Net.friendlyError(IllegalStateException(r.error.ifBlank { "HTTP ${r.code}" })),
@@ -264,7 +264,9 @@ class Dm5FamilySource(
                 """<div[^>]*class="[^"]*detail-list-2[^"]*"[^>]*>([\s\S]*?)</div>\s*(?:<div class="detail-list-comment"|<div id="comment|<footer)""",
                 RegexOption.IGNORE_CASE,
             ).find(body)?.groupValues?.get(1)
-            ?: Regex("""<(?:div|ul)[^>]+(?:id|class)="[^"]*detail-list-select"[^>]*>([\s\S]*?)</(?:div|ul)>""", RegexOption.IGNORE_CASE)
+            ?: Regex("""<(?:div|ul)[^>]+(?:id|class)="[^"]*detail-list-select[^"]*"[^>]*>([\s\S]*?)</(?:div|ul)>""", RegexOption.IGNORE_CASE)
+                .find(body)?.groupValues?.get(1)
+            ?: Regex("""<div[^>]*id="chapterlistload"[^>]*>([\s\S]*?)</div>\s*<div""", RegexOption.IGNORE_CASE)
                 .find(body)?.groupValues?.get(1)
             ?: Regex("""<div[^>]*class="[^"]*(?:detail-list-1|detail-list-item)[^"]*"[^>]*>([\s\S]*?)</div>\s*<footer""", RegexOption.IGNORE_CASE)
                 .find(body)?.groupValues?.get(1)
@@ -278,15 +280,17 @@ class Dm5FamilySource(
             var title = stripTags(inner).trim()
             val digitOnly = title.matches(Regex("""\d{1,5}"""))
             // 严格的章节判定：必须明确带 chapteritem、detail-list-2-info、detail-list-item、detail-list-title
-            // 绝不能仅凭一个通用正则无脑放行其它漫画的推荐链接
+            // 若在章节容器内或链接为明确的 /m123/ /t123/ 章节路径且标题含话/章/回/卷/纯数字也放行
             val isExplicitItem = attrs.contains("chapteritem") ||
                 inner.contains("detail-list-2-info") ||
                 inner.contains("detail-list-item") ||
                 attrs.contains("detail-list-title")
+            val hasChapterTitle = digitOnly || title.contains("话") || title.contains("章") || title.contains("回") || title.contains("卷") || title.contains("番外")
+            val isRecommendBadge = title.startsWith("最新 ") || title.startsWith("完结 ")
             val isItem = if (container != null) {
-                isExplicitItem || digitOnly || title.contains("话") || title.contains("章") || title.contains("回") || title.contains("卷")
+                (isExplicitItem || hasChapterTitle) && (!isRecommendBadge || isExplicitItem)
             } else {
-                // 如果没匹配到专门容器，只允许具备明确 chapteritem 特征的项，防止混串
+                // 如果页面没有章节目录容器（如版权屏蔽页），绝不扫描底部相关推荐链接，以便触发跨源自动切换
                 isExplicitItem
             }
             if (!isItem) return@mapNotNull null
@@ -325,7 +329,17 @@ class Dm5FamilySource(
             r = fetch(pathOf(chapter.url))
             if (r.ok) imgs = JsPacker.imagesFromHtml(r.body)
         }
-        if (imgs.isEmpty()) throw IllegalStateException("这一话没解出图片，可能要先在浏览器里看")
+        if (imgs.isEmpty()) {
+            val bodyText = r.body
+            val isPaid = bodyText.contains("付费后阅读") || bodyText.contains("购买章节") || bodyText.contains("购买后") || bodyText.contains("需购买")
+            val isTakenDown = bodyText.contains("已下架") || bodyText.contains("版权")
+            val msg = when {
+                isPaid -> "该话在「$name」需付费购买，请切换其他漫画源（如包子漫画/漫画柜）"
+                isTakenDown -> "该话在「$name」已下架或版权受限，请切换其他漫画源"
+                else -> "这一话没解出图片，可能要先在浏览器里看"
+            }
+            throw IllegalStateException(msg)
+        }
         return ComicPages(chapter.name, imgs, chapterUrl, headers(chapterUrl))
     }
 
@@ -1109,6 +1123,7 @@ object ComicRepo {
                     },
                 )
                 results.add(hit)
+                DevLog.d("ComicSearch", "[${hit.sourceId}/${hit.sourceName}] ok=${hit.ok} count=${hit.list.size} ms=${hit.ms} err=${hit.error}")
                 onHit?.invoke(hit)
                 hit
             })
@@ -1126,16 +1141,19 @@ object ComicRepo {
         return results.toList().sortedByDescending { it.list.size }
     }
 
-    /** 把多个源的结果合并去重（综合书名、作者与路径），并根据搜索词相关度智能置顶 */
+    /** 把多个源的结果交替合并去重（避免单一源霸屏），并根据搜索词相关度智能置顶 */
     fun merge(hits: List<ComicHit>, keyword: String = ""): List<Comic> {
         val out = ArrayList<Comic>()
         val seen = HashSet<String>()
-        for (h in hits) {
-            for (c in h.list) {
+        val priorityOrder = sources.mapIndexed { idx, s -> s.id to idx }.toMap()
+        val orderedHits = hits.sortedBy { priorityOrder[it.sourceId] ?: 99 }
+        val maxLen = orderedHits.maxOfOrNull { it.list.size } ?: 0
+        for (i in 0 until maxLen) {
+            for (h in orderedHits) {
+                val c = h.list.getOrNull(i) ?: continue
                 val normName = c.name.replace(Regex("[\\s·:：\\-—_()（）\\[\\]]"), "").lowercase()
                 val normAuthor = c.author.replace(Regex("[\\s·:：\\-—_()（）\\[\\]]"), "").lowercase()
-                val normPath = runCatching { java.net.URI(c.url).path }.getOrDefault(c.url).lowercase()
-                val key = if (normAuthor.isNotBlank()) "$normName|$normAuthor" else "$normName|$normPath"
+                val key = if (normAuthor.isNotBlank()) "$normName|$normAuthor" else normName
                 if (normName.isBlank() || !seen.add(key)) continue
                 out.add(c)
             }
@@ -1148,15 +1166,59 @@ object ComicRepo {
 
     fun detail(comic: Comic): Comic = source(comic.sourceId).detail(comic)
 
+    /**
+     * 获取详情与章节目录；当原漫画源因版权隐藏/下架返回 0 话时，自动跨源检索同名作品并无缝切换目录。
+     * 返回 Triple(最终 Comic, 章节列表, 是否已自动换源)。
+     */
+    fun detailAndChaptersWithFallback(comic: Comic): Triple<Comic, List<ComicChapter>, Boolean> {
+        val primaryDetail = runCatching { detail(comic) }.getOrDefault(comic)
+        val primaryChaptersRes = runCatching { chapters(comic) }
+        val primaryChapters = primaryChaptersRes.getOrNull().orEmpty()
+        if (primaryChapters.isNotEmpty()) {
+            return Triple(primaryDetail, primaryChapters, false)
+        }
+        if (comic.sourceId in listOf("jm", "local") || comic.name.isBlank()) {
+            throw primaryChaptersRes.exceptionOrNull()
+                ?: IllegalStateException("该漫画在源站已下架或暂无章节，请切换其他漫画源")
+        }
+        val priorityOrder = sources.mapIndexed { idx, s -> s.id to idx }.toMap()
+        val otherIds = sources.map { it.id }.filter { it != comic.sourceId }
+        val hits = runCatching { searchAll(comic.name, otherIds) }.getOrDefault(emptyList())
+        val candidates = hits
+            .filter { it.ok }
+            .flatMap { it.list }
+            .map { cand -> cand to NovelAliasHelper.matchScore(cand.name, cand.author, comic.name) }
+            .filter { it.second >= 1.5 }
+            .sortedWith(
+                compareByDescending<Pair<Comic, Double>> { it.second }
+                    .thenBy { priorityOrder[it.first.sourceId] ?: 99 }
+            )
+            .map { it.first }
+            .take(4)
+
+        for (cand in candidates) {
+            val altChapters = runCatching { chapters(cand) }.getOrNull().orEmpty()
+            if (altChapters.isNotEmpty()) {
+                val altDetail = runCatching { detail(cand) }.getOrDefault(cand)
+                DevLog.d("ComicToc", "[${comic.name}] 原源 ${comic.sourceId} 0话，已自动换源至 ${cand.sourceId} (${altChapters.size}话)")
+                return Triple(altDetail, altChapters, true)
+            }
+        }
+        throw primaryChaptersRes.exceptionOrNull()
+            ?: IllegalStateException("该漫画在源站已下架或暂无章节，请切换其他漫画源")
+    }
+
     fun chapters(comic: Comic): List<ComicChapter> {
         val raw = try {
             source(comic.sourceId).chapters(comic)
         } catch (t: Throwable) {
             val friendly = Net.friendlyError(t)
             val msg = if (friendly.isNotBlank() && friendly != t.message) friendly else (t.message.orEmpty().ifBlank { "获取漫画章节失败，请尝试切换漫画源" })
+            DevLog.e("ComicToc", "[${comic.sourceId}/${comic.name}] 获取章节失败: $msg", t)
             throw IllegalStateException(msg, t)
         }
         val normalized = normalizeChapters(raw)
+        DevLog.d("ComicToc", "[${comic.sourceId}/${comic.name}] 获取章节成功: ${normalized.size}话")
         return normalized.mapIndexed { i, ch -> ch.copy(index = i) }
     }
 

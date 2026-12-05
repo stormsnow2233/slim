@@ -58,6 +58,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import androidx.compose.foundation.BorderStroke
 import com.storm.shijuan.data.*
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -104,11 +105,15 @@ fun ReaderScreen(
     // 章内分页状态
     var pageCount by remember { mutableIntStateOf(0) }
     var pagerState by remember { mutableStateOf<PagerState?>(null) }
+    var pageContents by remember(currentBook.url, index) { mutableStateOf<List<String>>(emptyList()) }
     var currentPage by remember { mutableIntStateOf(targetPageForChapter) }
     var sliderPage by remember { mutableStateOf<Int?>(null) }
     var lastSave by remember { mutableLongStateOf(0L) }
+    var restoredScrollKey by remember { mutableStateOf<String?>(null) }
+    var ttsAutoContinue by remember { mutableStateOf(false) }
 
-    val theme = ReaderThemes.getOrElse(prefs.themeIndex) { ReaderThemes[0] }
+    val einkMode = LocalEinkMode.current
+    val theme = if (einkMode) EinkReaderTheme else ReaderThemes.getOrElse(prefs.themeIndex) { ReaderThemes[0] }
     val ctx = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -152,17 +157,19 @@ fun ReaderScreen(
     }
 
     // 先保存离开的正文页，切章滑动所用的占位页不进入阅读进度。
-    fun switchChapter(newIndex: Int, newPage: Int = 0) {
+    fun switchChapter(newIndex: Int, newPage: Int? = null) {
         if (newIndex !in currentChapters.indices || newIndex == index) return
         persistProgress()
+        val resolvedPage = newPage ?: store.loadBookPage(currentBook.url, newIndex)
         loading = true
         content = null
         pagerState = null
         pageCount = 0
         sliderPage = null
         lastSave = 0L
-        targetPageForChapter = newPage
-        currentPage = newPage
+        restoredScrollKey = null
+        targetPageForChapter = resolvedPage
+        currentPage = resolvedPage
         index = newIndex
     }
 
@@ -175,8 +182,8 @@ fun ReaderScreen(
         pageCount = 0
         pagerState = null
         currentPage = targetPageForChapter
-        val savedScroll = store.loadBookScroll(currentBook.url, index)
-        if (savedScroll <= 0) scrollState.scrollTo(0)
+        restoredScrollKey = null
+        scrollState.scrollTo(0)
         withContext(Dispatchers.IO) {
             val src = Sources.byId(currentBook.sourceId)
             val cached = store.loadContent(ch.url, currentBook.sourceId)
@@ -260,7 +267,7 @@ fun ReaderScreen(
             val currentSrc = Sources.byId(currentBook.sourceId)
             if (currentSrc != null && next != null) {
                 BookRepo.prefetchChapter(currentSrc, next, store)
-                if (currentChapters.getOrNull(index + 2) != null) {
+                if (!einkMode && currentChapters.getOrNull(index + 2) != null) {
                     currentChapters.getOrNull(index + 2)?.let { BookRepo.prefetchChapter(currentSrc, it, store) }
                 }
             }
@@ -305,17 +312,83 @@ fun ReaderScreen(
     }
 
     // 滚动模式恢复保存的滚动高度
-    LaunchedEffect(scrollState.maxValue, index) {
-        if (prefs.pageMode != 1 && scrollState.maxValue > 0) {
-            val savedScroll = store.loadBookScroll(currentBook.url, index)
-            if (savedScroll > 0 && scrollState.value == 0) {
-                scrollState.scrollTo(savedScroll.coerceIn(0, scrollState.maxValue))
+    LaunchedEffect(scrollState.maxValue, index, currentBook.url, loading) {
+        if (prefs.pageMode != 1 && !loading && scrollState.maxValue > 0) {
+            val key = "${currentBook.url}|$index"
+            if (restoredScrollKey != key) {
+                restoredScrollKey = key
+                val savedScroll = store.loadBookScroll(currentBook.url, index)
+                if (savedScroll > 0) {
+                    scrollState.scrollTo(savedScroll.coerceIn(0, scrollState.maxValue))
+                }
+            }
+        }
+    }
+
+    fun startTtsForCurrentChapter() {
+        val rawText = content?.text.orEmpty()
+        if (rawText.isBlank()) return
+        val ch = currentChapters.getOrNull(index)
+        val key = "${currentBook.url}|${ch?.url ?: index}"
+        val paras = Rules.htmlToParagraphs(rawText).lines().filter { it.isNotBlank() }
+        TtsPlayer.startChapter(ctx, key, paras, store) {
+            if (index < currentChapters.lastIndex) {
+                ttsAutoContinue = true
+                switchChapter(index + 1)
+            } else {
+                TtsPlayer.stop()
+            }
+        }
+    }
+
+    LaunchedEffect(loading, content, index) {
+        if (ttsAutoContinue && !loading && content != null) {
+            ttsAutoContinue = false
+            startTtsForCurrentChapter()
+        }
+    }
+
+    // 听书自动翻页 / 自动跟随滚动：读到哪里翻到哪里
+    LaunchedEffect(
+        TtsPlayer.isActive,
+        TtsPlayer.isPlaying,
+        TtsPlayer.currentIndex,
+        TtsPlayer.currentText,
+        pageContents,
+        scrollState.maxValue,
+        prefs.pageMode,
+    ) {
+        if (!TtsPlayer.isActive || !TtsPlayer.isPlaying || TtsPlayer.totalCount <= 0) return@LaunchedEffect
+        val segText = TtsPlayer.currentText.trim()
+        if (prefs.pageMode == 1) {
+            val pager = pagerState ?: return@LaunchedEffect
+            if (pageContents.isEmpty()) return@LaunchedEffect
+            val snippet = segText.take(14).trim()
+            val approx = (TtsPlayer.currentIndex.toFloat() / TtsPlayer.totalCount * pageContents.size)
+                .toInt().coerceIn(0, pageContents.lastIndex)
+            val matchedPage = if (snippet.length >= 2) {
+                // 优先找包含当前句片段、且离当前进度最近的那一页
+                val matches = pageContents.indices.filter { pageContents[it].contains(snippet) }
+                matches.minByOrNull { kotlin.math.abs(it - approx) } ?: approx
+            } else {
+                approx
+            }
+            if (matchedPage != currentPage && matchedPage in 0 until pageContents.size) {
+                currentPage = matchedPage
+                targetPageForChapter = matchedPage
+                runCatching { pager.animateScrollToPage(matchedPage) }
+            }
+        } else if (scrollState.maxValue > 0) {
+            val ratio = (TtsPlayer.currentIndex.toFloat() / TtsPlayer.totalCount.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val targetY = (ratio * scrollState.maxValue).toInt().coerceIn(0, scrollState.maxValue)
+            if (kotlin.math.abs(targetY - scrollState.value) > 80) {
+                runCatching { scrollState.animateScrollTo(targetY) }
             }
         }
     }
 
     val saveOnExit = rememberUpdatedState(::persistProgress)
-    DisposableEffect(Unit) { onDispose { saveOnExit.value() } }
+    DisposableEffect(Unit) { onDispose { saveOnExit.value(); TtsPlayer.stop() } }
 
     BackHandler(enabled = showSettings || showToc) {
         showSettings = false; showToc = false
@@ -331,14 +404,20 @@ fun ReaderScreen(
                     val p = pagerState
                     if (p?.isScrollInProgress == true) return
                     if (p != null && p.settledPage > 0) {
-                        scope.launch { p.animateScrollToPage(p.settledPage - 1) }
+                        scope.launch {
+                            if (einkMode) p.scrollToPage(p.settledPage - 1)
+                            else p.animateScrollToPage(p.settledPage - 1)
+                        }
                     } else if (index > 0) switchChapter(index - 1)
                 }
                 x > width * 0.70f -> {
                     val p = pagerState
                     if (p?.isScrollInProgress == true) return
                     if (p != null && p.settledPage < pageCount - 1) {
-                        scope.launch { p.animateScrollToPage(p.settledPage + 1) }
+                        scope.launch {
+                            if (einkMode) p.scrollToPage(p.settledPage + 1)
+                            else p.animateScrollToPage(p.settledPage + 1)
+                        }
                     } else if (index < currentChapters.size - 1) switchChapter(index + 1)
                 }
                 else -> showBar = !showBar
@@ -361,7 +440,7 @@ fun ReaderScreen(
                 detectTapGestures(onTap = { offset -> readerTap.value(offset.x, size.width) })
             }
     ) {
-        if (hasBackground) {
+        if (hasBackground && !einkMode) {
             key(backgroundRevision) {
                 val request = remember(backgroundFile, ctx) {
                     ImageRequest.Builder(ctx)
@@ -542,6 +621,7 @@ fun ReaderScreen(
                                 },
                                 onNextChapter = { switchChapter(index + 1) },
                                 onImageClick = { previewImageUrl = it },
+                                onPagesContent = { pageContents = it },
                             )
                         }
                         Text(
@@ -676,9 +756,122 @@ fun ReaderScreen(
                         switchChapter(index - 1)
                     }
                     BarAction("目录", Icons.Rounded.FormatListBulleted, theme, true) { showToc = true }
+                    if (store.isTtsExperimentalEnabled) {
+                        BarAction("听书", Icons.Rounded.Headphones, theme, !loading && content != null) {
+                            showBar = false
+                            startTtsForCurrentChapter()
+                        }
+                    }
                     BarAction("设置", Icons.Rounded.TextFields, theme, true) { showSettings = true }
                     BarAction("下一章", Icons.AutoMirrored.Rounded.KeyboardArrowRight, theme, index < currentChapters.size - 1) {
                         switchChapter(index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 听书浮动控制条（实验性功能） ──
+    if (store.isTtsExperimentalEnabled && TtsPlayer.isActive && !showBar) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = theme.bar,
+                tonalElevation = if (einkMode) 0.dp else 4.dp,
+                shadowElevation = if (einkMode) 0.dp else 6.dp,
+                border = if (einkMode) BorderStroke(1.dp, theme.text) else null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    val roleLabel = when (TtsPlayer.currentGender) {
+                        "M" -> "男声"
+                        "F" -> "女声"
+                        else -> "旁白"
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = theme.text.copy(alpha = 0.10f),
+                        ) {
+                            Text(
+                                roleLabel,
+                                color = theme.text,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                TtsPlayer.isLoading -> "正在准备分角与语音…"
+                                TtsPlayer.errorMsg.isNotBlank() -> TtsPlayer.errorMsg
+                                TtsPlayer.currentText.isNotBlank() -> TtsPlayer.currentText
+                                else -> "准备就绪"
+                            },
+                            color = theme.text.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (TtsPlayer.totalCount > 0) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "${TtsPlayer.currentIndex + 1}/${TtsPlayer.totalCount}",
+                                color = theme.text.copy(alpha = 0.55f),
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = { TtsPlayer.cycleSpeed(store) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        ) { Text("${TtsPlayer.speed}x", color = theme.text, fontSize = 12.sp) }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { TtsPlayer.prevSegment() }) {
+                                Icon(Icons.Rounded.SkipPrevious, "上一句", tint = theme.text)
+                            }
+                            IconButton(onClick = { TtsPlayer.togglePause() }) {
+                                Icon(
+                                    if (TtsPlayer.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    if (TtsPlayer.isPlaying) "暂停" else "播放",
+                                    tint = theme.text,
+                                )
+                            }
+                            IconButton(onClick = { TtsPlayer.nextSegment() }) {
+                                Icon(Icons.Rounded.SkipNext, "下一句", tint = theme.text)
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { TtsPlayer.cycleSleepTimer() },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    if (TtsPlayer.sleepRemainingMin > 0) "${TtsPlayer.sleepRemainingMin}分" else "定时",
+                                    color = theme.text,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            IconButton(onClick = { ttsAutoContinue = false; TtsPlayer.stop() }) {
+                                Icon(Icons.Rounded.Close, "关闭听书", tint = theme.text.copy(alpha = 0.7f))
+                            }
+                        }
                     }
                 }
             }
