@@ -37,8 +37,28 @@ private final class FixtureProtocol: URLProtocol {
             body = "<div id='article' class='chapter-content'><p>样例公开正文</p></div>"
         case ("book.qq.com", "/book-read/695233/89"):
             body = "<div id='article' class='chapter-content'><p>样例试读</p></div><div class='purchase'></div>"
-        case ("fanqienovel.com", ""), ("fanqienovel.com", "/"):
-            body = #"<script>window.__INITIAL_STATE__ = {"home":{"girlList":[{"bookId":"7654553567902043161","bookName":"剑来","author":"样例作者"}]}};</script>"#
+        case ("novel.snssdk.com", "/api/novel/channel/homepage/search/search/v1/"):
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            precondition(query.queryItems?.contains(URLQueryItem(name: "aid", value: "1967")) == true)
+            precondition(query.queryItems?.contains(URLQueryItem(name: "device_platform", value: "ios")) == true)
+            precondition(query.queryItems?.contains(URLQueryItem(name: "offset", value: "0")) == true)
+            switch query.queryItems?.first(where: { $0.name == "q" })?.value {
+            case "剑来/样书+作者":
+                precondition(query.percentEncodedQuery?.contains("%2B") == true)
+                body = #"""
+                {"code":0,"data":{"ret_data":[
+                    {"book_id":"7654553567902043161","title":"剑来","author":"样例作者","abstract":"样例简介","thumb_url":"https://p6-tt.bytecdn.cn/novel-pic/cover.image","genre":"6"},
+                    {"book_id":7654553567902043161,"title":"重复结果","genre":6},
+                    {"book_id":"7654553567902043162","title":"有声版","genre":"4"},
+                    {"book_id":"7654553567902043163","title":"空白简介","abstract":null,"genre":0},
+                    {"book_id":"7654553567902043164","title":"短篇","genre":"8"},
+                    {"book_id":"not-an-id","title":"无效结果","genre":0}
+                ]}}
+                """#
+            case "没有结果": body = #"{"code":0,"data":{"ret_data":[]}}"#
+            case "暂不可用": body = #"{"code":0,"data":null}"#
+            default: preconditionFailure("Unexpected Fanqie search URL: \(url)")
+            }
         case ("fanqienovel.com", "/page/7654553567902043161"):
             body = #"<script>window.__INITIAL_STATE__ = {"page":{"bookId":7654553567902043161,"bookName":"剑来","author":"样例作者","abstract":"样例简介","chapterTotal":3}};</script>"#
         case ("fanqienovel.com", "/api/reader/directory/detail"):
@@ -145,16 +165,21 @@ private final class FixtureProtocol: URLProtocol {
     }
 
     private static func checkFanqie(_ session: URLSession) async throws {
-        let searchURL = FanqieCatalog.searchURL("剑来/样书+作者")!
-        precondition(searchURL.absoluteString.hasSuffix("/search/%E5%89%91%E6%9D%A5%2F%E6%A0%B7%E4%B9%A6+%E4%BD%9C%E8%80%85"))
         let catalog = FanqieCatalog(session: session, glyphs: try fanqieGlyphs())
-        let homepageMatches = try await catalog.searchHomepage(keyword: "剑来")
-        precondition(homepageMatches.count == 1 && homepageMatches.first?.title == "剑来")
-        let books = try await catalog.search(keyword: "https://www.fanqienovel.com/page/7654553567902043161?enter_from=search")
+        let books = try await catalog.search(keyword: " 剑来/样书+作者 ")
         guard let book = books.first else { throw URLError(.resourceUnavailable) }
+        precondition(books.map(\.title) == ["剑来", "空白简介", "短篇"])
         precondition(book.url.absoluteString == "https://fanqienovel.com/page/7654553567902043161")
-        precondition(FanqieCatalog.bookLinks([book.url, book.url, URL(string: "https://example.org/page/7654553567902043161")!]) == [book.url])
         precondition(book.title == "剑来" && book.author == "样例作者" && book.intro == "样例简介")
+        precondition(book.sourceName == FanqieCatalog.name && book.coverURL?.host == "p6-tt.bytecdn.cn")
+        let pasted = try await catalog.search(keyword: "https://www.fanqienovel.com/page/7654553567902043161?enter_from=search")
+        precondition(pasted.map(\.url) == [book.url])
+        let empty = try await catalog.search(keyword: "没有结果")
+        precondition(empty.isEmpty)
+        do {
+            _ = try await catalog.search(keyword: "暂不可用")
+            preconditionFailure("Fanqie accepted an unavailable search as a successful empty result")
+        } catch FanqieCatalog.Failure.searchUnavailable {}
         let detail = try await catalog.detail(bookURL: book.url)
         precondition(detail.chapters.map(\.title) == ["第一章", "第二章", "第三章"])
         precondition(detail.chapters.map(\.isLocked) == [false, true, false])
@@ -172,7 +197,7 @@ private final class FixtureProtocol: URLProtocol {
             _ = try await catalog.content(chapterURL: detail.chapters[2].url)
             preconditionFailure("Fanqie accepted an undecoded chapter")
         } catch FanqieCatalog.Failure.unsupportedFont {}
-        print("Passed: Fanqie official URLs, homepage search, 64-bit IDs, directory, glyph mapping, and locked/unknown-font chapters")
+        print("Passed: Fanqie keyword encoding, written-work results, empty/error responses, URL import, directory, glyph mapping, and chapter access")
     }
 
     private static func fanqieGlyphs() throws -> [String: String] {
@@ -184,8 +209,21 @@ private final class FixtureProtocol: URLProtocol {
 
     private static func checkFanqieLive() async throws {
         let catalog = FanqieCatalog(glyphs: try fanqieGlyphs())
-        let url = URL(string: "https://fanqienovel.com/page/7654553567902043161")!
-        let detail = try await catalog.detail(bookURL: url)
+        let sampleID = "7654553567902043161"
+        let authorID = "7143038691944959011"
+        let expected = [("剑来：我有无敌剑神系统", sampleID), ("十日终焉", authorID), ("杀虫队队员", authorID)]
+        var books: [RemoteBook] = []
+        for (keyword, id) in expected {
+            let matches = try await catalog.search(keyword: keyword)
+            guard let book = matches.first(where: { $0.url.lastPathComponent == id }) else {
+                print("Fanqie live search \(keyword): missing expected book \(id) among \(matches.count) results")
+                throw URLError(.resourceUnavailable)
+            }
+            precondition(!book.title.isEmpty && !book.author.isEmpty)
+            print("Passed: Fanqie live search \(keyword) → \(book.title) / \(book.author) [\(matches.count) results]")
+            books.append(book)
+        }
+        let detail = try await catalog.detail(bookURL: books[0].url)
         guard let first = detail.chapters.first, let locked = detail.chapters.first(where: { $0.isLocked == true }) else { throw URLError(.resourceUnavailable) }
         let body = try await catalog.content(chapterURL: first.url)
         precondition(body.contains("东原王国，汉阳郡，云华宗。"))
@@ -193,16 +231,7 @@ private final class FixtureProtocol: URLProtocol {
             _ = try await catalog.content(chapterURL: locked.url)
             preconditionFailure("Fanqie accepted a locked chapter as full text")
         } catch FanqieCatalog.Failure.locked {}
-        print("Passed: Fanqie live detail, \(detail.chapters.count) chapters, decoded public text and locked chapter")
-
-        for keyword in ["剑来", "萤火之城"] {
-            do {
-                let matches = try await catalog.search(keyword: keyword)
-                print("Fanqie live keyword \(keyword): \(matches.count) results")
-            } catch {
-                print("Fanqie live keyword \(keyword): \(error.localizedDescription)")
-            }
-        }
+        print("Passed: Fanqie live search to detail, \(detail.chapters.count) chapters, decoded public text and locked chapter")
     }
 
     private static func checkQQReading(_ engine: RuleEngine, expectedChapters: Int) async throws {

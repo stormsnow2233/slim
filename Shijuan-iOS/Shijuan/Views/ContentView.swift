@@ -267,10 +267,7 @@ private struct SearchView: View {
             }
             if state.isSearching { ProgressView().controlSize(.small).accessibilityLabel("仍在搜索其他书源") }
             if let error = state.fanqieSearchError {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(error).foregroundStyle(.secondary)
-                    if let url = FanqieCatalog.searchURL(state.searched) { Link("前往番茄官网搜索", destination: url) }
-                }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                Text(error).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {

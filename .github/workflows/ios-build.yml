@@ -22,7 +22,7 @@ on:
         type: boolean
         default: false
       verify_fanqie_live:
-        description: Check Fanqie Novel against its website
+        description: Check Fanqie Novel keyword search, directory and chapter access
         type: boolean
         default: false
 
@@ -58,9 +58,8 @@ jobs:
         working-directory: Shijuan-iOS
         run: '"$RUNNER_TEMP/novel-check" --qq-live'
 
-      - name: Check Fanqie Novel website
+      - name: Check Fanqie Novel search and website
         if: inputs.verify_fanqie_live
-        continue-on-error: true
         working-directory: Shijuan-iOS
         run: '"$RUNNER_TEMP/novel-check" --fanqie-live'
 

@@ -1,9 +1,9 @@
 import Foundation
-import WebKit
 
 struct FanqieCatalog {
     static let name = "番茄小说"
     private static let website = URL(string: "https://fanqienovel.com")!
+    private static let searchEndpoint = URL(string: "https://novel.snssdk.com/api/novel/channel/homepage/search/search/v1/")!
     // This revision matches the public web font's outlines to Source Han Sans SC 2.002R.
     private static let fontRevision = "dc027189e0ba4cd"
     private static let bundledGlyphs: [String: String] = {
@@ -29,7 +29,7 @@ struct FanqieCatalog {
             switch self {
             case .httpStatus(let status): return "番茄小说官网返回 HTTP \(status)。"
             case .invalidResponse: return "未能读取番茄小说官网的数据。"
-            case .searchUnavailable: return "官网未提供搜索结果。可前往官网搜索，或把官网书籍链接粘贴到搜索框。"
+            case .searchUnavailable: return "暂时无法搜索，请稍后重试。"
             case .locked: return "本章未开放正文，可前往番茄小说官网查看。"
             case .emptyChapter: return "番茄小说官网未返回本章正文。"
             case .unsupportedFont: return "本站正文使用了暂不支持的字体，可前往番茄小说官网阅读。"
@@ -42,64 +42,37 @@ struct FanqieCatalog {
         return url
     }
 
-    static func searchURL(_ keyword: String) -> URL? {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/;=")
-        guard let term = keyword.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
-        return URL(string: website.absoluteString + "/search/" + term)
-    }
-
     func search(keyword: String) async throws -> [RemoteBook] {
+        let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return [] }
         if let pastedURL = URL(string: keyword), let id = Self.identifier(in: pastedURL, route: "page") {
             let url = Self.link("page", id: id)
             return [try await bookPage(url).remoteBook(url: url)]
         }
-        guard let searchURL = Self.searchURL(keyword) else { throw URLError(.badURL) }
-        let links: [URL]
-        do { links = try await FanqieSearchPage().bookLinks(at: searchURL) }
-        catch {
-            try Task.checkCancellation()
-            return try await searchHomepage(keyword: keyword)
-        }
-        let urls = Self.bookLinks(links)
-        guard !urls.isEmpty else { return try await searchHomepage(keyword: keyword) }
 
-        // Search cards use a per-page display font. Get plain metadata from the public book pages.
-        return try await withThrowingTaskGroup(of: (Int, RemoteBook?).self) { group in
-            for (index, url) in urls.enumerated() {
-                group.addTask { (index, try? await bookPage(url).remoteBook(url: url)) }
-            }
-            var books: [(Int, RemoteBook)] = []
-            for try await (index, book) in group {
-                if let book { books.append((index, book)) }
-            }
-            try Task.checkCancellation()
-            guard !books.isEmpty else { throw Failure.invalidResponse }
-            return books.sorted { $0.0 < $1.0 }.map(\.1)
-        }
-    }
+        // The mobile catalog returns plain-text metadata for relevance searches.
+        var components = URLComponents(url: Self.searchEndpoint, resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "aid", value: "1967"),
+            URLQueryItem(name: "device_platform", value: "ios"),
+            URLQueryItem(name: "offset", value: "0"),
+            URLQueryItem(name: "q", value: keyword)
+        ]
+        // The server parses a literal '+' as a space in query values.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = components.url else { throw URLError(.badURL) }
+        let payload = try await data(at: url)
+        guard let response = try? JSONDecoder().decode(SearchResponse.self, from: payload),
+              response.code == 0, let results = response.data else { throw Failure.searchUnavailable }
 
-    static func bookLinks(_ links: [URL]) -> [URL] {
         var seen = Set<String>()
-        return links.compactMap { url in
-            guard let id = identifier(in: url, route: "page"), seen.insert(id).inserted else { return nil }
-            return link("page", id: id)
-        }
-    }
-
-    func searchHomepage(keyword: String) async throws -> [RemoteBook] {
-        let home: PageState = try await Self.state(from: html(at: Self.website))
-        guard let books = home.home?.books else { throw Failure.searchUnavailable }
-        let key = Book.searchTitleKey(keyword)
-        var seen = Set<String>()
-        let matches = books.compactMap { book -> RemoteBook? in
-            guard let rawID = book.bookId?.value, let id = UInt64(rawID), id > 0, let title = book.bookName,
-                  Book.searchTitleKey(title).contains(key) || book.author?.localizedCaseInsensitiveContains(keyword) == true,
+        return (results.retData ?? []).compactMap { book in
+            guard book.isWrittenWork, let rawID = book.bookID?.value, let id = UInt64(rawID), id > 0,
+                  let title = book.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
                   seen.insert(String(id)).inserted else { return nil }
-            return book.remoteBook(url: Self.link("page", id: String(id)))
+            return RemoteBook(title: title, author: book.author ?? "", url: Self.link("page", id: String(id)),
+                              sourceName: Self.name, coverURL: Self.coverURL(book.thumbURL), intro: book.abstract ?? "")
         }
-        guard !matches.isEmpty else { throw Failure.searchUnavailable }
-        return matches
     }
 
     func detail(bookURL: URL) async throws -> RemoteDetail {
@@ -184,6 +157,11 @@ struct FanqieCatalog {
         website.appendingPathComponent(route).appendingPathComponent(id)
     }
 
+    private static func coverURL(_ value: String?) -> URL? {
+        guard let value, let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
+
     private static func identifier(in url: URL, route: String) -> String? {
         let parts = url.path.split(separator: "/")
         guard url.scheme == "https", let host = url.host?.lowercased(), ["fanqienovel.com", "www.fanqienovel.com"].contains(host),
@@ -217,18 +195,34 @@ struct FanqieCatalog {
 
     private struct PageState: Decodable {
         let page: BookPage?
-        let home: HomePage?
         let reader: ReaderPage?
     }
 
-    private struct HomePage: Decodable {
-        let editorList: [BookPage]?
-        let weekList: [BookPage]?
-        let boyList: [BookPage]?
-        let girlList: [BookPage]?
-        let updateList: [BookPage]?
+    private struct SearchResponse: Decodable {
+        let code: Int
+        let data: Results?
 
-        var books: [BookPage] { [editorList, weekList, boyList, girlList, updateList].compactMap { $0 }.flatMap { $0 } }
+        struct Results: Decodable {
+            let retData: [SearchBook]?
+            private enum CodingKeys: String, CodingKey { case retData = "ret_data" }
+        }
+    }
+
+    private struct SearchBook: Decodable {
+        let bookID: SiteNumber?
+        let title: String?
+        let author: String?
+        let abstract: String?
+        let thumbURL: String?
+        let genre: SiteNumber?
+
+        // The mobile search also returns audio and other media with no web book page.
+        var isWrittenWork: Bool { genre.map { ["0", "6", "8"].contains($0.value) } ?? true }
+
+        private enum CodingKeys: String, CodingKey {
+            case bookID = "book_id", thumbURL = "thumb_url"
+            case title, author, abstract, genre
+        }
     }
 
     private struct BookPage: Decodable {
@@ -241,8 +235,8 @@ struct FanqieCatalog {
         let chapterListWithVolume: [[DirectoryEntry]]?
 
         func remoteBook(url: URL) -> RemoteBook {
-            let cover = thumbUri.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
-            return RemoteBook(title: bookName ?? "", author: author ?? "", url: url, sourceName: FanqieCatalog.name, coverURL: cover, intro: abstract ?? "")
+            RemoteBook(title: bookName ?? "", author: author ?? "", url: url, sourceName: FanqieCatalog.name,
+                       coverURL: FanqieCatalog.coverURL(thumbUri), intro: abstract ?? "")
         }
     }
 
@@ -304,58 +298,4 @@ private extension KeyedDecodingContainer {
         default: return nil
         }
     }
-}
-
-@MainActor
-private final class FanqieSearchPage: NSObject, WKNavigationDelegate {
-    private let webView: WKWebView
-    private var ready = false
-    private var error: Error?
-
-    override init() {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768), configuration: config)
-        super.init()
-        webView.navigationDelegate = self
-    }
-
-    func bookLinks(at url: URL) async throws -> [URL] {
-        webView.load(URLRequest(url: url, timeoutInterval: 10))
-        defer { webView.stopLoading() }
-        let deadline = Date().addingTimeInterval(12)
-        while Date() < deadline {
-            try Task.checkCancellation()
-            if let error { throw error }
-            if ready, webView.url?.host == url.host,
-               let paths = try await webView.evaluateJavaScript(Self.resultLinks) as? [String] {
-                return paths.compactMap { URL(string: $0, relativeTo: url)?.absoluteURL }
-            }
-            try await Task.sleep(nanoseconds: 300_000_000)
-        }
-        throw FanqieCatalog.Failure.searchUnavailable
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { ready = true }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { self.error = error }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { self.error = error }
-
-    private static let resultLinks = """
-    (() => {
-        const titles = Array.from(document.querySelectorAll('.search-book-item .book-item-text .title'));
-        if (!titles.length) return document.querySelector('.muye-search-empty') ? [] : null;
-        const urls = [];
-        // The displayed book titles open the public detail page via window.open.
-        const open = window.open;
-        window.open = url => { urls.push(String(url)); return null; };
-        try {
-            for (const title of titles.slice(0, 10)) {
-                const link = title.closest('a[href]') || title.querySelector('a[href]');
-                if (link) urls.push(link.href);
-                else title.click();
-            }
-        } finally { window.open = open; }
-        return urls;
-    })()
-    """
 }
