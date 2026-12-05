@@ -73,6 +73,7 @@ class DomainRateLimiter {
         put("wap.wenku8.cc", 1.0 to 0.2)
         put("m.sfacg.com", 2.0 to 1.25)
         put("sfacg.com", 2.0 to 1.25)
+        put("fanqienovel.com", 2.0 to 4.0)
     }
 
     private fun cleanHost(rawHost: String): String {

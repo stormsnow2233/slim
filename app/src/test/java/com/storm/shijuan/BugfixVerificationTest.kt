@@ -2,6 +2,7 @@ package com.storm.shijuan
 
 import com.storm.shijuan.data.BookRepo
 import com.storm.shijuan.data.ComicDownloader
+import com.storm.shijuan.data.Fanqie
 import com.storm.shijuan.data.Net
 import com.storm.shijuan.data.Rules
 import com.storm.shijuan.data.TtsAssetManager
@@ -129,5 +130,39 @@ class BugfixVerificationTest {
         assertEquals("https://shijuan-tts.pages.dev/api/dl?url=x", cat.voices[0].downloadUrl)
         assertEquals(1, cat.libs.size)
         assertEquals("arm64-v8a", cat.libs[0].badge)
+    }
+
+    @Test
+    fun `fanqie decodes obfuscated pua characters and parses toc and chapter`() {
+        // 0xe3e9 -> '在', 0xe3ea -> '主', 0xe40c -> '世'
+        assertEquals("在主世", Fanqie.decode("\uE3E9\uE3EA\uE40C"))
+        assertEquals("普通文本", Fanqie.decode("普通文本"))
+
+        val tocJson = """
+            {
+              "data": {
+                "chapterListWithVolume": [
+                  [
+                    {"itemId": "101", "title": "第1章 \uE3E9\uE40C", "volume_name": "第一卷"},
+                    {"itemId": "102", "title": "第2章", "volume_name": "第一卷"}
+                  ]
+                ]
+              }
+            }
+        """.trimIndent()
+        val toc = Fanqie.parseTocJson(tocJson)
+        assertEquals(2, toc.chapters.size)
+        assertEquals("第1章 在世", toc.chapters[0].name)
+        assertEquals("第一卷", toc.chapters[0].volume)
+        assertEquals("https://fanqienovel.com/reader/101", toc.chapters[0].url)
+
+        val chapterHtml = """
+            <html><script>
+            window.__INITIAL_STATE__ = {"reader":{"chapterData":{"title":"第1章 \uE3E9\uE40C","content":"<p>你好\uE40C界</p><p>第二段</p>"}}};
+            </script></html>
+        """.trimIndent()
+        val ch = Fanqie.parseChapterHtml(toc.chapters[0], chapterHtml).getOrThrow()
+        assertEquals("第1章 在世", ch.title)
+        assertEquals("你好世界\n\n第二段", ch.text)
     }
 }

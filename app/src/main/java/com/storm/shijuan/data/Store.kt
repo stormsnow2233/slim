@@ -24,6 +24,7 @@ class Store(val context: Context) {
         NovelContentCache.init(context)
         Wenku8LocalIndex.init(context)
         Wenku8Direct.init(context, this)
+        Fanqie.init(context)
         ComicRepo.jmSource.init(this)
         applyEffectiveProxy()
         CoroutineScope(Dispatchers.IO).launch {
@@ -669,9 +670,17 @@ class Store(val context: Context) {
         val s = sp.getString("enabled_sources_v6", null) ?: return Sources.defaultEnabled
         return runCatching {
             val a = JSONArray(s)
-            (0 until a.length()).map { a.getString(it) }
+            val set = (0 until a.length()).map { a.getString(it) }
                 .filter { id -> Sources.all.any { it.id == id } }
-                .toSet()
+                .toMutableSet()
+            if (!sp.getBoolean("fanqie_default_enabled_v1", false)) {
+                set.add(Fanqie.ID)
+                sp.edit()
+                    .putString("enabled_sources_v6", JSONArray(set.toList()).toString())
+                    .putBoolean("fanqie_default_enabled_v1", true)
+                    .apply()
+            }
+            set.toSet()
         }.getOrDefault(Sources.defaultEnabled)
     }
 

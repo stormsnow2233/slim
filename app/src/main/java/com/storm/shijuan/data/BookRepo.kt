@@ -204,7 +204,7 @@ object BookRepo {
     /** 指数退避阶梯：1m -> 5m -> 30m -> 2h -> 24h 封顶 */
     fun calculateBackoffMs(consecutiveFailures: Int): Long = when (consecutiveFailures) {
         0 -> 0L
-        1 -> 60_000L               // 1 分钟
+        1 -> 20_000L               // 20 秒
         2 -> 300_000L              // 5 分钟
         3 -> 1_800_000L            // 30 分钟
         4 -> 7_200_000L            // 2 小时
@@ -393,8 +393,19 @@ object BookRepo {
             return cached
         }
 
-        val budgetMs = if (src.apiKind == "sfacg" || src.id == "sfacg") 20_000L else 15_000L
+        val budgetMs = when {
+            src.apiKind == "sfacg" || src.id == "sfacg" -> 20_000L
+            src.id == Fanqie.ID -> 22_000L
+            else -> 15_000L
+        }
         val effectiveDeadline = if (deadlineMs > 0L) deadlineMs else (t0 + budgetMs)
+
+        if (src.id == Fanqie.ID) {
+            val res = Fanqie.search(key, storeRef, effectiveDeadline, tag)
+            if (res.ok) recordSuccess(src.id, res) else recordFailure(src.id, res.status, res.httpCode, res.error)
+            SearchCache.put(src.id, key, res)
+            return res
+        }
 
         if (src.apiKind == "zlib") {
             val r = Zlib.search(key, storeRef)
@@ -862,6 +873,7 @@ object BookRepo {
     /** 详情页：补作者/封面/简介（失败不致命） */
     fun getDetail(src: Source, book: Book): Book {
         if (src.id == QqReading.ID) return QqReading.detail(book)
+        if (src.id == Fanqie.ID) return Fanqie.detail(book)
         val base = ActiveBases[src.id] ?: src.base
         val resp = Net.get(book.url, src.charset, base + "/", useCache = true)
         if (!resp.ok) return book
@@ -1024,6 +1036,9 @@ object BookRepo {
     fun getToc(src: Source, book: Book): Result<Toc> {
         if (src.id == QqReading.ID) {
             return QqReading.toc(book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
+        }
+        if (src.id == Fanqie.ID) {
+            return Fanqie.toc(book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
         }
         if (src.id == "local") return Result.success(Toc(chapters = emptyList()))
         val base = resolveBase(src)
@@ -1299,6 +1314,13 @@ object BookRepo {
             val msg = "当前书源已配置为 WebView 渲染模式，请在阅读器中触发网页渲染"
             recordContentResult(src.id, ok = false, error = msg)
             return Result.failure(Exception(msg))
+        }
+
+        if (src.id == Fanqie.ID) {
+            val result = Fanqie.fetchChapter(chapter, tag = tag)
+            result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
+            recordContentResult(src.id, result.isSuccess, error = result.exceptionOrNull()?.message.orEmpty())
+            return result
         }
 
         val base = resolveBase(src)
@@ -1728,10 +1750,10 @@ object BookRepo {
                 reported.add(src.id)
                 val skipRes = SourceResult(
                     src.id, src.name, false,
-                    error = "冷却中（刚才连接失败，60秒内跳过）",
+                    error = "冷却中（刚才连接失败，20秒内跳过）",
                     status = SourceStatus.SITE_ERROR,
                 )
-                DevLog.d("Search", "[${src.id}/${src.name}] skipped: 60s冷却中")
+                DevLog.d("Search", "[${src.id}/${src.name}] skipped: 20s冷却中")
                 onUpdate(skipRes)
             } else {
                 active.add(src)
@@ -1755,7 +1777,7 @@ object BookRepo {
                     SourceResult(src.id, src.name, false, error = err, ms = System.currentTimeMillis() - t0, status = st)
                 }
                 if (!r.ok && (r.error.contains("502") || r.error.contains("504") || r.error.contains("拒绝连接"))) {
-                    markFailed(src.id, 60_000L)
+                    markFailed(src.id, 20_000L)
                 }
                 DevLog.d(
                     "Search",

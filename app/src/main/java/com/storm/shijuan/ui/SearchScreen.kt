@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -501,7 +502,25 @@ fun SearchScreen(
                 else "换个书名或作者试试，也可以到书源页多开几个源",
             )
         } else {
+            val resultListState = rememberLazyListState()
+            var userScrolled by remember(searched) { mutableStateOf(false) }
+            LaunchedEffect(resultListState.isScrollInProgress) {
+                if (resultListState.isScrollInProgress) {
+                    userScrolled = true
+                }
+            }
+            LaunchedEffect(searched) {
+                userScrolled = false
+                resultListState.scrollToItem(0)
+            }
+            val topKey = merged.firstOrNull()?.let { it.name + it.primary.sourceId }
+            LaunchedEffect(topKey, merged.size) {
+                if (!userScrolled && merged.isNotEmpty()) {
+                    resultListState.scrollToItem(0)
+                }
+            }
             LazyColumn(
+                state = resultListState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier

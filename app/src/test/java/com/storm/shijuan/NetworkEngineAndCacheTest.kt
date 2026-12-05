@@ -243,7 +243,7 @@ class NetworkEngineAndCacheTest {
     @Test
     fun testExponentialBackoffLevels() {
         assertEquals(0L, BookRepo.calculateBackoffMs(0))
-        assertEquals(60_000L, BookRepo.calculateBackoffMs(1))          // 1 分钟
+        assertEquals(20_000L, BookRepo.calculateBackoffMs(1))          // 20 秒
         assertEquals(300_000L, BookRepo.calculateBackoffMs(2))         // 5 分钟
         assertEquals(1_800_000L, BookRepo.calculateBackoffMs(3))       // 30 分钟
         assertEquals(7_200_000L, BookRepo.calculateBackoffMs(4))       // 2 小时

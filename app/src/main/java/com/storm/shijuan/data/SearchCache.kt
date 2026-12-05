@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 object SearchCache {
 
     const val POSITIVE_TTL_MS = 5 * 60 * 1000L  // 5 分钟
-    const val NEGATIVE_TTL_MS = 60 * 1000L       // 60 秒
+    const val NEGATIVE_TTL_MS = 20 * 1000L       // 20 秒
 
     data class Entry(
         val result: SourceResult,

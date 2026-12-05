@@ -1060,7 +1060,7 @@ object ComicRepo {
     val pool = Executors.newFixedThreadPool(8)
     private val failedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    fun markFailed(sourceId: String, durationMs: Long = 60 * 1000L) {
+    fun markFailed(sourceId: String, durationMs: Long = 20 * 1000L) {
         failedUntil[sourceId] = System.currentTimeMillis() + durationMs
     }
 
@@ -1113,7 +1113,7 @@ object ComicRepo {
                     onFailure = {
                         val msg = it.message ?: "失败"
                         if (msg.contains("502") || msg.contains("504") || msg.contains("拒绝")) {
-                            markFailed(src.id, 60_000L)
+                            markFailed(src.id, 20_000L)
                         }
                         ComicHit(
                             src.id, src.name, emptyList(), false,

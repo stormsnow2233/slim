@@ -456,9 +456,9 @@ fun ComicScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             state = gridState,
-            modifier = Modifier.fillMaxSize().adaptiveOverScroll(),
+            modifier = Modifier.fillMaxWidth().weight(1f),
         ) {
-            if (records.isNotEmpty()) {
+            if (fromRank && records.isNotEmpty()) {
                 item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
