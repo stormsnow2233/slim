@@ -372,71 +372,90 @@ struct SourceManagementView: View {
     @State private var probing = false
 
     var body: some View {
-            Form {
-                Section("电子书") { Toggle("Z-Library", isOn: $state.zlibEnabled) }
-                Section("自定义书源") {
-                    ForEach(state.sources) { source in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(source.name)
-                                Text(source.baseURL.absoluteString).font(.caption).foregroundStyle(.secondary)
-                                if let status = probeStatus[source.id.uuidString] {
-                                    Text(status)
-                                        .font(.caption2)
-                                        .foregroundStyle(status.hasPrefix("可用") ? .green : .red)
-                                }
-                            }
-                            Spacer()
-                            Toggle("启用", isOn: Binding(
-                                get: { source.enabled },
-                                set: { enabled in
-                                    state.setSourceEnabled(source.id, enabled: enabled)
-                                }
-                            ))
-                            .labelsHidden()
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) { state.removeSource(source) } label: { Label("删除", systemImage: "trash") }
-                        }
+        Form {
+            Section("电子书") { Toggle("Z-Library", isOn: $state.zlibEnabled) }
+            customSourcesSection
+            ruleSourcesSection
+        }
+        .navigationTitle("书源管理")
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(probing ? "测试中…" : "全部测试") { testAllSources() }
+                    .disabled(probing)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var customSourcesSection: some View {
+        Section("自定义书源") {
+            ForEach(state.sources) { source in
+                customSourceRow(source)
+                    .swipeActions {
+                        Button(role: .destructive) { state.removeSource(source) } label: { Label("删除", systemImage: "trash") }
                     }
-                    AddSourceRow()
-                }
-                Section("规则书源") {
-                    ForEach(state.ruleSources) { source in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(source.name)
-                                Text(source.bases.first ?? "").font(.caption).foregroundStyle(.secondary)
-                                if let status = probeStatus[source.id.uuidString] {
-                                    Text(status)
-                                        .font(.caption2)
-                                        .foregroundStyle(status.hasPrefix("可用") ? .green : .red)
-                                }
-                            }
-                            Spacer()
-                            Button("测试") { testRuleSource(source) }
-                                .buttonStyle(.borderless)
-                                .font(.caption)
-                                .disabled(probing)
-                            Toggle("启用", isOn: Binding(
-                                get: { source.enabled },
-                                set: { enabled in state.setRuleSourceEnabled(source.id, enabled: enabled) }
-                            )).labelsHidden()
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) { state.removeRuleSource(source) } label: { Label("删除", systemImage: "trash") }
-                        }
+            }
+            AddSourceRow()
+        }
+    }
+
+    @ViewBuilder
+    private var ruleSourcesSection: some View {
+        Section("规则书源") {
+            ForEach(state.ruleSources) { source in
+                ruleSourceRow(source)
+                    .swipeActions {
+                        Button(role: .destructive) { state.removeRuleSource(source) } label: { Label("删除", systemImage: "trash") }
                     }
-                    AddRuleSourceRow()
+            }
+            AddRuleSourceRow()
+        }
+    }
+
+    private func customSourceRow(_ source: SourceDescriptor) -> some View {
+        let status = probeStatus[source.id.uuidString]
+        return HStack {
+            VStack(alignment: .leading) {
+                Text(source.name)
+                Text(source.baseURL.absoluteString).font(.caption).foregroundStyle(.secondary)
+                if let status {
+                    Text(status)
+                        .font(.caption2)
+                        .foregroundStyle(status.hasPrefix("可用") ? .green : .red)
                 }
             }
-            .navigationTitle("书源管理")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(probing ? "测试中…" : "全部测试") { testAllSources() }
-                        .disabled(probing)
+            Spacer()
+            Toggle("启用", isOn: Binding(
+                get: { source.enabled },
+                set: { state.setSourceEnabled(source.id, enabled: $0) }
+            ))
+            .labelsHidden()
+        }
+    }
+
+    private func ruleSourceRow(_ source: RuleSource) -> some View {
+        let status = probeStatus[source.id]
+        return HStack {
+            VStack(alignment: .leading) {
+                Text(source.name)
+                Text(source.bases.first ?? "").font(.caption).foregroundStyle(.secondary)
+                if let status {
+                    Text(status)
+                        .font(.caption2)
+                        .foregroundStyle(status.hasPrefix("可用") ? .green : .red)
                 }
             }
+            Spacer()
+            Button("测试") { testRuleSource(source) }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .disabled(probing)
+            Toggle("启用", isOn: Binding(
+                get: { source.enabled },
+                set: { state.setRuleSourceEnabled(source.id, enabled: $0) }
+            ))
+            .labelsHidden()
+        }
     }
 
     private func testRuleSource(_ source: RuleSource) {
