@@ -246,11 +246,12 @@ private struct SearchView: View {
     private var matches: [Match] {
         var indices: [String: Int] = [:], result: [Match] = []
         for book in state.remoteResults {
-            let key = book.title.lowercased().filter { !$0.isWhitespace && !"《》·".contains($0) }
+            let key = Book.searchTitleKey(book.title)
             if let i = indices[key] { result[i].editions.append(book) }
             else { indices[key] = result.count; result.append(Match(id: key, editions: [book])) }
         }
-        return result
+        let keyword = Book.searchTitleKey(state.searched)
+        return result.sorted { Book.searchTitleRank($0.id, keyword: keyword) < Book.searchTitleRank($1.id, keyword: keyword) }
     }
 
     var body: some View {

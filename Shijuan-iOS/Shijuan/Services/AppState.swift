@@ -121,6 +121,7 @@ final class AppState: ObservableObject {
         let routes = proxy
         searchTask = Task {
             var lastError: String?
+            var qqReadingError: String?
             await withTaskGroup(of: ([RemoteBook], String?).self) { group in
                 if zlibEnabled {
                     group.addTask {
@@ -148,7 +149,10 @@ final class AppState: ObservableObject {
                 }
                 for await (items, error) in group {
                     guard !Task.isCancelled else { break }
-                    if let error { lastError = error }
+                    if let error {
+                        lastError = error
+                        if error.hasPrefix("QQ阅读：") { qqReadingError = error }
+                    }
                     var results = remoteResults
                     for item in items {
                         let matches: (Book) -> Bool = { book in
@@ -169,7 +173,7 @@ final class AppState: ObservableObject {
                 }
             }
             guard !Task.isCancelled else { return }
-            if remoteResults.isEmpty { searchError = lastError ?? "试试其他书名或作者" }
+            if remoteResults.isEmpty { searchError = qqReadingError ?? lastError ?? "试试其他书名或作者" }
             isSearching = false
         }
     }
@@ -437,21 +441,17 @@ final class AppState: ObservableObject {
 
     /// Detects a Cloudflare block (403/503 from the chapter URL) and surfaces
     /// the challenge for the hidden WKWebView solver.
-    func loadChapterWithCloudflareRetry(bookID: UUID, chapterID: Int) async {
+    func loadChapterWithCloudflareRetry(bookID: UUID, chapterID: Int) async throws {
         do {
             try await loadChapterOrThrow(bookID: bookID, chapterID: chapterID)
         } catch let urlError as URLError where urlError.code == .httpTooManyRedirects {
-            if let chapter = books.first(where: { $0.id == bookID })?.chapters.first(where: { $0.id == chapterID }),
-               let url = chapter.url {
-                let solved = await solveCloudflare(url: url)
-                if solved {
-                    try? await loadChapterOrThrow(bookID: bookID, chapterID: chapterID)
-                } else {
-                    searchError = "Cloudflare 验证未通过，请稍后重试"
-                }
+            guard let book = books.first(where: { $0.id == bookID }),
+                  let url = book.chapters.first(where: { $0.id == chapterID })?.url else { throw urlError }
+            guard await solveCloudflare(url: url) else {
+                throw NSError(domain: "Shijuan", code: 403, userInfo: [NSLocalizedDescriptionKey: "Cloudflare 验证未通过，请稍后重试"])
             }
-        } catch {
-            searchError = "加载章节失败：\(error.localizedDescription)"
+            try Task.checkCancellation()
+            try await loadChapterOrThrow(bookID: bookID, chapterID: chapterID)
         }
     }
 

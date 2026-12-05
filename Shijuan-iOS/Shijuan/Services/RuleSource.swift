@@ -160,13 +160,14 @@ struct RuleContent: Codable, Hashable {
     }
 }
 
-enum RuleEngineError: LocalizedError {
-    case badBase, badURL, invalidResponse
+enum RuleEngineError: LocalizedError, Equatable {
+    case badBase, badURL, invalidResponse, qqReadingSubscriptionRequired
     var errorDescription: String? {
         switch self {
         case .badBase: return "书源 base 地址无效"
         case .badURL: return "书源请求地址无效"
         case .invalidResponse: return "书源返回的数据格式无效"
+        case .qqReadingSubscriptionRequired: return "本章需要 QQ 阅读会员或单章购买，可前往官网继续。"
         }
     }
 }

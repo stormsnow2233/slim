@@ -18,6 +18,7 @@ struct ReaderView: View {
     @State private var loadedChapterID: Int?
     @State private var retry = 0
     @State private var bodyText = ""
+    @State private var chapterError: Error?
 
     init(bookID: UUID, chapterID: Int) {
         self.bookID = bookID
@@ -61,8 +62,14 @@ struct ReaderView: View {
           } else { ScrollView {
             if loading { ProgressView("正在加载正文…").padding() }
             else if bodyText.isEmpty {
-                Text("本章暂无正文。").foregroundStyle(readerForeground).padding()
-                if chapter?.url != nil { Button("重新加载正文") { retry += 1 } }
+                Text(chapterError?.localizedDescription ?? "本章暂无正文。").foregroundStyle(readerForeground).padding()
+                if let url = chapter?.url {
+                    if (chapterError as? RuleEngineError) == .qqReadingSubscriptionRequired {
+                        Link("前往 QQ 阅读", destination: url).buttonStyle(.borderedProminent)
+                    } else {
+                        Button("重新加载正文") { retry += 1 }
+                    }
+                }
             } else {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(chapter?.title ?? "").font(.title2.bold())
@@ -86,9 +93,15 @@ struct ReaderView: View {
             guard !Task.isCancelled else { return }
             let requested = chapterID
             loadedChapterID = nil
+            chapterError = nil
             var content = state.chapterContent(bookID: bookID, chapterID: requested)
             if content.isEmpty, chapter?.url != nil {
-                await state.loadChapterWithCloudflareRetry(bookID: bookID, chapterID: requested)
+                do {
+                    try await state.loadChapterWithCloudflareRetry(bookID: bookID, chapterID: requested)
+                } catch {
+                    guard !Task.isCancelled, requested == chapterID else { return }
+                    chapterError = error
+                }
                 guard !Task.isCancelled, requested == chapterID else { return }
                 content = state.chapterContent(bookID: bookID, chapterID: requested)
             }

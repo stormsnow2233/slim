@@ -18,6 +18,17 @@ struct Book: Identifiable, Hashable, Codable {
     var lastReadAt: Date?
     var onShelf: Bool { isShelved ?? true }
 
+    static func searchTitleKey(_ title: String) -> String {
+        title.lowercased().filter { !$0.isWhitespace && !"《》·".contains($0) }
+    }
+
+    static func searchTitleRank(_ key: String, keyword: String) -> Int {
+        if key == keyword { return 0 }
+        if key.hasPrefix(keyword) { return 1 }
+        if key.contains(keyword) { return 2 }
+        return 3
+    }
+
     static func knownAuthor(_ raw: String) -> String? {
         let name = raw.replacingOccurrences(of: #"^\s*(?:小说作者|小說作者|作\s*者)\s*[:：]\s*"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)

@@ -15,6 +15,28 @@ private final class FixtureProtocol: URLProtocol {
             html = "<div class='forum-content'><p>样例正文</p></div>"
         case ("www.biqugese.com", "/search/result.html"):
             html = "<ul class='librarylist'><li><a class='novelname' href='/book/1'>样书</a><div class='info'><a href='/author/1'>在线作者</a></div></li></ul>"
+        case ("book.qq.com", "/book-search/%E4%B8%89%E4%BD%93"):
+            html = """
+            <div class="book-large result-item"><a title="科技帝国从穿越三体开始" href="//book.qq.com/book-detail/55086950" class="wrap"></a></div>
+            <div class="book-large result-item"><a title="三体全集（全三册）" href="//book.qq.com/book-detail/695233" class="wrap">
+              <h4><span>三</span><span>体</span>全集（全三册）</h4>
+              <object><a href="//book.qq.com/book-writer/4695796503318001">刘慈欣</a></object>
+            </a></div>
+            """
+        case ("book.qq.com", "/book-detail/695233"):
+            html = "<h1>三体全集（全三册）</h1><a href='/book-writer/4695796503318001'>刘慈欣</a>"
+        case ("book.qq.com", "/book-chapter/695233"):
+            html = """
+            <div class="book-dir">
+              <a class="list-a" href="//book.qq.com/book-read/695233/89"><span class="name">第89章</span></a>
+              <a class="list-a" href="//book.qq.com/book-read/695233/1"><span class="name">第1章</span></a>
+              <a class="list-a" href="//book.qq.com/book-read/695233/89"><span class="name">第89章</span></a>
+            </div>
+            """
+        case ("book.qq.com", "/book-read/695233/1"):
+            html = "<div id='article' class='chapter-content'><p>样例公开正文</p></div>"
+        case ("book.qq.com", "/book-read/695233/89"):
+            html = "<div id='article' class='chapter-content'><p>样例试读</p></div><div class='purchase'></div>"
         default: client?.urlProtocol(self, didFailWithError: URLError(.badURL, userInfo: [NSURLErrorFailingURLStringErrorKey: url.absoluteString])); return
         }
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
@@ -26,6 +48,12 @@ private final class FixtureProtocol: URLProtocol {
 
 @main struct NovelRegression {
     static func main() async throws {
+        let rules = try JSONDecoder().decode([RuleSource].self, from: Data(contentsOf: URL(fileURLWithPath: "Shijuan/Resources/builtin_rules.json")))
+        let qqRule = rules.first { $0.id == "qqreading" }!
+        if CommandLine.arguments.contains("--qq-live") {
+            try await checkQQReading(RuleEngine(source: qqRule), expectedChapters: 89)
+            return
+        }
         let dom = MiniHTML.parse("<article><p>第一段</p><p>第二段<br>换行</p></article>")
         let fragment = RuleEngine.evaluate(expression: "article@html", on: dom, base: nil)
         precondition(NovelText.plain(fragment) == "第一段\n第二段\n换行")
@@ -66,7 +94,7 @@ private final class FixtureProtocol: URLProtocol {
 
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [FixtureProtocol.self]
         let session = URLSession(configuration: config)
-        let rules = try JSONDecoder().decode([RuleSource].self, from: Data(contentsOf: URL(fileURLWithPath: "Shijuan/Resources/builtin_rules.json")))
+        try await checkQQReading(RuleEngine(source: qqRule, session: session), expectedChapters: 2)
         let esj = RuleEngine(source: rules.first { $0.id == "esjzone" }!, proxy: restored, session: session)
         let cards = try await esj.search(keyword: "样书")
         precondition(cards.count == 1 && Book.knownAuthor(cards[0].author) == nil && cards[0].url.host == "www.esjzone.one")
@@ -88,6 +116,33 @@ private final class FixtureProtocol: URLProtocol {
         checkPagePosition(bookID: uuid)
         print("Passed: online card author, ESJ detail author, proxied directory and content, proxy migration/isolation/round trip, later and missing authors")
         print("Passed: rule HTML, escaped proxy and legacy bodies, literal text, title merge, bookshelf and progress round trip")
+    }
+
+    private static func checkQQReading(_ engine: RuleEngine, expectedChapters: Int) async throws {
+        let keyword = "三体"
+        let bookURL = URL(string: "https://book.qq.com/book-detail/695233")!
+        let results = try await engine.search(keyword: keyword)
+        print("QQ 阅读 search: \(results.count) results")
+        guard let book = results.first(where: { $0.url == bookURL }) else { throw URLError(.resourceUnavailable) }
+        precondition(book.title == "三体全集（全三册）" && book.author == "刘慈欣")
+        let related = Book.searchTitleKey("科技帝国从穿越三体开始")
+        let published = Book.searchTitleKey(book.title)
+        precondition(Book.searchTitleRank(published, keyword: keyword) < Book.searchTitleRank(related, keyword: keyword))
+        precondition(Book.searchTitleRank(Book.searchTitleKey("《三体》"), keyword: keyword) < Book.searchTitleRank(published, keyword: keyword))
+
+        let detail = try await engine.detail(bookURL: bookURL)
+        precondition(detail.chapters.count == expectedChapters)
+        let first = detail.chapters.first!.url
+        let last = detail.chapters.last!.url
+        precondition(first.lastPathComponent == "1" && last.lastPathComponent == "89")
+        let publicText = try await engine.content(chapterURL: first)
+        precondition(!publicText.isEmpty)
+        do {
+            _ = try await engine.content(chapterURL: last)
+            preconditionFailure("QQ 阅读 subscription chapter was accepted as full text")
+        } catch RuleEngineError.qqReadingSubscriptionRequired {
+            print("Passed: QQ 阅读 三体 (\(expectedChapters) chapters), public text, subscription gate")
+        }
     }
 
     private static func checkPagePosition(bookID: UUID) {

@@ -394,18 +394,15 @@ struct RuleEngine {
         let base = chapterURL
         let rule = source.content
         let html = try await pageHTML(chapterURL)
-        if source.id == "qqreading", MiniHTML.parse(html).first(".purchase") != nil {
-            throw NSError(domain: "Shijuan", code: 402, userInfo: [
-                NSLocalizedDescriptionKey: "QQ 阅读仅公开了本章试读，请前往官网继续。"
-            ])
+        let dom = MiniHTML.parse(html)
+        if source.id == "qqreading", dom.first(".purchase") != nil {
+            throw RuleEngineError.qqReadingSubscriptionRequired
         }
         var text: String
         if let rule, !rule.body.isEmpty {
-            let dom = MiniHTML.parse(html)
             text = Self.evaluate(expression: rule.body, on: dom, base: base)
             if text.isEmpty { text = dom.first(rule.body.split(separator: "@").first.map(String.init) ?? rule.body)?.allText ?? "" }
         } else {
-            let dom = MiniHTML.parse(html)
             // Common content containers fallback.
             let candidate = dom.select("#content, .content, .readcontent, .chapter-content, #chaptercontent").first
             text = Self.innerHTML(candidate ?? dom)

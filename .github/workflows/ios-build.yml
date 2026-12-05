@@ -16,6 +16,11 @@ on:
       - "Shijuan-iOS/**"
       - ".github/workflows/ios-build.yml"
   workflow_dispatch:
+    inputs:
+      verify_qq_live:
+        description: Check QQ Reading search, directory and chapter access against its website
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,6 +47,12 @@ jobs:
             Shijuan/Services/{MiniHTML,RuleSource,RuleEngine,RemoteCatalog,ProxyConfiguration}.swift \
             Tests/NovelRegression.swift -o "$RUNNER_TEMP/novel-check"
           "$RUNNER_TEMP/novel-check"
+
+      - name: Check QQ Reading website
+        if: inputs.verify_qq_live
+        continue-on-error: true
+        working-directory: Shijuan-iOS
+        run: '"$RUNNER_TEMP/novel-check" --qq-live'
 
       - name: Build app
         working-directory: Shijuan-iOS
