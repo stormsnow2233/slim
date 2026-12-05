@@ -12,7 +12,6 @@
 <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>com.storm.shijuan.ios.cache</string></array>
 <key>UILaunchScreen</key><dict/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
-<key>NSLocalNetworkUsageDescription</key><string>连接你在同一局域网内运行的番茄小说书源服务。</string>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>UIFileSharingEnabled</key>
 	<true/>

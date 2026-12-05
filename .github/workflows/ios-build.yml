@@ -21,6 +21,10 @@ on:
         description: Check QQ Reading search, directory and chapter access against its website
         type: boolean
         default: false
+      verify_fanqie_live:
+        description: Check Fanqie Novel against its website
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,6 +57,12 @@ jobs:
         continue-on-error: true
         working-directory: Shijuan-iOS
         run: '"$RUNNER_TEMP/novel-check" --qq-live'
+
+      - name: Check Fanqie Novel website
+        if: inputs.verify_fanqie_live
+        continue-on-error: true
+        working-directory: Shijuan-iOS
+        run: '"$RUNNER_TEMP/novel-check" --fanqie-live'
 
       - name: Build app
         working-directory: Shijuan-iOS

@@ -16,9 +16,6 @@ final class AppState: ObservableObject {
     @Published var zlibEnabled = UserDefaults.standard.object(forKey: "source.zlib.enabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(zlibEnabled, forKey: "source.zlib.enabled") }
     }
-    @Published var fanqieBaseURL = UserDefaults.standard.string(forKey: "source.fanqie.url").flatMap(FanqieCatalog.serverURL) {
-        didSet { UserDefaults.standard.set(fanqieBaseURL?.absoluteString, forKey: "source.fanqie.url") }
-    }
     @Published var fanqieEnabled = UserDefaults.standard.object(forKey: "source.fanqie.enabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(fanqieEnabled, forKey: "source.fanqie.enabled") }
     }
@@ -127,14 +124,13 @@ final class AppState: ObservableObject {
         let catalogs = sources.filter(\.enabled)
         let activeRuleSources = ruleSources.filter { $0.enabled && $0.content?.images == nil }
         let routes = proxy
-        let fanqieURL = fanqieEnabled ? fanqieBaseURL : nil
         searchTask = Task {
             var lastError: String?
             var qqReadingError: String?
             await withTaskGroup(of: ([RemoteBook], String?).self) { group in
-                if let fanqieURL {
+                if fanqieEnabled {
                     group.addTask {
-                        do { return (try await FanqieCatalog(baseURL: fanqieURL).search(keyword: keyword), nil) }
+                        do { return (try await FanqieCatalog().search(keyword: keyword), nil) }
                         catch { return ([], "\(FanqieCatalog.name)：\(error.localizedDescription)") }
                     }
                 }
@@ -297,10 +293,8 @@ final class AppState: ObservableObject {
         guard let index = books.firstIndex(where: { $0.id == bookID }) else { return }
         let book = books[index]
         if let url = FanqieCatalog.bookURL(for: book) {
-            guard let baseURL = fanqieBaseURL else { throw FanqieCatalog.Failure.notConfigured }
-            let detail = try await FanqieCatalog(baseURL: baseURL).detail(bookURL: url)
+            let detail = try await FanqieCatalog().detail(bookURL: url)
             try Task.checkCancellation()
-            guard baseURL == fanqieBaseURL else { throw CancellationError() }
             mergeRemoteDetail(bookID: bookID, detail: detail)
             return
         }
@@ -503,17 +497,15 @@ final class AppState: ObservableObject {
         let content: String
         if FanqieCatalog.bookURL(for: book) != nil {
             if chapter.isLocked == true { throw FanqieCatalog.Failure.locked }
-            guard let baseURL = fanqieBaseURL else { throw FanqieCatalog.Failure.notConfigured }
             do {
-                content = try await FanqieCatalog(baseURL: baseURL).content(chapterURL: url)
+                content = try await FanqieCatalog().content(chapterURL: url)
             } catch FanqieCatalog.Failure.locked {
                 try Task.checkCancellation()
-                guard version == cacheRevision, baseURL == fanqieBaseURL,
+                guard version == cacheRevision,
                       books.first(where: { $0.id == bookID })?.chapters.first(where: { $0.id == chapterID })?.url == url else { throw CancellationError() }
                 updateChapter(bookID: bookID, chapterID: chapterID, locked: true)
                 throw FanqieCatalog.Failure.locked
             }
-            guard baseURL == fanqieBaseURL else { throw CancellationError() }
         } else if let ruleSource = ruleSources.first(where: { $0.name == book.sourceName }) {
             content = try await RuleEngine(source: ruleSource, proxy: proxy).content(chapterURL: url)
         } else {
@@ -546,9 +538,6 @@ final class AppState: ObservableObject {
             return await loadChapter(bookID: bookID, chapterID: chapter.id)
         }
         let pending = book.chapters.filter(\.needsCache)
-        if !pending.isEmpty, FanqieCatalog.bookURL(for: book) != nil, fanqieBaseURL == nil {
-            return FanqieCatalog.Failure.notConfigured.localizedDescription
-        }
         // Limit concurrency so a source is not flooded while still making a large
         // cache operation responsive. Each chapter persists independently, so a
         // cancelled task safely resumes from the remaining chapters later.

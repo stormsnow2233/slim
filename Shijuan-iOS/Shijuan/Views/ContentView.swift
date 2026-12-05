@@ -267,7 +267,10 @@ private struct SearchView: View {
             }
             if state.isSearching { ProgressView().controlSize(.small).accessibilityLabel("仍在搜索其他书源") }
             if let error = state.fanqieSearchError {
-                Text(error).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(error).foregroundStyle(.secondary)
+                    if let url = FanqieCatalog.searchURL(state.searched) { Link("前往番茄官网搜索", destination: url) }
+                }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -370,64 +373,6 @@ private struct AddRuleSourceRow: View {
     }
 }
 
-private struct FanqieSourceView: View {
-    @EnvironmentObject private var state: AppState
-    @State private var address: String
-    @State private var checking: URL?
-    @State private var feedback = ""
-
-    init(baseURL: URL?) {
-        _address = State(initialValue: baseURL?.absoluteString ?? "")
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("参与小说搜索", isOn: $state.fanqieEnabled)
-                TextField("http://192.168.1.10:8088", text: $address)
-                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .disabled(checking != nil)
-                Button(checking == nil ? "保存并测试" : "正在测试…", action: save).disabled(checking != nil)
-                if !feedback.isEmpty { Text(feedback).font(.footnote) }
-            } header: {
-                Text("番茄小说接口")
-            } footer: {
-                Text("填写 fanqie.py 服务地址。用同一局域网里的电脑时，请填电脑的局域网 IP 和端口。")
-            }
-        }
-        .navigationTitle(FanqieCatalog.name)
-        .task(id: checking) {
-            guard let checking else { return }
-            do {
-                try await FanqieCatalog(baseURL: checking).checkHealth()
-                guard !Task.isCancelled else { return }
-                feedback = "已保存，接口可连接。"
-            } catch {
-                guard !Task.isCancelled else { return }
-                feedback = "已保存，接口检测失败：\(error.localizedDescription)"
-            }
-            self.checking = nil
-        }
-    }
-
-    private func save() {
-        let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if input.isEmpty {
-            state.fanqieBaseURL = nil
-            feedback = "已清除接口地址。"
-            return
-        }
-        guard let baseURL = FanqieCatalog.serverURL(input) else {
-            feedback = "请输入有效的 HTTP 或 HTTPS 服务地址。"
-            return
-        }
-        state.fanqieBaseURL = baseURL
-        address = baseURL.absoluteString
-        feedback = ""
-        checking = baseURL
-    }
-}
-
 struct SourceManagementView: View {
     @EnvironmentObject private var state: AppState
     @State private var probeStatus: [String: String] = [:]
@@ -437,11 +382,7 @@ struct SourceManagementView: View {
         Form {
             Section("电子书") { Toggle("Z-Library", isOn: $state.zlibEnabled) }
             Section("小说书源") {
-                NavigationLink {
-                    FanqieSourceView(baseURL: state.fanqieBaseURL)
-                } label: {
-                    LabeledContent(FanqieCatalog.name, value: state.fanqieBaseURL == nil ? "未配置" : (state.fanqieEnabled ? "已启用" : "已停用"))
-                }
+                Toggle(FanqieCatalog.name, isOn: $state.fanqieEnabled)
             }
             customSourcesSection
             ruleSourcesSection

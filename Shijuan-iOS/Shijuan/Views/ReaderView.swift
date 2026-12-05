@@ -66,7 +66,7 @@ struct ReaderView: View {
                 if let url = chapter?.url {
                     if (chapterError as? RuleEngineError) == .qqReadingSubscriptionRequired {
                         Link("前往 QQ 阅读", destination: url).buttonStyle(.borderedProminent)
-                    } else if case .locked? = chapterError as? FanqieCatalog.Failure {
+                    } else if let failure = chapterError as? FanqieCatalog.Failure, failure.opensWebsite {
                         Link("前往番茄小说", destination: url).buttonStyle(.borderedProminent)
                     } else {
                         Button("重新加载正文") { retry += 1 }
