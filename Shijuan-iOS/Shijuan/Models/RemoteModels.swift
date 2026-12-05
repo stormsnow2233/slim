@@ -75,14 +75,16 @@ struct ChapterSummary: Identifiable, Codable, Hashable {
     let title: String
     let url: URL
     var isCached: Bool = false
+    var isLocked: Bool?
 
-    private enum CodingKeys: String, CodingKey { case id, index, title, name, url, link, isCached }
+    private enum CodingKeys: String, CodingKey { case id, index, title, name, url, link, isCached, isLocked }
 
-    init(id: Int, title: String, url: URL, isCached: Bool = false) {
+    init(id: Int, title: String, url: URL, isCached: Bool = false, isLocked: Bool? = nil) {
         self.id = id
         self.title = title
         self.url = url
         self.isCached = isCached
+        self.isLocked = isLocked
     }
 
     init(from decoder: Decoder) throws {
@@ -95,6 +97,7 @@ struct ChapterSummary: Identifiable, Codable, Hashable {
         // `/chapter/1`; RemoteCatalog resolves the latter against its proxy.
         url = parsed
         isCached = (try? c.decode(Bool.self, forKey: .isCached)) ?? false
+        isLocked = try? c.decodeIfPresent(Bool.self, forKey: .isLocked)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -103,5 +106,6 @@ struct ChapterSummary: Identifiable, Codable, Hashable {
         try c.encode(title, forKey: .title)
         try c.encode(url.absoluteString, forKey: .url)
         try c.encode(isCached, forKey: .isCached)
+        try c.encodeIfPresent(isLocked, forKey: .isLocked)
     }
 }

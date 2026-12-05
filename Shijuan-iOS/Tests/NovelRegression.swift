@@ -5,18 +5,18 @@ private final class FixtureProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let url = request.url!
-        let html: String
+        let body: String
         switch (url.host, URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath) {
         case ("esj.example", "/list/"):
-            html = "<div class='card-body'><h5 class='card-title'><a href='/detail/1.html'>样书</a></h5></div>"
+            body = "<div class='card-body'><h5 class='card-title'><a href='/detail/1.html'>样书</a></h5></div>"
         case ("esj.example", "/detail/1.html"):
-            html = "<h2>样书</h2><ul class='book-detail'><li>类型: 原创</li><li><strong>作者:</strong> <a>Starstreak</a></li></ul><div id='chapterList'><a href='https://www.esjzone.one/forum/1/2.html'>第一章</a></div>"
+            body = "<h2>样书</h2><ul class='book-detail'><li>类型: 原创</li><li><strong>作者:</strong> <a>Starstreak</a></li></ul><div id='chapterList'><a href='https://www.esjzone.one/forum/1/2.html'>第一章</a></div>"
         case ("esj.example", "/forum/1/2.html"):
-            html = "<div class='forum-content'><p>样例正文</p></div>"
+            body = "<div class='forum-content'><p>样例正文</p></div>"
         case ("www.biqugese.com", "/search/result.html"):
-            html = "<ul class='librarylist'><li><a class='novelname' href='/book/1'>样书</a><div class='info'><a href='/author/1'>在线作者</a></div></li></ul>"
+            body = "<ul class='librarylist'><li><a class='novelname' href='/book/1'>样书</a><div class='info'><a href='/author/1'>在线作者</a></div></li></ul>"
         case ("book.qq.com", "/book-search/%E4%B8%89%E4%BD%93"):
-            html = """
+            body = """
             <div class="book-large result-item"><a title="科技帝国从穿越三体开始" href="//book.qq.com/book-detail/55086950" class="wrap"></a></div>
             <div class="book-large result-item"><a title="三体全集（全三册）" href="//book.qq.com/book-detail/695233" class="wrap">
               <h4><span>三</span><span>体</span>全集（全三册）</h4>
@@ -24,9 +24,9 @@ private final class FixtureProtocol: URLProtocol {
             </a></div>
             """
         case ("book.qq.com", "/book-detail/695233"):
-            html = "<h1>三体全集（全三册）</h1><a href='/book-writer/4695796503318001'>刘慈欣</a>"
+            body = "<h1>三体全集（全三册）</h1><a href='/book-writer/4695796503318001'>刘慈欣</a>"
         case ("book.qq.com", "/book-chapter/695233"):
-            html = """
+            body = """
             <div class="book-dir">
               <a class="list-a" href="//book.qq.com/book-read/695233/89"><span class="name">第89章</span></a>
               <a class="list-a" href="//book.qq.com/book-read/695233/1"><span class="name">第1章</span></a>
@@ -34,14 +34,37 @@ private final class FixtureProtocol: URLProtocol {
             </div>
             """
         case ("book.qq.com", "/book-read/695233/1"):
-            html = "<div id='article' class='chapter-content'><p>样例公开正文</p></div>"
+            body = "<div id='article' class='chapter-content'><p>样例公开正文</p></div>"
         case ("book.qq.com", "/book-read/695233/89"):
-            html = "<div id='article' class='chapter-content'><p>样例试读</p></div><div class='purchase'></div>"
+            body = "<div id='article' class='chapter-content'><p>样例试读</p></div><div class='purchase'></div>"
+        case ("fanqie.example", "/api/health"):
+            body = #"{"ok":true}"#
+        case ("fanqie.example", "/api/search"):
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            precondition(query.queryItems == [URLQueryItem(name: "q", value: "剑来+样书"), URLQueryItem(name: "pages", value: "1")])
+            precondition(query.percentEncodedQuery?.contains("%2B") == true)
+            body = #"{"query":"剑来+样书","total":1,"books":[{"book_id":7654553567902043161,"book_name":"剑来","author":"样例作者","abstract":"样例简介"}]}"#
+        case ("fanqie.example", "/api/toc"):
+            precondition(url.query == "id=7654553567902043161")
+            body = #"""
+            {"book_id":"7654553567902043161","count":4,"chapters":[
+                {"index":0,"item_id":"7654773729108446232","title":"第一章","need_pay":0,"locked":false},
+                {"index":1,"item_id":"7654773729108446233","title":"第二章","need_pay":0,"locked":1},
+                {"index":2,"item_id":"7654773729108446234","title":"第三章","need_pay":0,"locked":false},
+                {"index":3,"item_id":"7654773729108446232","title":"第一章","need_pay":0,"locked":false}
+            ]}
+            """#
+        case ("fanqie.example", "/api/chapter") where url.query == "id=7654773729108446232":
+            body = #"{"item_id":7654773729108446232,"locked":0,"content":"第一段\n\n第二段：< & >"}"#
+        case ("fanqie.example", "/api/chapter") where url.query == "id=7654773729108446233":
+            body = #"{"item_id":"7654773729108446233","locked":true,"content":"试读不应缓存"}"#
+        case ("fanqie.example", "/api/chapter") where url.query == "id=7654773729108446234":
+            body = #"{"item_id":"7654773729108446234","locked":false,"content":"尚未解码的\uE3E8"}"#
         default: client?.urlProtocol(self, didFailWithError: URLError(.badURL, userInfo: [NSURLErrorFailingURLStringErrorKey: url.absoluteString])); return
         }
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(html.utf8)); client?.urlProtocolDidFinishLoading(self)
+        client?.urlProtocol(self, didLoad: Data(body.utf8)); client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
 }
@@ -79,6 +102,7 @@ private final class FixtureProtocol: URLProtocol {
         let reopened = try JSONDecoder().decode(Book.self, from: JSONEncoder().encode(book))
         precondition(!reopened.onShelf && reopened.id == uuid && reopened.currentChapterID == 36)
         precondition(NovelText.plain(reopened.chapters[0].content) == body)
+        precondition(reopened.chapters[0].isLocked == nil)
         let oldProxy = Data(#"{"wenku8BaseURL":"https://wenku8-proxy.pages.dev","customBaseURL":"https://catalog.example/api"}"#.utf8)
         var proxy = try JSONDecoder().decode(ProxyConfiguration.self, from: oldProxy)
         proxy.migrateDeprecatedDefaults()
@@ -95,6 +119,7 @@ private final class FixtureProtocol: URLProtocol {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [FixtureProtocol.self]
         let session = URLSession(configuration: config)
         try await checkQQReading(RuleEngine(source: qqRule, session: session), expectedChapters: 2)
+        try await checkFanqie(session)
         let esj = RuleEngine(source: rules.first { $0.id == "esjzone" }!, proxy: restored, session: session)
         let cards = try await esj.search(keyword: "样书")
         precondition(cards.count == 1 && Book.knownAuthor(cards[0].author) == nil && cards[0].url.host == "www.esjzone.one")
@@ -116,6 +141,35 @@ private final class FixtureProtocol: URLProtocol {
         checkPagePosition(bookID: uuid)
         print("Passed: online card author, ESJ detail author, proxied directory and content, proxy migration/isolation/round trip, later and missing authors")
         print("Passed: rule HTML, escaped proxy and legacy bodies, literal text, title merge, bookshelf and progress round trip")
+    }
+
+    private static func checkFanqie(_ session: URLSession) async throws {
+        let baseURL = FanqieCatalog.serverURL(" http://fanqie.example:8088/api/ ")!
+        precondition(FanqieCatalog.serverURL("https://fanqie.example/api?q=wrong") == nil)
+        let catalog = FanqieCatalog(baseURL: baseURL, session: session)
+        try await catalog.checkHealth()
+        let books = try await catalog.search(keyword: "剑来+样书")
+        guard let book = books.first else { throw URLError(.resourceUnavailable) }
+        precondition(book.url.absoluteString == "https://fanqienovel.com/page/7654553567902043161")
+        precondition(book.title == "剑来" && book.author == "样例作者" && book.intro == "样例简介")
+        let detail = try await catalog.detail(bookURL: book.url)
+        precondition(detail.chapters.map(\.title) == ["第一章", "第二章", "第三章"])
+        precondition(detail.chapters.map(\.isLocked) == [false, true, false])
+        let chapters = detail.chapters.map { Chapter(id: $0.id, title: $0.title, url: $0.url, isLocked: $0.isLocked) }
+        precondition(chapters.filter(\.needsCache).map(\.title) == ["第一章", "第三章"])
+        let stored = try JSONDecoder().decode([Chapter].self, from: JSONEncoder().encode(chapters))
+        precondition(stored == chapters)
+        let body = try await catalog.content(chapterURL: detail.chapters[0].url)
+        precondition(body == "第一段\n\n第二段：< & >")
+        do {
+            _ = try await catalog.content(chapterURL: detail.chapters[1].url)
+            preconditionFailure("Fanqie accepted a locked chapter as full text")
+        } catch FanqieCatalog.Failure.locked {}
+        do {
+            _ = try await catalog.content(chapterURL: detail.chapters[2].url)
+            preconditionFailure("Fanqie accepted an undecoded chapter")
+        } catch FanqieCatalog.Failure.undecodedChapter {}
+        print("Passed: Fanqie JSON health, encoded search, 64-bit IDs, directory, readable text, and locked/undecoded chapters")
     }
 
     private static func checkQQReading(_ engine: RuleEngine, expectedChapters: Int) async throws {

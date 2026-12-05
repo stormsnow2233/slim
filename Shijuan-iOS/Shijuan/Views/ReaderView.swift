@@ -66,6 +66,8 @@ struct ReaderView: View {
                 if let url = chapter?.url {
                     if (chapterError as? RuleEngineError) == .qqReadingSubscriptionRequired {
                         Link("前往 QQ 阅读", destination: url).buttonStyle(.borderedProminent)
+                    } else if case .locked? = chapterError as? FanqieCatalog.Failure {
+                        Link("前往番茄小说", destination: url).buttonStyle(.borderedProminent)
                     } else {
                         Button("重新加载正文") { retry += 1 }
                     }
@@ -129,7 +131,12 @@ struct ReaderView: View {
                 ScrollViewReader { proxy in
                     List(book?.chapters ?? []) { entry in
                         Button { chapterID = entry.id; showDirectory = false } label: {
-                            HStack { Text(entry.title); Spacer(); if entry.id == chapterID { Text("读到这").font(.caption) } }
+                            HStack {
+                                Text(entry.title)
+                                Spacer()
+                                if entry.id == chapterID { Text("读到这").font(.caption) }
+                                if entry.isLocked == true && !entry.isCached { Image(systemName: "lock").accessibilityLabel("未开放正文") }
+                            }
                         }.id(entry.id)
                     }.onAppear { proxy.scrollTo(chapterID, anchor: .center) }
                 }.navigationTitle("目录").navigationBarTitleDisplayMode(.inline).toolbar { Button("完成") { showDirectory = false } }

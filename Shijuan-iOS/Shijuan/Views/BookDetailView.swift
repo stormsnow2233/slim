@@ -4,6 +4,7 @@ struct BookDetailView: View {
     @EnvironmentObject private var state: AppState
     let bookID: UUID
     @State private var isCaching = false
+    @State private var cacheError: String?
     @State private var isLoadingDetail = false
     @State private var detailError: String?
     @State private var expanded = false
@@ -49,22 +50,22 @@ struct BookDetailView: View {
                                 Button("目录") { directory = true }.disabled(book.chapters.isEmpty)
                                 Button(descending ? "倒序" : "正序") { descending.toggle() }
                             }
+                            if let url = FanqieCatalog.bookURL(for: book) {
+                                Link("官网", destination: url)
+                            }
                             Spacer(); if let last = book.chapters.last { Button("看最新") { read(last) } }
                         }.font(.subheadline)
                         if book.sourceURL != nil && !book.chapters.isEmpty {
-                            HStack {
-                                Image(systemName: "arrow.down.circle"); Text("已缓存 \(book.chapters.filter(\.isCached).count) / \(book.chapters.count) 章")
-                                Spacer()
-                                if isCaching { Button("暂停") { state.pauseCaching() } }
-                                else if state.isCachingPaused { Button("恢复") { state.resumeCaching() } }
-                                else if !book.isDownloaded { Button("整本缓存") { cacheRemaining() } }
-                            }.font(.subheadline).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                            cacheStatus(book)
+                            if let cacheError { Text(cacheError).font(.footnote).foregroundStyle(.secondary) }
                         }
                         if book.sourceName != SiteProxy.zlib.name { Text("目录 · \(book.chapters.count) 章").font(.headline) }
                         if isLoadingDetail { ProgressView("正在加载目录…") }
                         else if book.chapters.isEmpty, book.sourceURL != nil, book.sourceName != SiteProxy.zlib.name {
                             Text(detailError ?? "书源没有返回章节").font(.subheadline).foregroundStyle(.secondary)
                             Button("重新加载目录") { Task { await loadDetail() } }
+                        } else if let detailError {
+                            Text(detailError).font(.subheadline).foregroundStyle(.secondary)
                         }
                         ForEach(Array((descending ? Array(book.chapters.reversed()) : book.chapters).prefix(12))) { chapter in
                             chapterRow(chapter, current: book.currentChapterID)
@@ -86,6 +87,13 @@ struct BookDetailView: View {
                 .navigationDestination(isPresented: $reading) { ReaderView(bookID: book.id, chapterID: selectedChapter) }
                 .navigationTitle("详情")
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if FanqieCatalog.bookURL(for: book) != nil && !book.chapters.isEmpty {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("刷新目录") { Task { await loadDetail() } }.disabled(isLoadingDetail)
+                        }
+                    }
+                }
                 .task(id: book.id) {
                     if book.sourceName != SiteProxy.zlib.name && book.sourceURL != nil && (book.chapters.isEmpty || book.title == "未命名") { await loadDetail() }
                 }
@@ -109,8 +117,25 @@ struct BookDetailView: View {
                 Text(chapter.title); Spacer()
                 if chapter.id == current { Text("读到这").font(.caption).foregroundStyle(Color.accentColor) }
                 if chapter.isCached { Image(systemName: "checkmark.circle").foregroundStyle(.secondary) }
+                else if chapter.isLocked == true { Image(systemName: "lock").accessibilityLabel("未开放正文") }
             }.padding(.vertical, 4).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+
+    private func cacheStatus(_ book: Book) -> some View {
+        let cached = book.chapters.filter(\.isCached).count
+        let locked = book.chapters.filter { $0.isLocked == true && !$0.isCached }.count
+        return HStack {
+            Image(systemName: "arrow.down.circle")
+            VStack(alignment: .leading) {
+                Text("已缓存 \(cached) / \(book.chapters.count - locked) 章")
+                if locked > 0 { Text("\(locked) 章未开放正文").font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if isCaching { Button("暂停") { state.pauseCaching() } }
+            else if state.isCachingPaused { Button("恢复") { cacheError = nil; state.resumeCaching() } }
+            else if book.chapters.contains(where: \.needsCache) { Button(locked > 0 ? "缓存可读章节" : "整本缓存") { cacheRemaining() } }
+        }.font(.subheadline).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func read(_ chapter: Chapter) {
@@ -120,8 +145,10 @@ struct BookDetailView: View {
     private func cacheRemaining() {
         guard let current = book else { return }
         isCaching = true
+        cacheError = nil
         Task {
-            await state.cacheRemaining(bookID: current.id)
+            let failure = await state.cacheRemaining(bookID: current.id)
+            if FanqieCatalog.bookURL(for: current) != nil { cacheError = failure }
             isCaching = false
         }
     }
