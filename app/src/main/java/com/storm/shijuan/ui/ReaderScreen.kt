@@ -1,7 +1,13 @@
 package com.storm.shijuan.ui
 
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.system.Os
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,6 +15,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -49,8 +56,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.storm.shijuan.data.*
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -93,9 +102,11 @@ fun ReaderScreen(
     var verifyTarget by remember { mutableStateOf<Source?>(null) }
 
     // 章内分页状态
-    var pageCount by remember { mutableIntStateOf(1) }
+    var pageCount by remember { mutableIntStateOf(0) }
     var pagerState by remember { mutableStateOf<PagerState?>(null) }
     var currentPage by remember { mutableIntStateOf(targetPageForChapter) }
+    var sliderPage by remember { mutableStateOf<Int?>(null) }
+    var lastSave by remember { mutableLongStateOf(0L) }
 
     val theme = ReaderThemes.getOrElse(prefs.themeIndex) { ReaderThemes[0] }
     val ctx = LocalContext.current
@@ -105,20 +116,51 @@ fun ReaderScreen(
     val tocState = rememberLazyListState()
     val chapter = currentChapters.getOrNull(index)
 
-    // 切章统一方法：离开前保存当前章页码与滚动偏移，切到新章指定页
-    fun switchChapter(newIndex: Int, newPage: Int = 0) {
-        if (newIndex !in currentChapters.indices || newIndex == index) return
+    val backgroundFile = remember(ctx) { File(ctx.filesDir, "reader-background") }
+    var hasBackground by remember(backgroundFile) { mutableStateOf(backgroundFile.isFile) }
+    var backgroundRevision by remember(backgroundFile) { mutableIntStateOf(0) }
+    var importingBackground by remember { mutableStateOf(false) }
+    val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !importingBackground) {
+            importingBackground = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { importReaderBackground(ctx, uri, backgroundFile) }
+                }
+                importingBackground = false
+                result.onSuccess {
+                    backgroundRevision++
+                    hasBackground = true
+                }.onFailure {
+                    Toast.makeText(ctx, "无法使用这张图片，请选择 25 MB 以内的有效图片", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun persistProgress() {
         val p = when {
-            prefs.pageMode == 1 && pageCount > 0 -> (currentPage + 1).toFloat() / pageCount
+            prefs.pageMode == 1 -> if (pageCount > 0) (currentPage + 1).toFloat() / pageCount else 0f
             scrollState.maxValue > 0 -> scrollState.value.toFloat() / scrollState.maxValue
             else -> 0f
         }
-        if (prefs.pageMode != 1 && scrollState.maxValue > 0) {
+        if (prefs.pageMode != 1 && !loading && scrollState.maxValue > 0) {
             store.saveBookScroll(currentBook.url, index, scrollState.value)
         }
         store.saveBookPage(currentBook.url, index, currentPage)
-        onProgress(index, chapter?.name ?: "", p, currentPage, currentChapters.size)
+        onProgress(index, currentChapters.getOrNull(index)?.name.orEmpty(), p, currentPage, currentChapters.size)
+    }
 
+    // 先保存离开的正文页，切章滑动所用的占位页不进入阅读进度。
+    fun switchChapter(newIndex: Int, newPage: Int = 0) {
+        if (newIndex !in currentChapters.indices || newIndex == index) return
+        persistProgress()
+        loading = true
+        content = null
+        pagerState = null
+        pageCount = 0
+        sliderPage = null
+        lastSave = 0L
         targetPageForChapter = newPage
         currentPage = newPage
         index = newIndex
@@ -130,7 +172,8 @@ fun ReaderScreen(
         loading = true
         error = ""
         content = null
-        pageCount = 1
+        pageCount = 0
+        pagerState = null
         currentPage = targetPageForChapter
         val savedScroll = store.loadBookScroll(currentBook.url, index)
         if (savedScroll <= 0) scrollState.scrollTo(0)
@@ -225,18 +268,18 @@ fun ReaderScreen(
     }
 
     // 阅读进度回传（节流）
-    var lastSave by remember { mutableLongStateOf(0L) }
     fun saveProgress(p: Float, page: Int = currentPage) {
         val now = System.currentTimeMillis()
         if (now - lastSave < 1200) return
         lastSave = now
-        store.saveBookPage(currentBook.url, index, page)
         onProgress(index, chapter?.name ?: "", p, page, currentChapters.size)
     }
 
     // 滚动模式：使用 snapshotFlow 监听 scrollState.value，debounce(500ms) 只在停下时写盘，IO 抛到 Dispatchers.IO
-    LaunchedEffect(currentBook.url, index, prefs.pageMode) {
-        if (prefs.pageMode != 1) {
+    LaunchedEffect(currentBook.url, index, prefs.pageMode, loading) {
+        if (prefs.pageMode != 1 && !loading) {
+            val bookUrl = currentBook.url
+            val chapterIndex = index
             snapshotFlow { scrollState.value }
                 .debounce(500L)
                 .distinctUntilChanged()
@@ -245,7 +288,7 @@ fun ReaderScreen(
                     if (max > 0) {
                         val ratio = scrollVal.toFloat() / max
                         withContext(Dispatchers.IO) {
-                            store.saveBookScroll(currentBook.url, index, scrollVal)
+                            store.saveBookScroll(bookUrl, chapterIndex, scrollVal)
                         }
                         saveProgress(ratio, 0)
                     }
@@ -254,11 +297,9 @@ fun ReaderScreen(
     }
 
     // 翻页模式下按页数算进度并实时持久化当前页码
-    LaunchedEffect(currentPage, pageCount) {
-        if (prefs.pageMode == 1 && pageCount > 0) {
-            withContext(Dispatchers.IO) {
-                store.saveBookPage(currentBook.url, index, currentPage)
-            }
+    LaunchedEffect(currentBook.url, index, pagerState, currentPage, pageCount, prefs.pageMode, loading) {
+        if (prefs.pageMode == 1 && !loading && pagerState != null && currentPage in 0 until pageCount) {
+            store.saveBookPage(currentBook.url, index, currentPage)
             saveProgress((currentPage + 1).toFloat() / pageCount, currentPage)
         }
     }
@@ -273,20 +314,8 @@ fun ReaderScreen(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            val p = when {
-                prefs.pageMode == 1 && pageCount > 0 -> (currentPage + 1).toFloat() / pageCount
-                scrollState.maxValue > 0 -> scrollState.value.toFloat() / scrollState.maxValue
-                else -> 0f
-            }
-            if (prefs.pageMode != 1 && scrollState.maxValue > 0) {
-                store.saveBookScroll(currentBook.url, index, scrollState.value)
-            }
-            store.saveBookPage(currentBook.url, index, currentPage)
-            onProgress(index, chapter?.name ?: "", p, currentPage, currentChapters.size)
-        }
-    }
+    val saveOnExit = rememberUpdatedState(::persistProgress)
+    DisposableEffect(Unit) { onDispose { saveOnExit.value() } }
 
     BackHandler(enabled = showSettings || showToc) {
         showSettings = false; showToc = false
@@ -295,18 +324,21 @@ fun ReaderScreen(
 
     // 翻页模式下的边缘点击：先翻页，翻到头才切章
     fun handleTap(x: Float, width: Int) {
+        if (loading && (x < width * 0.30f || x > width * 0.70f)) return
         if (prefs.pageMode == 1) {
             when {
                 x < width * 0.30f -> {
                     val p = pagerState
-                    if (p != null && p.currentPage > 0) {
-                        scope.launch { p.animateScrollToPage(p.currentPage - 1) }
+                    if (p?.isScrollInProgress == true) return
+                    if (p != null && p.settledPage > 0) {
+                        scope.launch { p.animateScrollToPage(p.settledPage - 1) }
                     } else if (index > 0) switchChapter(index - 1)
                 }
                 x > width * 0.70f -> {
                     val p = pagerState
-                    if (p != null && p.currentPage < pageCount - 1) {
-                        scope.launch { p.animateScrollToPage(p.currentPage + 1) }
+                    if (p?.isScrollInProgress == true) return
+                    if (p != null && p.settledPage < pageCount - 1) {
+                        scope.launch { p.animateScrollToPage(p.settledPage + 1) }
                     } else if (index < currentChapters.size - 1) switchChapter(index + 1)
                 }
                 else -> showBar = !showBar
@@ -320,14 +352,33 @@ fun ReaderScreen(
         }
     }
 
+    val readerTap = rememberUpdatedState(::handleTap)
     Box(
         Modifier
             .fillMaxSize()
             .background(theme.bg)
-            .pointerInput(prefs.pageMode, pageCount, pagerState) {
-                detectTapGestures(onTap = { offset -> handleTap(offset.x, size.width) })
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { offset -> readerTap.value(offset.x, size.width) })
             }
     ) {
+        if (hasBackground) {
+            key(backgroundRevision) {
+                val request = remember(backgroundFile, ctx) {
+                    ImageRequest.Builder(ctx)
+                        .data(backgroundFile)
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            Box(Modifier.matchParentSize().background(theme.bg.copy(alpha = 0.62f)))
+        }
+
         if (verifyTarget != null) {
             CloudflareVerifyDialog(
                 url = verifyTarget!!.base,
@@ -462,7 +513,6 @@ fun ReaderScreen(
                     // ── 章内左右滑动翻页 ──
                     val rawText = content?.text.orEmpty()
                     val rawTitle = content?.title ?: chapter?.name ?: ""
-                    val isTraditional = remember(rawText) { ChineseConverter.isTraditional(rawText) }
                     val effectiveText = remember(rawText, prefs.convertSimplified) {
                         if (prefs.convertSimplified) ChineseConverter.toSimplified(rawText) else rawText
                     }
@@ -473,7 +523,7 @@ fun ReaderScreen(
                         TextPaginator.normalize(effectiveText, prefs.indent)
                     }
                     Box(Modifier.fillMaxSize()) {
-                        key(index, prefs.fontSize, prefs.lineHeight, prefs.indent, prefs.convertSimplified) {
+                        key(currentBook.url, index, prefs.fontSize, prefs.lineHeight, prefs.indent, prefs.convertSimplified) {
                             PagedChapter(
                                 bodyText = bodyText,
                                 title = effectiveTitle,
@@ -481,11 +531,16 @@ fun ReaderScreen(
                                 colors = theme,
                                 initialPage = targetPageForChapter,
                                 modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 8.dp),
-                                onPageCount = { pageCount = it },
-                                onPagerReady = { p ->
+                                hasNextChapter = index < currentChapters.lastIndex,
+                                onPagerReady = { p, count ->
                                     pagerState = p
-                                    currentPage = p.currentPage
+                                    pageCount = count
                                 },
+                                onPageChanged = { page ->
+                                    currentPage = page
+                                    targetPageForChapter = page
+                                },
+                                onNextChapter = { switchChapter(index + 1) },
                                 onImageClick = { previewImageUrl = it },
                             )
                         }
@@ -497,13 +552,6 @@ fun ReaderScreen(
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = 6.dp),
                         )
-                    }
-                    LaunchedEffect(pagerState) {
-                        val p = pagerState ?: return@LaunchedEffect
-                        snapshotFlow { p.currentPage }.collect {
-                            currentPage = it
-                            targetPageForChapter = it
-                        }
                     }
                 }
 
@@ -549,13 +597,6 @@ fun ReaderScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = {
-                    val p = when {
-                        prefs.pageMode == 1 && pageCount > 0 -> (currentPage + 1).toFloat() / pageCount
-                        scrollState.maxValue > 0 -> scrollState.value.toFloat() / scrollState.maxValue
-                        else -> 0f
-                    }
-                    store.saveBookPage(currentBook.url, index, currentPage)
-                    onProgress(index, chapter?.name ?: "", p, currentPage, currentChapters.size)
                     onBack()
                 }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = theme.text)
@@ -591,6 +632,7 @@ fun ReaderScreen(
                     .padding(vertical = 4.dp),
             ) {
                 if (prefs.pageMode == 1 && pageCount > 1) {
+                    val shownPage = (sliderPage ?: currentPage).coerceIn(0, pageCount - 1)
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -598,21 +640,23 @@ fun ReaderScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "${currentPage + 1} / $pageCount",
+                            "${shownPage + 1} / $pageCount",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = theme.text.copy(alpha = 0.75f),
                             modifier = Modifier.width(58.dp),
                         )
                         AdaptiveSlider(
-                            value = currentPage.toFloat(),
+                            value = shownPage.toFloat(),
                             onValueChange = {
                                 // 拖动期间只更新轻量状态，避免每个触摸事件都驱动 Pager 重组和布局。
-                                currentPage = it.roundToInt().coerceIn(0, pageCount - 1)
+                                sliderPage = it.roundToInt().coerceIn(0, pageCount - 1)
                             },
                             onValueChangeFinished = {
-                                val target = currentPage.coerceIn(0, pageCount - 1)
-                                scope.launch { pagerState?.scrollToPage(target) }
+                                val target = (sliderPage ?: currentPage).coerceIn(0, pageCount - 1)
+                                sliderPage = null
+                                val pager = pagerState
+                                scope.launch { pager?.scrollToPage(target) }
                             },
                             vibrateOnSteps = false,
                             valueRange = 0f..(pageCount - 1).toFloat(),
@@ -644,7 +688,7 @@ fun ReaderScreen(
     // ── 设置面板 ──
     if (showSettings) {
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
                 Text("阅读设置", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(18.dp))
 
@@ -664,9 +708,12 @@ fun ReaderScreen(
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Text("背景", style = MaterialTheme.typography.bodyMedium)
+                Text("阅读配色", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     ReaderThemes.forEachIndexed { i, t ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
@@ -691,6 +738,27 @@ fun ReaderScreen(
                         }
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        enabled = !importingBackground,
+                        onClick = { backgroundPicker.launch(arrayOf("image/*")) },
+                    ) {
+                        Text(when {
+                            importingBackground -> "正在导入背景…"
+                            hasBackground -> "更换背景图片"
+                            else -> "自定义背景图片"
+                        })
+                    }
+                    if (hasBackground) {
+                        TextButton(enabled = !importingBackground, onClick = {
+                            if (!backgroundFile.exists() || backgroundFile.delete()) {
+                                hasBackground = false
+                            } else {
+                                Toast.makeText(ctx, "无法移除背景图片", Toast.LENGTH_SHORT).show()
+                            }
+                        }) { Text("恢复纯色") }
+                    }
+                }
 
                 Spacer(Modifier.height(18.dp))
                 Text("翻页方式", style = MaterialTheme.typography.bodyMedium)
@@ -699,6 +767,11 @@ fun ReaderScreen(
                     items = listOf(0 to "上下滚动", 1 to "左右翻页"),
                     selectedItem = prefs.pageMode,
                     onSelect = {
+                        if (prefs.pageMode != it) {
+                            pagerState = null
+                            pageCount = 0
+                            sliderPage = null
+                        }
                         prefs = prefs.copy(pageMode = it)
                         store.saveReaderPrefs(prefs)
                     },
@@ -707,7 +780,7 @@ fun ReaderScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     if (prefs.pageMode == 1) "左右滑动在章内翻页，翻到本章最后一页继续滑才进下一章"
-                    else "上下滑到底可继续往下读",
+                    else "上下滑动阅读，轻点左右两侧切章",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 )
@@ -793,6 +866,33 @@ fun ReaderScreen(
     // ── 轻小说插图全屏缩放预览（参考 MewX 双击缩放与手势操作） ──
     if (previewImageUrl != null) {
         ImageViewerDialog(previewImageUrl!!) { previewImageUrl = null }
+    }
+}
+
+private fun importReaderBackground(context: Context, uri: Uri, destination: File) {
+    val staged = File.createTempFile("reader-background-", ".tmp", destination.parentFile)
+    try {
+        val input = context.contentResolver.openInputStream(uri) ?: error("无法读取背景图片")
+        input.use { source ->
+            staged.outputStream().use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0L
+                while (true) {
+                    val read = source.read(buffer)
+                    if (read == -1) break
+                    total += read
+                    require(total <= 25L * 1024 * 1024)
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(staged.path, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0)
+        // 暂存与目标在同一目录，校验通过后才原子替换上一张背景。
+        Os.rename(staged.path, destination.path)
+    } finally {
+        staged.delete()
     }
 }
 

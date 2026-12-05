@@ -11,15 +11,18 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -229,8 +232,8 @@ class PageView(context: Context) : View(context) {
 }
 
 /**
- * 章内分页阅读区：左右滑动翻页（不是切章）。
- * 页数、pager 状态回传给外层，外层负责页码显示和点边缘翻页。
+ * 章内分页阅读区。还有下一章时，多出一页用于接收末页之后的滑动，
+ * 这一页不计入正文页数和进度。
  */
 @Composable
 fun PagedChapter(
@@ -240,8 +243,10 @@ fun PagedChapter(
     colors: ReaderTheme,
     modifier: Modifier = Modifier,
     initialPage: Int = 0,
-    onPageCount: (Int) -> Unit,
-    onPagerReady: (PagerState) -> Unit,
+    hasNextChapter: Boolean,
+    onPagerReady: (PagerState, Int) -> Unit,
+    onPageChanged: (Int) -> Unit,
+    onNextChapter: () -> Unit,
     onImageClick: (String) -> Unit = {},
 ) {
     BoxWithConstraints(modifier) {
@@ -282,7 +287,7 @@ fun PagedChapter(
             }
         }
 
-        val bodyPaint = remember(prefs.fontSize, colors.text, readerTypeface) {
+        val bodyPaint = remember(density, prefs.fontSize, colors.text, readerTypeface) {
             TextPaint().apply {
                 isAntiAlias = true
                 textSize = with(density) { prefs.fontSize.dp.toPx() }
@@ -290,7 +295,7 @@ fun PagedChapter(
                 typeface = readerTypeface
             }
         }
-        val titlePaint = remember(prefs.fontSize, colors.text, titleTypeface) {
+        val titlePaint = remember(density, prefs.fontSize, colors.text, titleTypeface) {
             TextPaint().apply {
                 isAntiAlias = true
                 textSize = with(density) { (prefs.fontSize + 3).dp.toPx() }
@@ -301,7 +306,7 @@ fun PagedChapter(
         }
         val gapPx = with(density) { 22.dp.toPx() }.toInt()
 
-        val titleH = remember(title, wPx, prefs.fontSize, titleTypeface) {
+        val titleH = remember(title, wPx, prefs.fontSize, titleTypeface, gapPx) {
             if (title.isBlank() || wPx <= 0) 0 else runCatching {
                 StaticLayout.Builder.obtain(title, 0, title.length, titlePaint, wPx.toInt())
                     .setIncludePad(false)
@@ -321,72 +326,75 @@ fun PagedChapter(
             )
         }
 
-        val pager = rememberPagerState(
-            initialPage = if (pages.size > 0 && initialPage in 0 until pages.size) initialPage else 0,
-            pageCount = { pages.size.coerceAtLeast(1) }
-        )
-
-        var restoredPage by remember(bodyText, initialPage) { mutableStateOf(false) }
-
-        LaunchedEffect(pages.size, initialPage) {
-            onPageCount(pages.size)
-            if (!restoredPage && pages.isNotEmpty()) {
-                val target = initialPage.coerceIn(0, pages.size - 1)
-                if (target > 0 && pager.currentPage != target) {
-                    pager.scrollToPage(target)
-                }
-                restoredPage = true
+        key(wPx, hPx, bodyText, title) {
+            val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, pages.lastIndex)) {
+                pages.size + if (hasNextChapter) 1 else 0
             }
-        }
-        LaunchedEffect(pager) { onPagerReady(pager) }
-
-        HorizontalPager(
-            state = pager,
-            // 预组合相邻页，避免翻页时首次创建 AndroidView 造成中间卡顿。
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize(),
-        ) { i ->
-            val page = pages.getOrElse(i) { PageSlice.Text("", false) }
-            when (page) {
-                is PageSlice.Text -> {
-                    AndroidView(
-                        factory = { ctx -> PageView(ctx) },
-                        update = { v ->
-                            v.renderIfChanged(
-                                key = "$i|${page.content.hashCode()}|${prefs.fontSize}|${prefs.lineHeight}|${colors.text}|${page.showTitle}|${themeStyle.id}",
-                                title = if (page.showTitle) title else "",
-                                titlePaint = titlePaint,
-                                body = page.content,
-                                bodyPaint = bodyPaint,
-                                width = wPx.toInt(),
-                                spacingMult = prefs.lineHeight,
-                                titleGapPx = gapPx,
-                            )
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+            val reportPage = rememberUpdatedState(onPageChanged)
+            val nextChapter = rememberUpdatedState(onNextChapter)
+            LaunchedEffect(pager, pages.size, hasNextChapter) {
+                onPagerReady(pager, pages.size)
+                snapshotFlow { pager.settledPage }.collect { page ->
+                    if (hasNextChapter && page == pages.size) {
+                        nextChapter.value()
+                    } else {
+                        reportPage.value(page.coerceIn(0, pages.lastIndex))
+                    }
                 }
-                is PageSlice.Image -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(page.url.trim())
-                                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/122.0.0.0 Mobile Safari/537.36")
-                                .addHeader("Referer", imageReferer(page.url))
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "插图",
-                            contentScale = ContentScale.Fit,
+            }
+
+            HorizontalPager(
+                state = pager,
+                // 甩动时逐页吸附，先停在末页，再滑进下一章。
+                flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(1)),
+                beyondViewportPageCount = 1,
+                modifier = Modifier.fillMaxSize(),
+            ) { i ->
+                val page = pages.getOrNull(i)
+                when (page) {
+                    is PageSlice.Text -> {
+                        AndroidView(
+                            factory = { ctx -> PageView(ctx) },
+                            update = { v ->
+                                v.renderIfChanged(
+                                    key = listOf(page, title, bodyPaint, titlePaint, wPx, prefs.lineHeight, gapPx),
+                                    title = if (page.showTitle) title else "",
+                                    titlePaint = titlePaint,
+                                    body = page.content,
+                                    bodyPaint = bodyPaint,
+                                    width = wPx.toInt(),
+                                    spacingMult = prefs.lineHeight,
+                                    titleGapPx = gapPx,
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    is PageSlice.Image -> {
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onImageClick(page.url) }
-                        )
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(page.url.trim())
+                                    .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/122.0.0.0 Mobile Safari/537.36")
+                                    .addHeader("Referer", imageReferer(page.url))
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "插图",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onImageClick(page.url) }
+                            )
+                        }
+                    }
+                    null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("下一章", color = colors.text.copy(alpha = 0.55f))
                     }
                 }
             }
