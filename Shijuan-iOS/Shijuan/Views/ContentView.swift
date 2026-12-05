@@ -417,7 +417,6 @@ struct SourceManagementView: View {
         return HStack {
             VStack(alignment: .leading) {
                 Text(source.name)
-                Text(source.baseURL.absoluteString).font(.caption).foregroundStyle(.secondary)
                 if let status {
                     Text(status)
                         .font(.caption2)
@@ -438,7 +437,6 @@ struct SourceManagementView: View {
         return HStack {
             VStack(alignment: .leading) {
                 Text(source.name)
-                Text(source.bases.first ?? "").font(.caption).foregroundStyle(.secondary)
                 if let status {
                     Text(status)
                         .font(.caption2)
@@ -458,12 +456,22 @@ struct SourceManagementView: View {
         }
     }
 
+    private func probeKeyword(for id: String) -> String {
+        switch id {
+        case "qqreading", "wenku8", "lnovel", "sfacg", "esjzone":
+            return "三体"
+        default:
+            return "凡人修仙传"
+        }
+    }
+
     private func testRuleSource(_ source: RuleSource) {
         probeStatus[source.id] = "测试中…"
+        let keyword = probeKeyword(for: source.id)
         Task {
             let start = Date()
             do {
-                let books = try await RuleEngine(source: source, proxy: state.proxy).search(keyword: "凡人修仙传")
+                let books = try await RuleEngine(source: source, proxy: state.proxy).search(keyword: keyword)
                 let ms = Int(Date().timeIntervalSince(start) * 1000)
                 await MainActor.run {
                     probeStatus[source.id] = books.isEmpty ? "失败：无搜索结果" : "可用 · \(ms)ms（\(books.count)本）"
@@ -485,10 +493,11 @@ struct SourceManagementView: View {
         Task {
             await withTaskGroup(of: (String, String).self) { group in
                 for source in rules {
+                    let keyword = probeKeyword(for: source.id)
                     group.addTask {
                         let start = Date()
                         do {
-                            let books = try await RuleEngine(source: source, proxy: proxy).search(keyword: "凡人修仙传")
+                            let books = try await RuleEngine(source: source, proxy: proxy).search(keyword: keyword)
                             let ms = Int(Date().timeIntervalSince(start) * 1000)
                             return (source.id, books.isEmpty ? "失败：无搜索结果" : "可用 · \(ms)ms（\(books.count)本）")
                         } catch {

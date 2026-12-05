@@ -322,6 +322,9 @@ struct RuleEngine {
     }
 
     private func toc(from dom: MiniHTMLNode, base: URL, pageURL: URL) async throws -> [ChapterSummary] {
+        if source.id == "qqreading" {
+            return try await qqReadingToc(pageURL: pageURL)
+        }
         guard let rule = source.toc else { return [] }
         let selector = rule.list.replacingOccurrences(of: "||", with: ",")
         var rows = dom.select(selector)
@@ -361,10 +364,41 @@ struct RuleEngine {
         return chapters
     }
 
+    private func qqReadingToc(pageURL: URL) async throws -> [ChapterSummary] {
+        let digits = pageURL.path.split(separator: "/").last.map(String.init) ?? ""
+        guard !digits.isEmpty, digits.allSatisfy(\.isNumber),
+              let tocURL = URL(string: "https://book.qq.com/book-chapter/\(digits)") else {
+            return []
+        }
+        let html = try await pageHTML(tocURL)
+        let dom = MiniHTML.parse(html)
+        let prefix = "https://book.qq.com/book-read/\(digits)/"
+        var map: [Int: ChapterSummary] = [:]
+        for node in dom.select(".book-dir a.list-a[href]") {
+            guard let href = node.attribute("href"),
+                  let url = resolve(href, relativeTo: tocURL),
+                  url.absoluteString.hasPrefix(prefix),
+                  let num = Int(url.absoluteString.dropFirst(prefix.count)) else { continue }
+            let name = (node.first(".name")?.allText ?? node.allText).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty {
+                map[num] = ChapterSummary(id: num, title: name, url: url)
+            }
+        }
+        return map.keys.sorted().enumerated().compactMap { idx, key in
+            guard let item = map[key] else { return nil }
+            return ChapterSummary(id: idx, title: item.title, url: item.url)
+        }
+    }
+
     func content(chapterURL: URL) async throws -> String {
         let base = chapterURL
         let rule = source.content
         let html = try await pageHTML(chapterURL)
+        if source.id == "qqreading", MiniHTML.parse(html).first(".purchase") != nil {
+            throw NSError(domain: "Shijuan", code: 402, userInfo: [
+                NSLocalizedDescriptionKey: "QQ 阅读仅公开了本章试读，请前往官网继续。"
+            ])
+        }
         var text: String
         if let rule, !rule.body.isEmpty {
             let dom = MiniHTML.parse(html)
