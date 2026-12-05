@@ -99,8 +99,10 @@ enum ComicCatalog {
     }
 
     static func data(_ url: URL, referer: URL, headers: [String: String] = [:]) async throws -> Data {
-        var req = URLRequest(url: url, timeoutInterval: 20)
+        var req = URLRequest(url: url, timeoutInterval: 14)
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        req.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
         req.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
         for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         let (data, response) = try await ReaderNetwork.session.data(for: req)
@@ -116,6 +118,27 @@ enum ComicCatalog {
         return text
     }
 
+    private static func candidateBases(for source: ComicSourceEntry) -> [URL] {
+        switch source {
+        case .baozi:
+            return ["cn.webmota.com", "cn.baozimh.com", "www.baozimh.com", "cn.dzmanga.com"]
+                .compactMap { URL(string: "https://\($0)/") }
+        case .manhuagui:
+            return ["m.manhuagui.com", "www.manhuagui.com"]
+                .compactMap { URL(string: "https://\($0)/") }
+        default:
+            return [source.base]
+        }
+    }
+
+    private static func sameSite(_ a: URL, _ b: URL) -> Bool {
+        guard let ha = a.host?.lowercased(), let hb = b.host?.lowercased() else { return false }
+        if ha == hb { return true }
+        let pa = ha.split(separator: ".").suffix(2).joined(separator: ".")
+        let pb = hb.split(separator: ".").suffix(2).joined(separator: ".")
+        return !pa.isEmpty && pa == pb
+    }
+
     static func list(_ source: ComicSourceEntry, keyword: String) async throws -> [ComicItem] {
         if source == .jm { return try await JMService.list(keyword) }
         if case let .rule(rule, base) = source {
@@ -127,7 +150,21 @@ enum ComicCatalog {
                 return ComicItem(title: book.title, url: url, source: source, coverURL: book.coverURL, author: book.author, summary: book.intro)
             }
         }
-        let base = source.base
+        var lastError: Error?
+        for base in candidateBases(for: source) {
+            do {
+                let items = try await listFromBase(source, base: base, keyword: keyword)
+                if !items.isEmpty { return items }
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError { throw lastError }
+        if keyword.isEmpty { throw ComicFailure("未能读取\(source.name)的作品列表") }
+        return []
+    }
+
+    private static func listFromBase(_ source: ComicSourceEntry, base: URL, keyword: String) async throws -> [ComicItem] {
         let target: URL
         switch source {
         case .baozi:
@@ -166,7 +203,8 @@ enum ComicCatalog {
         var seen = Set<String>()
         var items: [ComicItem] = []
         for a in links {
-            guard let link = webURL(a.attribute("href"), base: base), link.host == base.host else { continue }
+            guard let link = webURL(a.attribute("href"), base: base),
+                  sameSite(link, base) || source == .baozi else { continue }
             let pattern = source == .manhuagui ? #"^/comic/\d+/?$"# : source == .baozi ? #"^/comic/[^/]+/?$"# : #"^/manhua(?:-[^/]+|\d+)/?$"#
             guard link.path.range(of: pattern, options: .regularExpression) != nil else { continue }
             let name = [a.attribute("title"), a.first("h3")?.allText, a.first("img,amp-img")?.attribute("alt"), a.allText]

@@ -149,6 +149,7 @@ private struct NovelPageView: View {
         TabView(selection: $page) {
             ForEach(ranges.indices, id: \.self) { i in
                 PageText(text: (text as NSString).substring(with: ranges[i]), font: font, spacing: spacing, color: color)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.horizontal, 22).padding(.vertical, 12).contentShape(Rectangle())
                     .simultaneousGesture(SpatialTapGesture().onEnded { event in
                         let x = event.location.x / max(1, size.width)
@@ -195,9 +196,24 @@ private struct PageText: UIViewRepresentable {
         return NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: font), .paragraphStyle: style, .foregroundColor: UIColor(color)])
     }
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView(); view.isEditable = false; view.isScrollEnabled = false
-        view.backgroundColor = .clear; view.textContainerInset = .zero; view.textContainer.lineFragmentPadding = 0
+        let view = UITextView()
+        view.isEditable = false
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.textContainer.maximumNumberOfLines = 0
+        view.textContainer.lineBreakMode = .byWordWrapping
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         return view
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        let width = max(1, proposal.width ?? UIScreen.main.bounds.width - 44)
+        let fitted = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: proposal.height ?? fitted.height)
+    }
+
     func updateUIView(_ view: UITextView, context: Context) { view.attributedText = Self.attributed(text, font, spacing, color) }
 }

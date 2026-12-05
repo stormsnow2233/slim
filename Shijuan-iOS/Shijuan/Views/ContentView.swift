@@ -368,6 +368,8 @@ private struct AddRuleSourceRow: View {
 
 struct SourceManagementView: View {
     @EnvironmentObject private var state: AppState
+    @State private var probeStatus: [String: String] = [:]
+    @State private var probing = false
 
     var body: some View {
             Form {
@@ -378,6 +380,11 @@ struct SourceManagementView: View {
                             VStack(alignment: .leading) {
                                 Text(source.name)
                                 Text(source.baseURL.absoluteString).font(.caption).foregroundStyle(.secondary)
+                                if let status = probeStatus[source.id] {
+                                    Text(status)
+                                        .font(.caption2)
+                                        .foregroundStyle(status.hasPrefix("可用") ? .green : .red)
+                                }
                             }
                             Spacer()
                             Toggle("启用", isOn: Binding(
@@ -400,8 +407,17 @@ struct SourceManagementView: View {
                             VStack(alignment: .leading) {
                                 Text(source.name)
                                 Text(source.bases.first ?? "").font(.caption).foregroundStyle(.secondary)
+                                if let status = probeStatus[source.id] {
+                                    Text(status)
+                                        .font(.caption2)
+                                        .foregroundStyle(status.hasPrefix("可用") ? .green : .red)
+                                }
                             }
                             Spacer()
+                            Button("测试") { testRuleSource(source) }
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                                .disabled(probing)
                             Toggle("启用", isOn: Binding(
                                 get: { source.enabled },
                                 set: { enabled in state.setRuleSourceEnabled(source.id, enabled: enabled) }
@@ -413,6 +429,71 @@ struct SourceManagementView: View {
                     }
                     AddRuleSourceRow()
                 }
-            }.navigationTitle("书源管理")
+            }
+            .navigationTitle("书源管理")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(probing ? "测试中…" : "全部测试") { testAllSources() }
+                        .disabled(probing)
+                }
+            }
+    }
+
+    private func testRuleSource(_ source: RuleSource) {
+        probeStatus[source.id] = "测试中…"
+        Task {
+            let start = Date()
+            do {
+                let books = try await RuleEngine(source: source, proxy: state.proxy).search(keyword: "凡人修仙传")
+                let ms = Int(Date().timeIntervalSince(start) * 1000)
+                await MainActor.run {
+                    probeStatus[source.id] = books.isEmpty ? "失败：无搜索结果" : "可用 · \(ms)ms（\(books.count)本）"
+                }
+            } catch {
+                await MainActor.run {
+                    probeStatus[source.id] = "失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func testAllSources() {
+        guard !probing else { return }
+        probing = true
+        let rules = state.ruleSources
+        let customs = state.sources
+        let proxy = state.proxy
+        Task {
+            await withTaskGroup(of: (String, String).self) { group in
+                for source in rules {
+                    group.addTask {
+                        let start = Date()
+                        do {
+                            let books = try await RuleEngine(source: source, proxy: proxy).search(keyword: "凡人修仙传")
+                            let ms = Int(Date().timeIntervalSince(start) * 1000)
+                            return (source.id, books.isEmpty ? "失败：无搜索结果" : "可用 · \(ms)ms（\(books.count)本）")
+                        } catch {
+                            return (source.id, "失败：\(error.localizedDescription)")
+                        }
+                    }
+                }
+                for source in customs {
+                    group.addTask {
+                        let start = Date()
+                        do {
+                            let books = try await RemoteCatalog.search(base: source.baseURL, keyword: "凡人修仙传")
+                            let ms = Int(Date().timeIntervalSince(start) * 1000)
+                            return (source.id, books.isEmpty ? "失败：无搜索结果" : "可用 · \(ms)ms（\(books.count)本）")
+                        } catch {
+                            return (source.id, "失败：\(error.localizedDescription)")
+                        }
+                    }
+                }
+                for await (id, msg) in group {
+                    await MainActor.run { probeStatus[id] = msg }
+                }
+            }
+            await MainActor.run { probing = false }
+        }
     }
 }

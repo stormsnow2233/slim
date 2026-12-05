@@ -142,17 +142,6 @@ private struct NetworkSettings: View {
     }
     var body: some View {
         Form {
-            Section("书源代理") {
-                ForEach(sites) { site in
-                    VStack(alignment: .leading) {
-                        Text(site.name).font(.caption)
-                        TextField(site.standard.absoluteString, text: Binding(get: { urls[site] ?? "" }, set: { urls[site] = $0 })).keyboardType(.URL)
-                    }
-                }
-                if special { Toggle("JM 直连", isOn: $direct) }
-                Button("恢复 Android 默认线路") { for site in sites { urls[site] = site.standard.absoluteString }; if special { direct = false } }
-            }
-            Section("自定义书源 API") { TextField("旧版通用目录地址（可选）", text: $legacy).keyboardType(.URL) }
             Section("自定义网络代理") {
                 Toggle("启用本地代理", isOn: $local.enabled)
                 if local.enabled {
