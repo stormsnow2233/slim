@@ -32,6 +32,10 @@ enum Wenku8Catalog {
         }
     }()
 
+    static func indexedTitle(for id: Int) async -> String? {
+        entries.first { $0.id == String(id) }?.title
+    }
+
     static func search(keyword: String) -> [RemoteBook] {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
@@ -60,11 +64,15 @@ enum Wenku8Catalog {
         }
     }
 
-    static func downloadChapters(bookID: Int) async throws -> [ChapterBody] {
+    static func downloadChapters(bookID: Int, proxy: URL) async throws -> [ChapterBody] {
         var urls: [URL] = []
-        if let proxyURL = URL(string: "https://wenku8-proxy.us.ci/down.php?type=utf8&node=1&id=\(bookID)") {
-            urls.append(proxyURL)
+        if let proxyURL = URL(string: "/down.php?type=utf8&node=1&id=\(bookID)", relativeTo: proxy)?.absoluteURL {
+            if let text = try? await fetchText(from: proxyURL) {
+                let chapters = parseChapters(text)
+                if !chapters.isEmpty { return chapters }
+            }
         }
+        try Task.checkCancellation()
         urls.append(contentsOf: (1...3).compactMap {
             URL(string: "https://dl.wenku8.com/down.php?type=utf8&node=\($0)&id=\(bookID)")
         })
@@ -100,7 +108,7 @@ enum Wenku8Catalog {
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1",
                          forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.wenku8.net/", forHTTPHeaderField: "Referer")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await ReaderNetwork.session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               data.count >= 500 else { throw Wenku8CatalogError.downloadFailed }
         let text = decode(data)

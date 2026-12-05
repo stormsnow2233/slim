@@ -1,5 +1,15 @@
 import Foundation
 
+extension KeyedDecodingContainer {
+    func author(for keys: [Key]) -> String? {
+        for key in keys {
+            let text = (try? decode(String.self, forKey: key)) ?? (try? decode([String].self, forKey: key))?.joined(separator: "、")
+            if let name = text.flatMap(Book.knownAuthor) { return name }
+        }
+        return nil
+    }
+}
+
 struct SourceDescriptor: Identifiable, Codable, Hashable {
     let id: UUID
     var name: String
@@ -23,7 +33,7 @@ struct RemoteDetail: Codable {
     var chapters: [ChapterSummary]
     var coverURL: URL?
 
-    private enum CodingKeys: String, CodingKey { case title, name, author, intro, description, chapters, toc, data, cover, coverURL }
+    private enum CodingKeys: String, CodingKey { case title, name, author, authorName, authors, writer, intro, description, chapters, toc, data, cover, coverURL }
 
     init(title: String, author: String, intro: String = "", chapters: [ChapterSummary] = [], coverURL: URL? = nil) {
         self.title = title
@@ -41,8 +51,8 @@ struct RemoteDetail: Codable {
             self = detail
             return
         }
-        title = (try? c.decode(String.self, forKey: .title)) ?? (try? c.decode(String.self, forKey: .name)) ?? "未命名"
-        author = (try? c.decode(String.self, forKey: .author)) ?? "未知作者"
+        title = (try? c.decode(String.self, forKey: .title)) ?? (try? c.decode(String.self, forKey: .name)) ?? ""
+        author = c.author(for: [.author, .authorName, .writer, .authors]) ?? ""
         intro = (try? c.decode(String.self, forKey: .intro)) ?? (try? c.decode(String.self, forKey: .description)) ?? ""
         let cover = (try? c.decode(String.self, forKey: .coverURL)) ?? (try? c.decode(String.self, forKey: .cover))
         coverURL = cover.flatMap(URL.init(string:))

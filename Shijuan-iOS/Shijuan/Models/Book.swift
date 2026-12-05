@@ -13,6 +13,31 @@ struct Book: Identifiable, Hashable, Codable {
     var intro: String = ""
     var isImported: Bool = false
     var currentChapterID: Int? = nil
+    // Books saved before shelf membership was separate from reading history were all on the shelf.
+    var isShelved: Bool?
+    var lastReadAt: Date?
+    var onShelf: Bool { isShelved ?? true }
+
+    static func knownAuthor(_ raw: String) -> String? {
+        let name = raw.replacingOccurrences(of: #"^\s*(?:小说作者|小說作者|作\s*者)\s*[:：]\s*"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["", "未知作者", "未知", "暂无", "null"].contains(name.lowercased()) ? nil : name
+    }
+
+    mutating func mergeMetadata(title: String, author: String, intro: String, cover: URL?) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty && name != "未命名" { self.title = name }
+        if let writer = Self.knownAuthor(author) { self.author = writer }
+        if !intro.isEmpty { self.intro = NovelText.plain(intro) }
+        if let cover { self.coverURL = cover }
+    }
+
+    mutating func fillSearchMetadata(from item: RemoteBook) {
+        if title == "未命名" && !item.title.isEmpty { title = item.title }
+        if Self.knownAuthor(author) == nil, let name = Self.knownAuthor(item.author) { author = name }
+        if intro.isEmpty { intro = NovelText.plain(item.intro) }
+        if coverURL == nil { coverURL = item.coverURL }
+    }
 
     init(id: UUID = UUID(), title: String, author: String, progress: Double = 0, isDownloaded: Bool = false, chapters: [Chapter] = [], sourceURL: URL? = nil, sourceName: String = "", coverURL: URL? = nil, intro: String = "", isImported: Bool = false, currentChapterID: Int? = nil) {
         self.id = id

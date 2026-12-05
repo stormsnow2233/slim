@@ -21,48 +21,50 @@ struct ContentView: View {
     @State private var showingExporter = false
     @State private var didRequestNotifications = false
     @State private var selectedTab = HomeTab.shelf
+    @State private var drawerOpen = false
+    @AppStorage("comic.jm.enabled") private var jmEnabled = false
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            ShelfView(showingImporter: $showingImporter, importError: $importError, exportDocument: $exportDocument, showingExporter: $showingExporter)
-                .tag(HomeTab.shelf)
-            SearchView()
-                .tag(HomeTab.search)
-            ComicSearchView()
-                .tag(HomeTab.comics)
-            SettingsView()
-                .tag(HomeTab.settings)
-        }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(HomeTab.allCases) { tab in
-                    Button {
-                        guard selectedTab != tab else { return }
-                        var transaction = Transaction()
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) { selectedTab = tab }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 18, weight: selectedTab == tab ? .semibold : .regular))
-                            Text(tab.title)
-                                .font(.system(size: 10, weight: selectedTab == tab ? .semibold : .regular))
-                        }
-                        .foregroundStyle(selectedTab == tab ? Color.accentColor : Color.secondary)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
+        ZStack(alignment: .leading) {
+            NavigationStack {
+                Group {
+                    switch selectedTab {
+                    case .shelf: ShelfView(showingImporter: $showingImporter, exportDocument: $exportDocument, showingExporter: $showingExporter, browse: { selectedTab = $0 })
+                    case .search: SearchView()
+                    case .comics, .jm: ComicSearchView(jmOnly: selectedTab == .jm).id(selectedTab)
+                    case .settings: SettingsView()
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(tab.title)
-                    .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
-                }
+                }.navigationTitle(selectedTab.title)
+                    .toolbar { ToolbarItem(placement: .navigationBarLeading) {
+                        Button { showDrawer(true) } label: { Label("打开导航", systemImage: "line.3.horizontal") }
+                    } }
+                    .simultaneousGesture(DragGesture(minimumDistance: 35).onEnded { drag in
+                        if drag.startLocation.x < 25 && drag.translation.width > 65 && abs(drag.translation.height) < 45 { showDrawer(true) }
+                    })
+            }.accessibilityHidden(drawerOpen)
+            if drawerOpen {
+                Color.black.opacity(0.36).ignoresSafeArea().onTapGesture { showDrawer(false) }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("拾卷").font(.largeTitle.bold())
+                    Text("看小说，也看漫画").foregroundStyle(.secondary).padding(.bottom, 18)
+                    ForEach(HomeTab.allCases.filter { $0 != .jm || jmEnabled }) { tab in
+                        if tab == .settings { Divider().padding(.vertical, 8) }
+                        Button {
+                            selectedTab = tab; showDrawer(false)
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: tab.icon).frame(width: 24)
+                                VStack(alignment: .leading) { Text(tab.title).font(.headline); Text(tab.subtitle).font(.caption).foregroundStyle(.secondary) }
+                                Spacer(); if tab == selectedTab { Image(systemName: "checkmark") }
+                            }.padding(12).background(tab == selectedTab ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 14))
+                        }.buttonStyle(.plain)
+                    }
+                    Spacer()
+                }.padding(18).frame(maxWidth: 312).frame(maxHeight: .infinity).background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                    .transition(.move(edge: .leading)).accessibilityAction(.escape) { showDrawer(false) }
             }
-            .padding(.top, 8)
-            .padding(.bottom, 5)
-            .background(.regularMaterial)
-            .overlay(alignment: .top) { Divider() }
         }
+        .onChange(of: jmEnabled) { if !$0 && selectedTab == .jm { selectedTab = .comics } }
         .background(CloudflareSolverHost())
         .task {
             guard !didRequestNotifications else { return }
@@ -79,17 +81,29 @@ struct ContentView: View {
             Button("好", role: .cancel) { importError = nil }
         } message: { Text(importError ?? "未知错误") }
     }
+
+    private func showDrawer(_ open: Bool) { withAnimation(.easeOut(duration: 0.18)) { drawerOpen = open } }
 }
 
 private enum HomeTab: String, CaseIterable, Identifiable {
-    case shelf, search, comics, settings
+    case shelf, search, comics, jm, settings
 
     var id: Self { self }
+    var subtitle: String {
+        switch self {
+        case .shelf: return "藏书与最近在读"
+        case .search: return "按书名或作者搜索"
+        case .comics: return "漫画榜单与多源搜索"
+        case .jm: return "独立漫画来源"
+        case .settings: return "书源、代理与应用信息"
+        }
+    }
     var title: String {
         switch self {
         case .shelf: return "书架"
-        case .search: return "搜索"
+        case .search: return "小说"
         case .comics: return "漫画"
+        case .jm: return "JM 漫画"
         case .settings: return "设置"
         }
     }
@@ -98,6 +112,7 @@ private enum HomeTab: String, CaseIterable, Identifiable {
         case .shelf: return "books.vertical"
         case .search: return "magnifyingglass"
         case .comics: return "photo.on.rectangle.angled"
+        case .jm: return "rectangle.stack"
         case .settings: return "gearshape"
         }
     }
@@ -123,51 +138,51 @@ private struct CloudflareSolverHost: View {
 private struct ShelfView: View {
     @EnvironmentObject private var state: AppState
     @Binding var showingImporter: Bool
-    @Binding var importError: String?
     @Binding var exportDocument: TextExportDocument?
     @Binding var showingExporter: Bool
+    let browse: (HomeTab) -> Void
+    @State private var recentComics: [ComicItem] = []
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
+
+    private var comics: [ComicItem] {
+        state.comicShelf.compactMap { item in
+            guard let source = state.comicSources.first(where: { $0.id == item.source.id }) else { return nil }
+            var current = item; current.source = source; return current
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if state.books.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "books.vertical")
-                            .font(.system(size: 36))
-                            .foregroundStyle(.secondary)
-                        Text("书架为空").font(.headline)
-                        Text("从搜索页添加一本书吧").foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
-                } else {
-                    ForEach(state.books) { book in
-                        NavigationLink {
-                            BookDetailView(bookID: book.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(book.title).font(.headline)
-                                Text(book.author).font(.subheadline).foregroundStyle(.secondary)
-                                ProgressView(value: book.progress)
-                            }
-                            .padding(.vertical, 6)
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) {
-                                state.deleteBook(book)
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                        }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                Text("\(state.shelfBooks.count) 本小说 · \(comics.count) 部漫画").font(.subheadline).foregroundStyle(.secondary)
+                header("小说书架", count: "\(state.shelfBooks.count) 本", browseTitle: "找小说", tab: .search)
+                let recent = state.books.filter { !$0.onShelf && $0.lastReadAt != nil }.sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
+                if !recent.isEmpty {
+                    Text("最近在读").font(.caption.bold())
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 12) { ForEach(recent) { book in novelCard(book).frame(width: 88) } }
                     }
                 }
-            }
-            .navigationTitle("书架")
+                if state.shelfBooks.isEmpty { Text("小说书架暂无藏书").foregroundStyle(.secondary) }
+                LazyVGrid(columns: columns, spacing: 16) { ForEach(state.shelfBooks) { book in novelCard(book) } }
+                Divider()
+                header("漫画书架", count: "\(comics.count) 部", browseTitle: "看漫画", tab: .comics)
+                let offShelfComics = recentComics.filter { item in !comics.contains { $0.id == item.id } }
+                if !offShelfComics.isEmpty {
+                    Text("最近在看").font(.caption.bold())
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 12) { ForEach(offShelfComics) { item in comicCard(item).frame(width: 88) } }
+                    }
+                }
+                if comics.isEmpty { Text("漫画书架暂无藏书").foregroundStyle(.secondary) }
+                LazyVGrid(columns: columns, spacing: 16) { ForEach(comics) { comicCard($0) } }
+            }.padding(16)
+        }.onAppear { recentComics = ComicHistory.items(for: state.comicSources) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { showingImporter = true } label: { Image(systemName: "square.and.arrow.down") }
                     Menu {
-                        ForEach(state.books) { book in
+                        ForEach(state.shelfBooks) { book in
                             Button(book.title) {
                                 let text = book.chapters.map { chapter in
                                     let body = state.chapterContent(bookID: book.id, chapterID: chapter.id)
@@ -180,64 +195,133 @@ private struct ShelfView: View {
                     } label: { Image(systemName: "square.and.arrow.up") }
                 }
             }
+    }
+
+    private func header(_ title: String, count: String, browseTitle: String, tab: HomeTab) -> some View {
+        HStack {
+            Text(title).font(.title3.bold()); Text(count).font(.caption).padding(5).background(.quaternary, in: Capsule())
+            Spacer(); Button { browse(tab) } label: { Label(browseTitle, systemImage: "arrow.right").font(.subheadline) }
         }
+    }
+
+    private func novelCard(_ book: Book) -> some View {
+        NavigationLink { BookDetailView(bookID: book.id) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                NovelCover(book: book)
+                Text(book.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                Text(book.currentChapterID.flatMap { id in book.chapters.first { $0.id == id }?.title } ?? book.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }.buttonStyle(.plain).contextMenu {
+            Button("删除书籍与本地缓存", role: .destructive) { state.deleteBook(book) }
+        }
+    }
+
+    private func comicCard(_ item: ComicItem) -> some View {
+        NavigationLink { ComicDirectory(comic: item) } label: {
+            VStack(alignment: .leading, spacing: 4) { ComicCover(comic: item); Text(item.title).font(.subheadline).lineLimit(2) }
+        }.buttonStyle(.plain)
     }
 }
 
-private struct RemoteBookRow: View {
-    @EnvironmentObject private var state: AppState
+struct NovelCover: View {
     let book: Book
     var body: some View {
-        Button {
-            guard let url = book.sourceURL else { return }
-            state.addRemoteBook(RemoteBook(title: book.title, author: book.author, url: url,
-                                           sourceName: book.sourceName, coverURL: book.coverURL, intro: book.intro))
-        } label: {
-            VStack(alignment: .leading) {
-                Text(book.title).font(.headline)
-                Text(book.author).foregroundStyle(.secondary)
-            }
-        }
+        RoundedRectangle(cornerRadius: 9).fill(Color.accentColor.opacity(0.13)).aspectRatio(0.71, contentMode: .fit)
+            .overlay { AsyncImage(url: book.coverURL) { phase in
+                if let image = phase.image { image.resizable().scaledToFill() }
+                else { Text(book.title).font(.caption.weight(.medium)).lineLimit(3).multilineTextAlignment(.center).padding(6) }
+            } }.clipShape(RoundedRectangle(cornerRadius: 9)).accessibilityHidden(true)
     }
 }
 
 private struct SearchView: View {
     @EnvironmentObject private var state: AppState
+    @FocusState private var focused: Bool
+    @State private var history = UserDefaults.standard.stringArray(forKey: "novel.search.history") ?? []
+    @State private var selectedBook: UUID?
+    @State private var showingDetail = false
+    private let recommendations = ["诡秘之主", "道诡异仙", "十日终焉", "斗破苍穹", "剑来", "狼与香辛料", "全职高手", "三体", "凡人修仙传"]
+
+    private struct Match: Identifiable { let id: String; var editions: [Book] }
+    private var matches: [Match] {
+        var indices: [String: Int] = [:], result: [Match] = []
+        for book in state.remoteResults {
+            let key = book.title.lowercased().filter { !$0.isWhitespace && !"《》·".contains($0) }
+            if let i = indices[key] { result[i].editions.append(book) }
+            else { indices[key] = result.count; result.append(Match(id: key, editions: [book])) }
+        }
+        return result
+    }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("书架结果") {
-                    ForEach(state.filteredBooks) { book in
-                        NavigationLink { BookDetailView(bookID: book.id) } label: {
-                            VStack(alignment: .leading) {
-                                Text(book.title).font(.headline)
-                                Text(book.author).foregroundStyle(.secondary)
+        VStack(spacing: 10) {
+            HStack {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("书名或作者", text: $state.searchText).focused($focused).submitLabel(.search).onSubmit { search(state.searchText) }
+                    if !state.searchText.isEmpty { Button { state.searchText = "" } label: { Label("清空", systemImage: "xmark.circle.fill").labelStyle(.iconOnly) } }
+                }.padding(12).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                Button { search(state.searchText) } label: { Label("搜索", systemImage: "arrow.right").labelStyle(.iconOnly).frame(minWidth: 26, minHeight: 32) }
+                    .buttonStyle(.borderedProminent).disabled(state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if state.isSearching { ProgressView().controlSize(.small).accessibilityLabel("仍在搜索其他书源") }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if state.searched.isEmpty {
+                        if !history.isEmpty {
+                            HStack { Text("最近搜索").font(.headline); Spacer(); Button("清空") { history = []; UserDefaults.standard.removeObject(forKey: "novel.search.history") } }
+                            keywords(history)
+                        }
+                        Text("小说推荐").font(.headline); keywords(recommendations)
+                    } else if !state.isSearching && state.remoteResults.isEmpty {
+                        Text("没找到「\(state.searched)」").font(.headline); Text(state.searchError ?? "换个关键词试试").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(matches) { match in
+                            if let book = match.editions.first(where: { Book.knownAuthor($0.author) != nil }) ?? match.editions.first {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Button { open(book) } label: {
+                                        HStack(alignment: .top, spacing: 12) {
+                                            NovelCover(book: book).frame(width: 68)
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                Text(book.title).font(.headline).lineLimit(2)
+                                                Text("作者：\(Book.knownAuthor(book.author) ?? "书源未提供")").font(.subheadline).foregroundStyle(.secondary)
+                                                if !book.intro.isEmpty { Text(book.intro).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                                            }; Spacer(minLength: 0)
+                                        }.contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                    ScrollView(.horizontal, showsIndicators: false) { HStack { ForEach(match.editions) { edition in
+                                        Button(edition.sourceName.isEmpty ? "本地书架" : edition.sourceName) { open(edition) }.font(.caption).buttonStyle(.bordered)
+                                    } } }.padding(.leading, 80)
+                                }.task(id: match.editions.map(\.id)) {
+                                    for edition in match.editions where Book.knownAuthor(edition.author) == nil {
+                                        guard !Task.isCancelled, !state.remoteResults.contains(where: { candidate in match.editions.contains(where: { $0.id == candidate.id }) && Book.knownAuthor(candidate.author) != nil }) else { break }
+                                        await state.fillSearchAuthor(edition)
+                                    }
+                                }
+                                Divider()
                             }
                         }
                     }
-                }
-                Section("搜索结果") {
-                    if state.isSearching { ProgressView("正在搜索…") }
-                    ForEach(state.remoteResults) { book in
-                        RemoteBookRow(book: book)
-                    }
-                    if let error = state.searchError { Text(error).foregroundStyle(.red) }
-                    if !state.isSearching && state.remoteResults.isEmpty && state.searchError == nil {
-                        Text("输入书名或作者后搜索").foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .searchable(text: $state.searchText, prompt: "搜索书名或作者")
-            .onSubmit(of: .search) { state.searchRemote() }
-            .navigationTitle("搜索")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("搜索") { state.searchRemote() }.disabled(state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.isSearching)
-                }
-            }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+            }.id(state.searched).scrollDismissesKeyboard(.interactively)
+        }.padding(.horizontal, 16)
+        .onChange(of: state.searchText) { if $0.isEmpty { state.searchRemote() } }
+        .navigationDestination(isPresented: $showingDetail) { if let selectedBook { BookDetailView(bookID: selectedBook) } }
+    }
+
+    private func keywords(_ values: [String]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 98))], alignment: .leading) {
+            ForEach(values, id: \.self) { value in Button(value) { search(value) }.lineLimit(1).font(.caption).buttonStyle(.bordered) }
         }
     }
+    private func search(_ value: String) {
+        let term = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        focused = false; state.searchText = term; state.searchRemote()
+        history = [term] + history.filter { $0 != term }.prefix(14)
+        UserDefaults.standard.set(history, forKey: "novel.search.history")
+    }
+    private func open(_ book: Book) { focused = false; selectedBook = state.openResult(book); showingDetail = true }
 }
 
 private struct AddSourceRow: View {
@@ -282,24 +366,12 @@ private struct AddRuleSourceRow: View {
     }
 }
 
-private struct SettingsView: View {
+struct SourceManagementView: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
-        NavigationStack {
             Form {
-                Section("外观") {
-                    Text("采用 iOS 原生界面，并跟随系统明暗模式。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Section("书源代理") {
-                    TextField("自定义代理地址（可选）", text: $state.proxy.customBaseURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Text("Wenku8：\(state.proxy.wenku8BaseURL.host ?? "未配置")")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Section("电子书") { Toggle("Z-Library", isOn: $state.zlibEnabled) }
                 Section("自定义书源") {
                     ForEach(state.sources) { source in
                         HStack {
@@ -341,14 +413,6 @@ private struct SettingsView: View {
                     }
                     AddRuleSourceRow()
                 }
-                Section("关于") {
-                    LabeledContent("应用", value: "拾卷 iOS")
-                    LabeledContent("版本", value: "0.2.0")
-                    Text("支持 TXT/PDF/EPUB 导入、规则书源、在线阅读与漫画源站浏览。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle("设置")
-        }
+            }.navigationTitle("书源管理")
     }
 }

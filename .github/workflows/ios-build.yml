@@ -35,6 +35,14 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      - name: Check novel text and saved books
+        working-directory: Shijuan-iOS
+        run: |
+          swiftc Shijuan/Models/{Book,Chapter,RemoteModels}.swift \
+            Shijuan/Services/{MiniHTML,RuleSource,RuleEngine,RemoteCatalog,ProxyConfiguration}.swift \
+            Tests/NovelRegression.swift -o "$RUNNER_TEMP/novel-check"
+          "$RUNNER_TEMP/novel-check"
+
       - name: Build app
         working-directory: Shijuan-iOS
         run: |
@@ -54,6 +62,7 @@ jobs:
           APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Shijuan.app"
           IPA_ROOT="$RUNNER_TEMP/ipa"
           test -d "$APP_PATH"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$APP_PATH/Info.plist"
           mkdir -p "$IPA_ROOT/Payload"
           ditto "$APP_PATH" "$IPA_ROOT/Payload/Shijuan.app"
           (cd "$IPA_ROOT" && /usr/bin/zip -qry "$RUNNER_TEMP/Shijuan-unsigned.ipa" Payload)

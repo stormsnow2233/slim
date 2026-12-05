@@ -19,13 +19,13 @@ struct RemoteBook: Identifiable, Hashable, Codable {
         self.intro = intro
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, name, author, url, link, sourceName, source, coverURL, cover, intro, description }
+    private enum CodingKeys: String, CodingKey { case id, title, name, author, authorName, writer, authors, url, link, sourceName, source, coverURL, cover, intro, description }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? values.decode(UUID.self, forKey: .id)) ?? UUID()
         title = (try? values.decode(String.self, forKey: .title)) ?? (try? values.decode(String.self, forKey: .name)) ?? "未命名"
-        author = (try? values.decode(String.self, forKey: .author)) ?? "未知作者"
+        author = values.author(for: [.author, .authorName, .writer, .authors]) ?? "未知作者"
         let rawURL = ((try? values.decode(String.self, forKey: .url)) ?? (try? values.decode(String.self, forKey: .link)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // Rule-based sources commonly return relative paths such as /book/123.
         // Keep them here; search() resolves them against the source base URL.
@@ -58,7 +58,7 @@ struct RemoteCatalog {
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["url": remote.url.absoluteString])
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await ReaderNetwork.session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(RemoteDetail.self, from: data)
     }
@@ -69,7 +69,7 @@ struct RemoteCatalog {
         let chapterURL = chapter.url.scheme == nil
             ? URL(string: chapter.url.relativeString, relativeTo: proxyBaseURL)?.absoluteURL ?? chapter.url
             : chapter.url
-        let (data, response) = try await URLSession.shared.data(from: chapterURL)
+        let (data, response) = try await ReaderNetwork.session.data(from: chapterURL)
         let http = response as? HTTPURLResponse
         guard let http = http else { throw URLError(.badServerResponse) }
         guard (200..<300).contains(http.statusCode) else {
@@ -80,32 +80,26 @@ struct RemoteCatalog {
         }
         // Accept either an HTML/text response or a small JSON envelope used by
         // common reading proxies ({"content": "..."}, {"text": "..."}, {"body": "..."}).
-        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            for key in ["content", "text", "body", "html"] {
-                if let value = object[key] as? String, !value.isEmpty {
-                    return Self.cleanContent(value)
+        return try Self.decodeContent(data)
+    }
+
+    static func decodeContent(_ data: Data) throws -> String {
+        if let object = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) {
+            if let value = object as? String { return NovelText.plain(value) }
+            if let envelope = object as? [String: Any] {
+                for fields in [envelope, envelope["data"] as? [String: Any] ?? [:]] {
+                    for key in ["content", "text", "body", "html", "data"] {
+                        if let value = fields[key] as? String, !value.isEmpty { return NovelText.plain(value) }
+                    }
                 }
+                throw URLError(.cannotDecodeContentData)
             }
         }
         let raw = String(decoding: data, as: UTF8.self)
-        return Self.cleanContent(raw)
+        return NovelText.plain(raw)
     }
 
-    private static func cleanContent(_ raw: String) -> String {
-        // Sources commonly return HTML fragments; keep readable text for the SwiftUI reader.
-        var text = raw.replacingOccurrences(of: "<br\\s*/?>", with: "\\n", options: .regularExpression)
-        text = text.replacingOccurrences(of: "<p\\b[^>]*>", with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: "</div\\s*>", with: "\\n", options: .regularExpression)
-        text = text.replacingOccurrences(of: "</p\\s*>", with: "\\n", options: .regularExpression)
-        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    func search(keyword: String) async throws -> [RemoteBook] {
+    func search(keyword: String, sourceName: String) async throws -> [RemoteBook] {
         guard !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         var components = URLComponents(url: proxyBaseURL.appendingPathComponent("search"), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "q", value: keyword)]
@@ -113,7 +107,7 @@ struct RemoteCatalog {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await ReaderNetwork.session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
@@ -135,7 +129,36 @@ struct RemoteCatalog {
                     : cover
             }
             return RemoteBook(title: item.title, author: item.author, url: resolvedURL,
-                              sourceName: item.sourceName, coverURL: resolvedCover, intro: item.intro)
+                              sourceName: sourceName, coverURL: resolvedCover, intro: item.intro)
+        }
+    }
+}
+
+enum ZLibraryCatalog {
+    static func request(base: URL, keyword: String, limit: Int = 20) -> URLRequest {
+        var request = URLRequest(url: base.appendingPathComponent("eapi/book/search"))
+        request.httpMethod = "POST"; request.timeoutInterval = 10
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        var form = URLComponents()
+        form.queryItems = [.init(name: "message", value: keyword), .init(name: "page", value: "1"), .init(name: "limit", value: String(limit))]
+        request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
+        return request
+    }
+
+    static func search(base: URL, keyword: String) async throws -> [RemoteBook] {
+        let (data, response) = try await ReaderNetwork.session.data(for: request(base: base, keyword: keyword))
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any], let rows = root["books"] as? [[String: Any]] else { throw URLError(.badServerResponse) }
+        return rows.compactMap { row in
+            guard let title = row["title"] as? String, !title.isEmpty else { return nil }
+            var path = row["href"] as? String ?? ""
+            if path.isEmpty, let id = row["id"], let hash = row["hash"] as? String { path = "/book/\(id)/\(hash)" }
+            guard !path.isEmpty, let url = URL(string: path, relativeTo: URL(string: "https://z-library.sk/"))?.absoluteURL,
+                  ["http", "https"].contains(url.scheme) else { return nil }
+            return RemoteBook(title: title, author: row["author"] as? String ?? "", url: url, sourceName: SiteProxy.zlib.name,
+                              coverURL: (row["cover"] as? String).flatMap { URL(string: $0, relativeTo: base)?.absoluteURL },
+                              intro: [row["publisher"], row["year"], row["extension"]].compactMap { $0 as? String }.joined(separator: " · "))
         }
     }
 }

@@ -34,7 +34,11 @@ final class MiniHTMLNode {
         return results
     }
 
-    func first(_ selector: String) -> MiniHTMLNode? { select(selector).first }
+    func first(_ selector: String) -> MiniHTMLNode? {
+        if Self.matches(self, selector: selector) { return self }
+        for child in children { if let match = child.first(selector) { return match } }
+        return nil
+    }
 
     private func walk(_ visit: (MiniHTMLNode) -> Void) {
         visit(self)
@@ -42,7 +46,8 @@ final class MiniHTMLNode {
     }
 
     static func matches(_ node: MiniHTMLNode, selector: String) -> Bool {
-        splitSelectorGroups(selector).contains { matchesChain(node, selector: $0) }
+        if selector == node.tag { return true }
+        return splitSelectorGroups(selector).contains { matchesChain(node, selector: $0) }
     }
 
     private static func splitSelectorGroups(_ selector: String) -> [String] {
@@ -167,7 +172,7 @@ final class MiniHTMLNode {
         var textPredicates: [(String, String)] = []
         var childIndex: (ofType: Bool, index: Int)?
 
-        if let pseudoRegex = try? NSRegularExpression(pattern: #":(contains|matches)\(([^()]*)\)"#) {
+        if trimmed.contains(":"), let pseudoRegex = try? NSRegularExpression(pattern: #":(contains|matches)\(([^()]*)\)"#) {
             let ns = baseSelector as NSString
             let range = NSRange(location: 0, length: ns.length)
             for match in pseudoRegex.matches(in: baseSelector, range: range) {
@@ -179,7 +184,7 @@ final class MiniHTMLNode {
                 withTemplate: ""
             )
         }
-        if let nthRegex = try? NSRegularExpression(pattern: #":(nth-child|nth-of-type)\((\d+)\)"#),
+        if trimmed.contains(":nth-"), let nthRegex = try? NSRegularExpression(pattern: #":(nth-child|nth-of-type)\((\d+)\)"#),
            let match = nthRegex.firstMatch(in: baseSelector, range: NSRange(location: 0, length: (baseSelector as NSString).length)),
            let kindRange = Range(match.range(at: 1), in: baseSelector),
            let indexRange = Range(match.range(at: 2), in: baseSelector),
@@ -191,8 +196,8 @@ final class MiniHTMLNode {
                 withTemplate: ""
             )
         }
-        let text = node.allText
         for (kind, pattern) in textPredicates {
+            let text = node.allText
             if kind == "contains" {
                 ok = ok && text.localizedCaseInsensitiveContains(pattern)
             } else if let regex = try? NSRegularExpression(pattern: pattern),
@@ -207,7 +212,7 @@ final class MiniHTMLNode {
                   position + 1 == childIndex.index else { return false }
         }
 
-        let regex = try? NSRegularExpression(pattern: #"([.#]?[\w-]+|\[[^\]]+\])"#)
+        let regex = Self.selectorTokens
         let ns = baseSelector as NSString
         let tokens = regex?.matches(in: baseSelector, range: NSRange(location: 0, length: ns.length)) ?? []
         for m in tokens {
@@ -246,9 +251,11 @@ final class MiniHTMLNode {
         }
         return ok
     }
+    private static let selectorTokens = try? NSRegularExpression(pattern: #"([.#]?[\w-]+|\[[^\]]+\])"#)
 }
 
 enum MiniHTML {
+    private static let attrRegex = try? NSRegularExpression(pattern: #"([\w-]+)\s*=\s*("([^"]*)"|'([^']*)'|[^\s">]+)"#)
     /// Parse HTML into a DOM tree. This is a tolerant parser: unclosed tags,
     /// missing quotes and malformed markup are handled best-effort.
     static func parse(_ html: String) -> MiniHTMLNode {
@@ -262,7 +269,7 @@ enum MiniHTML {
 
         let tagRegex = try? NSRegularExpression(pattern: #"<(/?)([\w-]+)((?:[^>"']|"[^"]*"|'[^']*')*)(/?)>"#)
         let ns = cleaned as NSString
-        var cursor = cleaned.startIndex
+        var cursor = 0 // NSRegularExpression ranges are UTF-16 offsets, not Character indices.
         let matches = tagRegex?.matches(in: cleaned, range: NSRange(location: 0, length: ns.length)) ?? []
 
         func flushText() {
@@ -278,10 +285,8 @@ enum MiniHTML {
         }
 
         for m in matches {
-            let tagStart = cleaned.index(cursor, offsetBy: m.range.location - cleaned.distance(from: cleaned.startIndex, to: cursor), limitedBy: cleaned.endIndex) ?? cursor
-            let textRange = cursor..<tagStart
-            pendingText += String(cleaned[textRange])
-            cursor = cleaned.index(cleaned.startIndex, offsetBy: m.range.location + m.range.length)
+            pendingText += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+            cursor = NSMaxRange(m.range)
 
             let closing = ns.substring(with: m.range(at: 1)) == "/"
             let tag = ns.substring(with: m.range(at: 2)).lowercased()
@@ -298,13 +303,11 @@ enum MiniHTML {
             } else {
                 flushText()
                 let node = MiniHTMLNode(tag: tag)
-                let attrRegex = try? NSRegularExpression(pattern: #"([\w-]+)\s*=\s*("([^"]*)"|'([^']*)'|[^\s">]+)"#)
                 let ans = attrsRaw as NSString
                 for am in attrRegex?.matches(in: attrsRaw, range: NSRange(location: 0, length: ans.length)) ?? [] {
                     let key = ans.substring(with: am.range(at: 1)).lowercased()
-                    var value = am.range(at: 3).location != NSNotFound
-                        ? ans.substring(with: am.range(at: 3))
-                        : ans.substring(with: am.range(at: 2))
+                    let group = [3, 4].first { am.range(at: $0).location != NSNotFound } ?? 2
+                    var value = ans.substring(with: am.range(at: group))
                     value = Self.decodeEntities(value)
                     node.attributes[key] = value
                 }
@@ -314,12 +317,13 @@ enum MiniHTML {
                 if !selfClosing { stack.append(node) }
             }
         }
-        pendingText += String(cleaned[cursor...])
+        pendingText += ns.substring(from: cursor)
         flushText()
         return root
     }
 
     static func decodeEntities(_ s: String) -> String {
+        guard s.contains("&") else { return s }
         var t = s
         for (e, c) in [("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
                        ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&ldquo;", "“"), ("&rdquo;", "”")] {
@@ -329,18 +333,35 @@ enum MiniHTML {
             let ns = t as NSString
             let replacements: [(NSRange, String)] = regex.matches(in: t, range: NSRange(location: 0, length: ns.length)).compactMap { m -> (NSRange, String)? in
                 let body = ns.substring(with: NSRange(location: m.range.location + 2, length: m.range.length - 3))
-                if body.hasPrefix("x") || body.hasPrefix("X") {
-                    guard let v = UInt32(body.dropFirst(), radix: 16), v < 0x10000, v != 0 else { return nil }
-                    return (m.range, String(UnicodeScalar(v)!))
-                } else {
-                    guard let v = UInt32(body), v < 0x10000, v != 0 else { return nil }
-                    return (m.range, String(UnicodeScalar(v)!))
-                }
+                let hex = body.hasPrefix("x") || body.hasPrefix("X")
+                guard let v = UInt32(hex ? String(body.dropFirst()) : body, radix: hex ? 16 : 10),
+                      v != 0, let scalar = UnicodeScalar(v) else { return nil }
+                return (m.range, String(scalar))
             }
             for (range, replacement) in replacements.reversed() {
                 t = (t as NSString).replacingCharacters(in: range, with: replacement)
             }
         }
         return t
+    }
+}
+
+/// Remote chapter bodies can be HTML fragments, or HTML escaped inside JSON or a text node.
+enum NovelText {
+    static func plain(_ raw: String) -> String {
+        var text = raw
+        for _ in 0..<3 where text.contains("&") {
+            let decoded = MiniHTML.decodeEntities(text)
+            if decoded == text { break }
+            text = decoded
+        }
+        if text.contains("<") {
+            text = text.replacingOccurrences(of: #"(?is)<!--.*?-->|<(script|style|head)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: #"(?i)<(?:br|hr)\b[^>]*>|</(?:p|div|section|article|li|h[1-6]|tr|blockquote)\s*>"#, with: "\n", options: .regularExpression)
+            // Only remove HTML elements. Comparisons and angle-bracketed names in prose are text.
+            text = text.replacingOccurrences(of: #"(?i)</?(?:html|body|p|div|br|hr|section|article|main|header|footer|nav|aside|li|ol|ul|h[1-6]|blockquote|pre|code|span|strong|b|em|i|a|font|small|sub|sup|ruby|rt|rp|img|figure|figcaption|center|u|s|table|tr|td|th)\b(?:[^>"']|"[^"]*"|'[^']*')*>"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: #"\n(?:[\t ]*\r?\n){2,}"#, with: "\n\n", options: .regularExpression)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

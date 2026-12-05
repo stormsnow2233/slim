@@ -5,79 +5,116 @@ struct BookDetailView: View {
     let bookID: UUID
     @State private var isCaching = false
     @State private var isLoadingDetail = false
+    @State private var detailError: String?
+    @State private var expanded = false
+    @State private var descending = false
+    @State private var directory = false
+    @State private var chapterFilter = ""
+    @State private var selectedChapter = 0
+    @State private var reading = false
 
     private var book: Book? { state.books.first(where: { $0.id == bookID }) }
 
     var body: some View {
         Group {
             if let book {
-                List {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(book.title).font(.title2.bold())
-                            Text(book.author).foregroundStyle(.secondary)
-                            ProgressView(value: book.progress)
-                            Text("已缓存 \(book.chapters.filter(\.isCached).count)/\(book.chapters.count) 章")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical, 8)
-                        Button { cacheRemaining() } label: {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .top, spacing: 16) {
+                            NovelCover(book: book).frame(width: 108)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(book.title).font(.title3.bold())
+                                Text("作者：\(Book.knownAuthor(book.author) ?? "书源未提供")").foregroundStyle(.secondary)
+                                if !book.sourceName.isEmpty { Text(book.sourceName).font(.caption).foregroundStyle(Color.accentColor) }
+                                let active = book.chapters.first { $0.id == book.currentChapterID }
+                                if book.sourceName == SiteProxy.zlib.name, let url = book.sourceURL {
+                                    Link("打开书籍页面", destination: state.proxy.routed(url, site: .zlib)).buttonStyle(.borderedProminent)
+                                } else { Button { if let chapter = active ?? book.chapters.first { read(chapter) } } label: {
+                                    Label(active.map { "继续阅读 · " + $0.title } ?? (isLoadingDetail ? "加载中…" : "开始阅读"), systemImage: "book.fill").lineLimit(2)
+                                }
+                                .buttonStyle(.borderedProminent).disabled(book.chapters.isEmpty) }
+                            }
+                        }
+                        if !book.intro.isEmpty {
+                            Text(book.intro).lineLimit(expanded ? nil : 3).font(.subheadline).foregroundStyle(.secondary)
+                            Button(expanded ? "收起" : "展开简介") { expanded.toggle() }.font(.caption)
+                        }
+                        HStack {
+                            if !book.isImported && book.sourceURL != nil {
+                                Button { var updated = book; updated.isShelved = !book.onShelf; state.updateBook(updated) } label: {
+                                    Label(book.onShelf ? "已在书架" : "加入书架", systemImage: book.onShelf ? "bookmark.fill" : "bookmark")
+                                }
+                            }
+                            if book.sourceName != SiteProxy.zlib.name {
+                                Button("目录") { directory = true }.disabled(book.chapters.isEmpty)
+                                Button(descending ? "倒序" : "正序") { descending.toggle() }
+                            }
+                            Spacer(); if let last = book.chapters.last { Button("看最新") { read(last) } }
+                        }.font(.subheadline)
+                        if book.sourceURL != nil && !book.chapters.isEmpty {
                             HStack {
-                                Text(isCaching ? "正在缓存…" : "缓存未完成章节")
+                                Image(systemName: "arrow.down.circle"); Text("已缓存 \(book.chapters.filter(\.isCached).count) / \(book.chapters.count) 章")
                                 Spacer()
-                                if isCaching { ProgressView() }
-                            }
-                        }.disabled(isCaching || book.chapters.allSatisfy(\.isCached))
-                        if isCaching {
-                            Button(role: .destructive) { state.pauseCaching() } label: {
-                                Text("暂停缓存")
-                            }
+                                if isCaching { Button("暂停") { state.pauseCaching() } }
+                                else if state.isCachingPaused { Button("恢复") { state.resumeCaching() } }
+                                else if !book.isDownloaded { Button("整本缓存") { cacheRemaining() } }
+                            }.font(.subheadline).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                         }
-                        if state.isCachingPaused && !state.pausedCacheBookIDs.isEmpty {
-                            Button { state.resumeCaching() } label: {
-                                Text("恢复缓存（\(state.pausedCacheBookIDs.count) 本未完成）")
-                            }
+                        if book.sourceName != SiteProxy.zlib.name { Text("目录 · \(book.chapters.count) 章").font(.headline) }
+                        if isLoadingDetail { ProgressView("正在加载目录…") }
+                        else if book.chapters.isEmpty, book.sourceURL != nil, book.sourceName != SiteProxy.zlib.name {
+                            Text(detailError ?? "书源没有返回章节").font(.subheadline).foregroundStyle(.secondary)
+                            Button("重新加载目录") { Task { await loadDetail() } }
                         }
-                        if book.sourceURL != nil && book.chapters.isEmpty {
-                            Button {
-                                isLoadingDetail = true
-                                Task {
-                                    await state.loadDetailForBook(bookID: book.id)
-                                    isLoadingDetail = false
-                                }
-                            } label: {
-                                HStack {
-                                    Text(isLoadingDetail ? "正在加载目录…" : "加载在线目录")
-                                    Spacer()
-                                    if isLoadingDetail { ProgressView() }
-                                }
-                            }.disabled(isLoadingDetail)
+                        ForEach(Array((descending ? Array(book.chapters.reversed()) : book.chapters).prefix(12))) { chapter in
+                            chapterRow(chapter, current: book.currentChapterID)
                         }
-                    }
-                    Section("目录") {
-                        ForEach(book.chapters) { chapter in
-                            NavigationLink { ReaderView(bookID: book.id, chapterID: chapter.id) } label: {
-                                HStack {
-                                    Text(chapter.title)
-                                    Spacer()
-                                    if chapter.isCached { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-                                }
+                        if book.chapters.count > 12 { Button("查看全部 \(book.chapters.count) 章") { directory = true } }
+                    }.padding(16)
+                }
+                .sheet(isPresented: $directory) {
+                    NavigationStack {
+                        List {
+                            ForEach((descending ? Array(book.chapters.reversed()) : book.chapters).filter { chapterFilter.isEmpty || $0.title.localizedCaseInsensitiveContains(chapterFilter) }) { chapter in
+                                chapterRow(chapter, current: book.currentChapterID)
                             }
                         }
+                        .searchable(text: $chapterFilter, prompt: "搜索章节").navigationTitle("目录").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button("完成") { directory = false } }
                     }
                 }
+                .navigationDestination(isPresented: $reading) { ReaderView(bookID: book.id, chapterID: selectedChapter) }
                 .navigationTitle("详情")
                 .navigationBarTitleDisplayMode(.inline)
                 .task(id: book.id) {
-                    if book.sourceURL != nil && book.chapters.isEmpty {
-                        isLoadingDetail = true
-                        await state.loadDetailForBook(bookID: book.id)
-                        isLoadingDetail = false
-                    }
+                    if book.sourceName != SiteProxy.zlib.name && book.sourceURL != nil && (book.chapters.isEmpty || book.title == "未命名") { await loadDetail() }
                 }
             } else {
                 Text("书籍不存在").foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func loadDetail() async {
+        guard !isLoadingDetail else { return }
+        isLoadingDetail = true; detailError = nil
+        defer { isLoadingDetail = false }
+        do { try await state.loadDetailForBook(bookID: bookID) }
+        catch { if !Task.isCancelled { detailError = error.localizedDescription } }
+    }
+
+    private func chapterRow(_ chapter: Chapter, current: Int?) -> some View {
+        Button { read(chapter) } label: {
+            HStack {
+                Text(chapter.title); Spacer()
+                if chapter.id == current { Text("读到这").font(.caption).foregroundStyle(Color.accentColor) }
+                if chapter.isCached { Image(systemName: "checkmark.circle").foregroundStyle(.secondary) }
+            }.padding(.vertical, 4).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func read(_ chapter: Chapter) {
+        selectedChapter = chapter.id; directory = false; reading = true
     }
 
     private func cacheRemaining() {
