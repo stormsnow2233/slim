@@ -22,3 +22,5 @@ output/
 *.keystore
 keystore/
 
+
+RELEASE_NOTES_*.md

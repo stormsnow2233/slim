@@ -1,6 +1,6 @@
 # 拾卷（Shijuan）
 
-一个纯原生、没广告、平时自己看小说和漫画用的阅读器（主力是 Android 版，仓库里也顺带维护了 iOS 版）。
+一个纯原生、没广告、平时自己看小说和漫画用的 Android 阅读器（iOS 版已经独立拆到了 [stormsnow2233/slim-ios](https://github.com/stormsnow2233/slim-ios)）。
 
 想直接用的话，去 [Releases](https://github.com/stormsnow2233/slim/releases) 下最新的 `Shijuan-v4.00.apk` 装上就行（Android 7.0 及以上，老版本直接覆盖安装不会丢书架）。
 
@@ -51,7 +51,6 @@
 │       ├── MainActivity.kt        # 入口和页面导航
 │       ├── data/                  # 书源/漫源、网络层、缓存、下载器、TTS、日志
 │       └── ui/                    # 书架、搜索、详情、阅读器、设置等界面
-├── Shijuan-iOS/           # iOS 端工程（SwiftUI）
 └── cloudflare/            # 自建 Cloudflare Pages / Workers 转发脚本
 ```
 
