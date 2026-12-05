@@ -481,7 +481,7 @@ struct SourceManagementView: View {
                     group.addTask {
                         let start = Date()
                         do {
-                            let books = try await RemoteCatalog.search(base: source.baseURL, keyword: "凡人修仙传")
+                            let books = try await RemoteCatalog(proxyBaseURL: source.baseURL).search(keyword: "凡人修仙传", sourceName: source.name)
                             let ms = Int(Date().timeIntervalSince(start) * 1000)
                             return (source.id, books.isEmpty ? "失败：无搜索结果" : "可用 · \(ms)ms（\(books.count)本）")
                         } catch {
