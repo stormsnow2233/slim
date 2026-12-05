@@ -199,10 +199,8 @@ struct NovelPreferences: View {
 
 private struct NetworkSettings: View {
     @EnvironmentObject private var state: AppState
-    @State private var urls: [SiteProxy: String]
     @State private var local: LocalProxy
     @AppStorage("comic.jm.enabled") private var special = false
-    @State private var direct: Bool
     private var sites: [SiteProxy] { SiteProxy.allCases.filter { $0 != .jm || special } }
     @State private var password: String
     @State private var legacy: String
@@ -212,22 +210,10 @@ private struct NetworkSettings: View {
     @State private var detecting = false
     @State private var checks: [String: String] = [:]
     init(config: ProxyConfiguration) {
-        _urls = State(initialValue: Dictionary(uniqueKeysWithValues: SiteProxy.allCases.map { ($0, config.base($0).absoluteString) }))
         _local = State(initialValue: config.local ?? LocalProxy()); _password = State(initialValue: ProxyPassword.read()); _legacy = State(initialValue: config.customBaseURL)
-        _direct = State(initialValue: config.jmDirect == true)
     }
     var body: some View {
         Form {
-            Section("书源代理") {
-                ForEach(sites) { site in
-                    VStack(alignment: .leading) {
-                        Text(site.name).font(.caption)
-                        TextField(site.standard.absoluteString, text: Binding(get: { urls[site] ?? "" }, set: { urls[site] = $0 })).keyboardType(.URL)
-                    }
-                }
-                if special { Toggle("JM 直连", isOn: $direct) }
-                Button("恢复 Android 默认线路") { for site in sites { urls[site] = site.standard.absoluteString }; if special { direct = false } }
-            }
             Section("自定义书源 API") { TextField("旧版通用目录地址（可选）", text: $legacy).keyboardType(.URL) }
             Section("自定义网络代理") {
                 Toggle("启用本地代理", isOn: $local.enabled)
@@ -271,16 +257,11 @@ private struct NetworkSettings: View {
     }
     private func save() -> Bool {
         var config = state.proxy
-        for site in sites {
-            let raw = (urls[site] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let url = raw.isEmpty ? site.standard : ProxyConfiguration.origin(raw) else { feedback = "\(site.name)：请输入 http(s)://主机[:端口]"; return false }
-            config.setBase(url, for: site); urls[site] = url.absoluteString
-        }
         config.customBaseURL = legacy.trimmingCharacters(in: .whitespacesAndNewlines)
         guard config.customBaseURL.isEmpty || config.isValidCustomURL else { feedback = "自定义书源 API 地址无效"; return false }
         guard !local.enabled || local.valid else { feedback = "请输入有效的代理主机和端口（1–65535）"; return false }
         do { if password != ProxyPassword.read() { try ProxyPassword.save(password) } } catch { feedback = "代理密码保存失败：\(error.localizedDescription)"; return false }
-        config.local = local; config.jmDirect = direct; state.proxy = config; ReaderNetwork.configure(config, password: password)
+        config.local = local; state.proxy = config; ReaderNetwork.configure(config, password: password)
         feedback = "已保存，新请求立即生效"; return true
     }
     private func test() async {

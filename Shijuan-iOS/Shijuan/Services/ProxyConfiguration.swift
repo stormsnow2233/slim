@@ -40,14 +40,6 @@ struct ProxyConfiguration: Codable {
         else { if siteURLs == nil { siteURLs = [:] }; siteURLs?[site.rawValue] = url }
     }
 
-    static func origin(_ text: String) -> URL? {
-        guard let c = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              ["https", "http"].contains(c.scheme?.lowercased()), c.host?.isEmpty == false,
-              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
-              c.path.isEmpty || c.path == "/" else { return nil }
-        return c.url
-    }
-
     // Keep book/chapter identities independent of the user's current network route.
     func canonical(_ url: URL, site: SiteProxy) -> URL {
         guard let host = url.host?.lowercased(), site.origins.contains(host) || host == site.standard.host || host == base(site).host else { return url }
