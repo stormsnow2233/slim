@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 struct SettingsView: View {
     @EnvironmentObject private var state: AppState
@@ -34,6 +35,7 @@ struct SettingsView: View {
                 Link("在 GitHub 查看 iOS 构建", destination: URL(string: "https://github.com/stormsnow2233/slim/actions/workflows/ios-build.yml")!)
                 Text("更新时，请下载新版 IPA，再用原来的签名工具覆盖安装。").font(.footnote).foregroundStyle(.secondary)
                 Link("查看 GitHub 开源仓库", destination: URL(string: "https://github.com/stormsnow2233/slim")!)
+                NavigationLink("关于") { AboutView(version: version) }
             }
         }.confirmationDialog("清空小说和漫画的搜索词？", isPresented: $clearHistory) {
             Button("清空搜索历史", role: .destructive) {
@@ -50,14 +52,148 @@ struct SettingsView: View {
     }
 }
 
+private struct AboutView: View {
+    let version: String
+    private let maintainers: [(name: String, role: String, url: String)] = [
+        ("stormsnow2233", "仓库发起者与核心维护", "https://github.com/stormsnow2233"),
+        ("StarWhiteIsBusy", "核心贡献者", "https://github.com/StarWhiteIsBusy"),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.14))
+                    .frame(width: 88, height: 88)
+                    .overlay {
+                        Image(systemName: "books.vertical.fill")
+                            .font(.system(size: 38))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .padding(.top, 28)
+
+                Text("拾卷")
+                    .font(.title.bold())
+                Text("v\(version)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Divider().padding(.vertical, 10)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("作者")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(maintainers, id: \.name) { item in
+                        Link(destination: URL(string: item.url)!) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name).font(.body.weight(.medium)).foregroundStyle(.primary)
+                                    Text(item.role).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(14)
+                            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 32)
+        }
+        .navigationTitle("关于")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct NovelPreferences: View {
+    @EnvironmentObject private var background: NovelBackground
     @AppStorage("reader.fontSize") private var size = 19.0
     @AppStorage("reader.lineHeight") private var lineHeight = 1.75
     @AppStorage("reader.paged") private var paged = true
+    @AppStorage("reader.theme") private var theme = 0
+    @AppStorage("reader.showProgress") private var showProgress = false
+    @State private var photo: PhotosPickerItem?
+    @State private var errorMessage = ""
+    @State private var showsError = false
+
     var body: some View {
         Text("正文字号 · \(Int(size))"); Slider(value: $size, in: 14...30, step: 1)
         Text("正文行距 · \(lineHeight, specifier: "%.2f") 倍"); Slider(value: $lineHeight, in: 1.2...2.4, step: 0.05)
         Picker("翻页模式", selection: $paged) { Text("上下滚动").tag(false); Text("左右翻页").tag(true) }
+        if paged {
+            Text("读到本章末页后，继续左滑进入下一章。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        backgroundSettings
+        Toggle("显示阅读进度", isOn: $showProgress)
+        Button("恢复默认") { removeBackground(resetPreferences: true) }.disabled(photo != nil)
+    }
+
+    @ViewBuilder private var backgroundSettings: some View {
+        Picker("背景", selection: $theme) {
+            Text("系统").tag(0)
+            Text("护眼").tag(1)
+            Text("夜间").tag(2)
+        }
+        PhotosPicker(selection: $photo, matching: .images) {
+            if photo != nil {
+                ProgressView("正在导入背景…")
+            } else {
+                Text(background.image == nil ? "自定义背景图片" : "更换背景图片")
+            }
+        }
+        .disabled(photo != nil)
+        .task(id: photo) {
+            if let photo { await importBackground(photo) }
+        }
+        .alert("阅读背景", isPresented: $showsError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(errorMessage)
+        }
+        if background.image != nil {
+            Button("恢复纯色背景") { removeBackground() }.disabled(photo != nil)
+        }
+    }
+
+    private func importBackground(_ item: PhotosPickerItem) async {
+        defer { if photo == item { photo = nil } }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try Task.checkCancellation()
+            let prepared = try await Task.detached(priority: .userInitiated) {
+                try NovelBackground.prepare(data)
+            }.value
+            try Task.checkCancellation()
+            try background.replace(with: prepared)
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = "无法导入这张图片，原有背景已保留。"
+            showsError = true
+        }
+    }
+
+    private func removeBackground(resetPreferences: Bool = false) {
+        do {
+            try background.remove()
+            if resetPreferences {
+                size = 19
+                lineHeight = 1.75
+                paged = true
+                theme = 0
+            }
+        } catch {
+            errorMessage = "无法移除背景图片，请重试。"
+            showsError = true
+        }
     }
 }
 

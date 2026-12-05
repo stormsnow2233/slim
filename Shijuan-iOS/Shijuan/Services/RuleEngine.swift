@@ -206,11 +206,13 @@ struct RuleEngine {
                         let title = Self.evaluate(expression: rule.fields["title"] ?? "@text", on: row, base: base)
                         let rawURL = Self.evaluate(expression: rule.fields["url"] ?? "a@href", on: row, base: base)
                         guard let bookURL = resolve(rawURL, relativeTo: base), !title.isEmpty else { return nil }
+                        let canonicalURL = site.map { proxy.canonical(bookURL, site: $0) } ?? bookURL
+                        guard !Self.isFakeOrCategoryBook(title: title, url: canonicalURL) else { return nil }
                         let author = Self.author(on: row, rule: rule.fields["author"], base: base)
                         let intro = rule.fields["intro"].map { Self.evaluate(expression: $0, on: row, base: base) } ?? ""
                         let coverRaw = rule.fields["cover"].map { Self.evaluate(expression: $0, on: row, base: base) } ?? ""
                         return RemoteBook(title: title, author: author.isEmpty ? "未知作者" : author,
-                                          url: site.map { proxy.canonical(bookURL, site: $0) } ?? bookURL, sourceName: source.name,
+                                          url: canonicalURL, sourceName: source.name,
                                           coverURL: coverRaw.isEmpty ? nil : resolve(coverRaw, relativeTo: base),
                                           intro: intro)
                     }
@@ -257,6 +259,27 @@ struct RuleEngine {
         }
     }
 
+    private static let categoryNames: Set<String> = [
+        "首页", "书库", "书架", "排行", "排行榜", "分类", "完本", "全本", "连载", "最近更新",
+        "玄幻", "玄幻小说", "玄幻奇幻", "奇幻", "奇幻小说", "武侠", "武侠小说", "武侠仙侠",
+        "仙侠", "仙侠小说", "修真", "修真小说", "都市", "都市小说", "言情", "言情小说",
+        "历史", "历史小说", "历史军事", "军事", "军事小说", "科幻", "科幻小说", "科幻灵异",
+        "灵异", "灵异小说", "游戏", "游戏小说", "游戏竞技", "竞技", "体育", "悬疑", "悬疑小说",
+        "轻小说", "同人", "同人小说", "耽美", "纯爱", "穿越", "重生", "女频", "男频", "其他", "其他小说",
+    ]
+
+    private static let categoryPathTokens = [
+        "/sort/", "/fenlei/", "/category/", "/type/", "/list/", "/rank/", "/top/", "/shuku/", "/wanben/", "/quanben/",
+    ]
+
+    static func isFakeOrCategoryBook(title: String, url: URL) -> Bool {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty || categoryNames.contains(clean) { return true }
+        let path = url.path.lowercased()
+        if categoryPathTokens.contains(where: { path.contains($0) }) { return true }
+        return false
+    }
+
     static func author(on node: MiniHTMLNode, rule: String?, base: URL) -> String {
         let fallbacks = ["meta[property='og:novel:author']@content", "meta[name='author']@content", "[itemprop=author]@text", "a[rel=author]@text", ".author@text", "a[href*='/author/']@text"]
         for expr in [rule].compactMap({ $0 }) + fallbacks {
@@ -299,6 +322,9 @@ struct RuleEngine {
     }
 
     private func toc(from dom: MiniHTMLNode, base: URL, pageURL: URL) async throws -> [ChapterSummary] {
+        if source.id == "qqreading" {
+            return try await qqReadingToc(pageURL: pageURL)
+        }
         guard let rule = source.toc else { return [] }
         let selector = rule.list.replacingOccurrences(of: "||", with: ",")
         var rows = dom.select(selector)
@@ -338,10 +364,41 @@ struct RuleEngine {
         return chapters
     }
 
+    private func qqReadingToc(pageURL: URL) async throws -> [ChapterSummary] {
+        let digits = pageURL.path.split(separator: "/").last.map(String.init) ?? ""
+        guard !digits.isEmpty, digits.allSatisfy(\.isNumber),
+              let tocURL = URL(string: "https://book.qq.com/book-chapter/\(digits)") else {
+            return []
+        }
+        let html = try await pageHTML(tocURL)
+        let dom = MiniHTML.parse(html)
+        let prefix = "https://book.qq.com/book-read/\(digits)/"
+        var map: [Int: ChapterSummary] = [:]
+        for node in dom.select(".book-dir a.list-a[href]") {
+            guard let href = node.attribute("href"),
+                  let url = resolve(href, relativeTo: tocURL),
+                  url.absoluteString.hasPrefix(prefix),
+                  let num = Int(url.absoluteString.dropFirst(prefix.count)) else { continue }
+            let name = (node.first(".name")?.allText ?? node.allText).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty {
+                map[num] = ChapterSummary(id: num, title: name, url: url)
+            }
+        }
+        return map.keys.sorted().enumerated().compactMap { idx, key in
+            guard let item = map[key] else { return nil }
+            return ChapterSummary(id: idx, title: item.title, url: item.url)
+        }
+    }
+
     func content(chapterURL: URL) async throws -> String {
         let base = chapterURL
         let rule = source.content
         let html = try await pageHTML(chapterURL)
+        if source.id == "qqreading", MiniHTML.parse(html).first(".purchase") != nil {
+            throw NSError(domain: "Shijuan", code: 402, userInfo: [
+                NSLocalizedDescriptionKey: "QQ 阅读仅公开了本章试读，请前往官网继续。"
+            ])
+        }
         var text: String
         if let rule, !rule.body.isEmpty {
             let dom = MiniHTML.parse(html)

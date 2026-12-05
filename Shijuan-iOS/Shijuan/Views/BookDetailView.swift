@@ -28,7 +28,7 @@ struct BookDetailView: View {
                                 if !book.sourceName.isEmpty { Text(book.sourceName).font(.caption).foregroundStyle(Color.accentColor) }
                                 let active = book.chapters.first { $0.id == book.currentChapterID }
                                 if book.sourceName == SiteProxy.zlib.name, let url = book.sourceURL {
-                                    Link("打开书籍页面", destination: state.proxy.routed(url, site: .zlib)).buttonStyle(.borderedProminent)
+                                    Link("打开书籍页面", destination: state.proxy.canonical(url, site: .zlib)).buttonStyle(.borderedProminent)
                                 } else { Button { if let chapter = active ?? book.chapters.first { read(chapter) } } label: {
                                     Label(active.map { "继续阅读 · " + $0.title } ?? (isLoadingDetail ? "加载中…" : "开始阅读"), systemImage: "book.fill").lineLimit(2)
                                 }

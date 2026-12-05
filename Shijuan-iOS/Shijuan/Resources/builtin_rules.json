@@ -275,5 +275,39 @@
     "content": {
       "body": "article@html || .reading-content@html || #content@html"
     }
+  },
+  {
+    "id": "qqreading",
+    "name": "QQ阅读",
+    "base": "https://book.qq.com",
+    "mirrors": [],
+    "enabled": true,
+    "search": {
+      "url": "/book-search/{key}",
+      "method": "GET",
+      "body": "",
+      "list": ".result-item",
+      "fields": {
+        "title": "a.wrap@title",
+        "url": "a.wrap@href",
+        "author": "a[href*=/book-writer/]@text",
+        "intro": ".intro@text",
+        "cover": "img@data-src || img@src"
+      }
+    },
+    "detail": {
+      "title": "h1@text || meta[property='og:title']@content",
+      "author": "a[href*=/book-writer/]@text",
+      "intro": ".book-intro@text || .intro@text",
+      "cover": "meta[property='og:image']@content || img@src"
+    },
+    "toc": {
+      "list": ".book-dir a.list-a[href]",
+      "name": ".name@text || @text",
+      "url": "@href"
+    },
+    "content": {
+      "body": "#article.chapter-content@html"
+    }
   }
 ]

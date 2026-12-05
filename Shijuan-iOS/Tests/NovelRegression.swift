@@ -61,6 +61,8 @@ private final class FixtureProtocol: URLProtocol {
         for site in [SiteProxy.wenku8, .zlib, .jm] { precondition(restored.base(site) == site.standard) }
         let oldURL = URL(string: "https://esj-proxy.pages.dev/forum/1/2.html?q=%2B#page")!
         precondition(restored.routed(oldURL, site: .esjzone).absoluteString == "https://esj.example/forum/1/2.html?q=%2B#page")
+        let savedZLibraryURL = URL(string: "https://zlib-proxy-bs3.pages.dev/book/123/hash")!
+        precondition(restored.canonical(savedZLibraryURL, site: .zlib).absoluteString == "https://z-library.sk/book/123/hash")
 
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [FixtureProtocol.self]
         let session = URLSession(configuration: config)
@@ -80,7 +82,36 @@ private final class FixtureProtocol: URLProtocol {
         precondition(book.author == "在线作者" && book.id == uuid && book.chapters[0].isCached && book.currentChapterID == 36)
         let custom = try JSONDecoder().decode(RemoteBook.self, from: Data(#"{"title":"书","author":"未知作者","writers":[],"authors":["甲","乙"],"url":"/1"}"#.utf8))
         precondition(custom.author == "甲、乙")
+        precondition(RuleEngine.isFakeOrCategoryBook(title: "武侠小说", url: URL(string: "https://example.com/sort/3/1.html")!))
+        precondition(RuleEngine.isFakeOrCategoryBook(title: "言情小说", url: URL(string: "https://example.com/fenlei/2.html")!))
+        precondition(!RuleEngine.isFakeOrCategoryBook(title: "凡人修仙传", url: URL(string: "https://example.com/book/1234.html")!))
+        checkPagePosition(bookID: uuid)
         print("Passed: online card author, ESJ detail author, proxied directory and content, proxy migration/isolation/round trip, later and missing authors")
         print("Passed: rule HTML, escaped proxy and legacy bodies, literal text, title merge, bookshelf and progress round trip")
+    }
+
+    private static func checkPagePosition(bookID: UUID) {
+        let suite = "novel-regression-\(bookID.uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let position = NovelPagePosition(bookID: bookID, chapterID: 36, defaults: defaults)
+        let pages = [NSRange(location: 0, length: 100), NSRange(location: 100, length: 120)]
+        defaults.set(1, forKey: "novel.page.\(bookID.uuidString).36")
+        let legacy = position.resolve(in: pages, keeping: nil)
+        precondition(legacy?.page == 1 && legacy?.offset == 100)
+
+        let resized = [NSRange(location: 0, length: 60), NSRange(location: 60, length: 80), NSRange(location: 140, length: 80)]
+        let sameText = position.resolve(in: resized, keeping: legacy?.offset)
+        precondition(sameText?.page == 1 && sameText?.offset == 100)
+        position.save(page: 1, offset: 100)
+        let reopened = position.resolve(in: [NSRange(location: 0, length: 220)], keeping: nil)
+        precondition(reopened?.page == 0 && reopened?.offset == 100)
+        let shortened = position.resolve(in: [NSRange(location: 0, length: 50)], keeping: nil)
+        precondition(shortened?.page == 0 && shortened?.offset == 49)
+        let next = NovelPagePosition(bookID: bookID, chapterID: 37, defaults: defaults)
+        precondition(next.resolve(in: pages, keeping: nil)?.offset == 0)
+        precondition(position.resolve(in: [], keeping: nil) == nil)
+        print("Passed: legacy page migration, position after repagination/reopening, and chapter isolation")
     }
 }

@@ -230,13 +230,13 @@ private struct ComicReader: View {
                 if controls {
                     HStack {
                         Button(vertical || page == 0 ? "上一话" : "上一页") {
-                            if vertical { open(chapterIndex - 1, at: 0) } else { turn(-1, count: pages.images.count) }
+                            if vertical { open(chapterIndex - 1) } else { turn(-1, count: pages.images.count) }
                         }.disabled((vertical || page == 0) && chapterIndex == 0)
                         Spacer(); Button { overview = true } label: {
                             Label("\(page + 1) / \(pages.images.count)", systemImage: "square.grid.3x3").monospacedDigit()
                         }.accessibilityLabel("页面预览，第 \(page + 1) 页，共 \(pages.images.count) 页")
                         Spacer(); Button(vertical || page + 1 == pages.images.count ? "下一话" : "下一页") {
-                            if vertical { open(chapterIndex + 1, at: 0) } else { turn(1, count: pages.images.count) }
+                            if vertical { open(chapterIndex + 1) } else { turn(1, count: pages.images.count) }
                         }.disabled((vertical || page + 1 == pages.images.count) && chapterIndex + 1 == chapters.count)
                         Menu {
                             ForEach(chapters.indices, id: \.self) { i in Button(chapters[i].title) { open(i) } }

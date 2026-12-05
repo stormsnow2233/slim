@@ -38,7 +38,7 @@ jobs:
       - name: Check novel text and saved books
         working-directory: Shijuan-iOS
         run: |
-          swiftc Shijuan/Models/{Book,Chapter,RemoteModels}.swift \
+          swiftc Shijuan/Models/{Book,Chapter,RemoteModels,NovelPagePosition}.swift \
             Shijuan/Services/{MiniHTML,RuleSource,RuleEngine,RemoteCatalog,ProxyConfiguration}.swift \
             Tests/NovelRegression.swift -o "$RUNNER_TEMP/novel-check"
           "$RUNNER_TEMP/novel-check"
