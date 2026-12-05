@@ -37,7 +37,7 @@ private final class FixtureProtocol: URLProtocol {
             body = "<div id='article' class='chapter-content'><p>样例公开正文</p></div>"
         case ("book.qq.com", "/book-read/695233/89"):
             body = "<div id='article' class='chapter-content'><p>样例试读</p></div><div class='purchase'></div>"
-        case ("fanqienovel.com", "/"):
+        case ("fanqienovel.com", ""), ("fanqienovel.com", "/"):
             body = #"<script>window.__INITIAL_STATE__ = {"home":{"girlList":[{"bookId":"7654553567902043161","bookName":"剑来","author":"样例作者"}]}};</script>"#
         case ("fanqienovel.com", "/page/7654553567902043161"):
             body = #"<script>window.__INITIAL_STATE__ = {"page":{"bookId":7654553567902043161,"bookName":"剑来","author":"样例作者","abstract":"样例简介","chapterTotal":3}};</script>"#

@@ -4,6 +4,7 @@ import WebKit
 struct FanqieCatalog {
     static let name = "番茄小说"
     private static let website = URL(string: "https://fanqienovel.com")!
+    // This revision matches the public web font's outlines to Source Han Sans SC 2.002R.
     private static let fontRevision = "dc027189e0ba4cd"
     private static let bundledGlyphs: [String: String] = {
         guard let url = Bundle.main.url(forResource: "fanqie-\(fontRevision)", withExtension: "json"),
