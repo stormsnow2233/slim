@@ -4,6 +4,7 @@ import com.storm.shijuan.data.BookRepo
 import com.storm.shijuan.data.ComicDownloader
 import com.storm.shijuan.data.Fanqie
 import com.storm.shijuan.data.Net
+import com.storm.shijuan.data.NovelDownloader
 import com.storm.shijuan.data.Rules
 import com.storm.shijuan.data.TtsAssetManager
 import com.storm.shijuan.data.TtsRoleSplitter
@@ -164,5 +165,21 @@ class BugfixVerificationTest {
         val ch = Fanqie.parseChapterHtml(toc.chapters[0], chapterHtml).getOrThrow()
         assertEquals("第1章 在世", ch.title)
         assertEquals("你好世界\n\n第二段", ch.text)
+    }
+
+    @Test
+    fun `novel downloader extracts unique illustration urls`() {
+        val text = """
+            第一段
+            <!--image-->https://pic.777743.xyz/1.jpg<!--image-->
+            第二段
+            <!--image-->https://pic.777743.xyz/1.jpg<!--image-->
+            <!--image-->https://img.wenku8.com/2.png<!--image-->
+        """.trimIndent()
+        val urls = NovelDownloader.extractIllustrationUrls(text)
+        assertEquals(
+            listOf("https://pic.777743.xyz/1.jpg", "https://img.wenku8.com/2.png"),
+            urls,
+        )
     }
 }

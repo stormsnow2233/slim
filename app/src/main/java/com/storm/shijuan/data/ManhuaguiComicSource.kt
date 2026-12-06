@@ -249,16 +249,20 @@ class ManhuaguiComicSource : ComicSource {
 
         val unpacked = unpack(payload, a, c, dictList)
 
-        // 解包后为 JS 代码：...({"b":["/3/g/4/2/a.webp",...],"sl":{"e":1773408000,"m":"..."},"path":"/ps3/b/bczlr_hmak/ch099/"})...
+        // 解包后可能是 SMH.imgData({...}).preInit() 或新版 SMH.reader({"images":[...],"sl":{...}}).preInit()
         val jsonMatch = Regex("""\{"b":\[[\s\S]*?\][\s\S]*?"path":"[\s\S]*?\}""").find(unpacked)
             ?: Regex("""\{[\s\S]*?"files":\[[\s\S]*?\][\s\S]*?"path":"[\s\S]*?\}""").find(unpacked)
+            ?: Regex("""\{[\s\S]*?"images":\[[\s\S]*?\][\s\S]*?\}""").find(unpacked)
             ?: Regex("""\{[\s\S]*?"path":"[\s\S]*?\}""").find(unpacked)
             ?: throw IllegalStateException("未能从解包代码中提取图片 JSON 配置")
 
         val jsonStr = jsonMatch.groupValues[0]
         val obj = JSONObject(jsonStr)
 
-        val filesArr = obj.optJSONArray("b") ?: obj.optJSONArray("files") ?: throw IllegalStateException("未能解析到章节图片文件列表")
+        val filesArr = obj.optJSONArray("images")
+            ?: obj.optJSONArray("b")
+            ?: obj.optJSONArray("files")
+            ?: throw IllegalStateException("未能解析到章节图片文件列表")
         val path = obj.optString("path", "")
         val slObj = obj.optJSONObject("sl") ?: obj.optJSONObject("v")
         val paramE = slObj?.opt("e")?.toString() ?: ""
@@ -270,7 +274,11 @@ class ManhuaguiComicSource : ComicSource {
         val images = mutableListOf<String>()
         for (i in 0 until filesArr.length()) {
             val f = filesArr.getString(i)
-            val rawImg = "$server$path$f$query"
+            val rawImg = when {
+                f.startsWith("http://") || f.startsWith("https://") -> "$f$query"
+                path.isNotBlank() -> "$server$path$f$query"
+                else -> "$server$f$query"
+            }
             images.add(wrapImageIfProxied(rawImg))
         }
 

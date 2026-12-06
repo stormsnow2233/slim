@@ -455,6 +455,58 @@ class Store(val context: Context) {
         notifyShelfChanged()
     }
 
+    /** 详情页拉取到最新封面/简介后，顺手刷新书架与最近在看记录里的元数据 */
+    fun updateComicMetadata(updated: Comic) {
+        if (updated.cover.isBlank()) return
+        var changed = false
+        val shelf = comicShelf().toMutableList()
+        var shelfChanged = false
+        for (i in shelf.indices) {
+            val c = shelf[i]
+            if (c.url == updated.url || (c.name == updated.name && c.sourceId == updated.sourceId)) {
+                if (c.cover != updated.cover || (updated.latest.isNotBlank() && c.latest != updated.latest)) {
+                    shelf[i] = c.copy(
+                        cover = updated.cover,
+                        author = updated.author.ifBlank { c.author },
+                        intro = updated.intro.ifBlank { c.intro },
+                        latest = updated.latest.ifBlank { c.latest },
+                    )
+                    shelfChanged = true
+                    changed = true
+                }
+            }
+        }
+        if (shelfChanged) {
+            val arr = JSONArray()
+            shelf.filter { it.sourceId != "jm" }.forEach { arr.put(it.toJson()) }
+            sp.edit().putString("comic_shelf_v1", arr.toString()).apply()
+        }
+
+        val records = comicRecords().toMutableList()
+        var recChanged = false
+        for (i in records.indices) {
+            val r = records[i]
+            if (r.comic.url == updated.url || (r.comic.name == updated.name && r.comic.sourceId == updated.sourceId)) {
+                if (r.comic.cover != updated.cover) {
+                    records[i] = r.copy(
+                        comic = r.comic.copy(
+                            cover = updated.cover,
+                            author = updated.author.ifBlank { r.comic.author },
+                            intro = updated.intro.ifBlank { r.comic.intro },
+                            latest = updated.latest.ifBlank { r.comic.latest },
+                        )
+                    )
+                    recChanged = true
+                    changed = true
+                }
+            }
+        }
+        if (recChanged) {
+            sp.edit().putString("comic_records", ComicRecord.listToJson(records)).apply()
+        }
+        if (changed) notifyShelfChanged()
+    }
+
     // ── 章节目录缓存（避免每次进详情都重新抓） ──
     // 注意：key 带版本号。老版本解析规则有问题时存进来的「假目录」（比如把书页上的
     // 推荐书单当章节）会一直命中缓存，改规则也修不好，只能换 key 让它自然失效。

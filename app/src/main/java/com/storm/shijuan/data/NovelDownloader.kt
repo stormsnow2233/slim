@@ -8,6 +8,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -340,8 +343,17 @@ object NovelDownloader {
                 }
 
                 val ch = chapters[idx]
-                // 已经缓存过的章节直接跳过
+                // 已经缓存过的章节直接跳过（若含插图标记则补一次插图磁盘缓存，Coil 已缓存会毫秒命中）
                 if (isChapterCached(book.sourceId, ch.url)) {
+                    val existingText = NovelContentCache.get(book.sourceId, ch.url)
+                        ?: st?.loadContent(ch.url, book.sourceId)
+                    if (!existingText.isNullOrBlank() && existingText.contains("<!--image-->")) {
+                        launch {
+                            semaphore.withPermit {
+                                cacheIllustrations(ctx, existingText)
+                            }
+                        }
+                    }
                     continue
                 }
 
@@ -368,6 +380,7 @@ object NovelDownloader {
                             if (text.isNotBlank()) {
                                 NovelContentCache.put(book.sourceId, ch.url, text)
                                 st?.saveContent(ch.url, book.sourceId, text)
+                                cacheIllustrations(ctx, text)
                                 downloaded = true
                             } else {
                                 lastFailure = result?.exceptionOrNull()?.message ?: lastFailure
@@ -419,6 +432,51 @@ object NovelDownloader {
         jobs.remove(task.key)
         persist()
         if (finishedTask.state == STATE_DONE) notifyDone(finishedTask)
+    }
+
+    private val illustrationRegex = Regex("""<!--image-->([\s\S]*?)<!--image-->""")
+
+    internal fun extractIllustrationUrls(text: String): List<String> {
+        if (!text.contains("<!--image-->")) return emptyList()
+        return illustrationRegex.findAll(text)
+            .map { it.groupValues[1].trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+            .toList()
+    }
+
+    private fun illustrationReferer(url: String): String = when {
+        url.contains("wenku8", ignoreCase = true) || url.contains("777743", ignoreCase = true) -> "https://www.wenku8.cc/"
+        url.contains("sfacg", ignoreCase = true) -> "https://m.sfacg.com/"
+        url.contains("esjzone", ignoreCase = true) -> "https://www.esjzone.cc/"
+        url.contains("fanqienovel", ignoreCase = true) || url.contains("byteimg", ignoreCase = true) -> "https://fanqienovel.com/"
+        else -> ""
+    }
+
+    private suspend fun cacheIllustrations(context: Context?, text: String) {
+        val c = context ?: return
+        val urls = extractIllustrationUrls(text)
+        if (urls.isEmpty()) return
+        val loader = c.imageLoader
+        for (imgUrl in urls) {
+            runCatching {
+                val req = ImageRequest.Builder(c)
+                    .data(imgUrl)
+                    .diskCacheKey(imgUrl)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .addHeader(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/122.0.0.0 Mobile Safari/537.36",
+                    )
+                    .apply {
+                        val ref = illustrationReferer(imgUrl)
+                        if (ref.isNotBlank()) addHeader("Referer", ref)
+                    }
+                    .build()
+                loader.execute(req)
+            }
+        }
     }
 
     private fun update(key: String, f: (NovelDownloadTask) -> NovelDownloadTask) {

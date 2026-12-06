@@ -813,6 +813,7 @@ fun ComicDetailScreen(
             }
         }.onSuccess { (d, c, switched) ->
             full = d
+            store.updateComicMetadata(d)
             if (c.isNotEmpty()) {
                 chapters = c
                 error = ""

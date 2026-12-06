@@ -496,7 +496,7 @@ internal object Fanqie {
         s = s.replace(Regex("(?is)<img[^>]*src=\"([^\"]*)\"[^>]*>")) { m ->
             val src = m.groupValues.getOrNull(1).orEmpty()
             if (src.contains("{{") || !src.startsWith("http")) "\n[插图]\n"
-            else "\n[插图]" + src.replace("&amp;", "&") + "\n"
+            else "\n<!--image-->" + src.replace("&amp;", "&") + "<!--image-->\n"
         }
         s = s.replace(Regex("(?s)<[^>]+>"), "")
         s = Parser.unescapeEntities(s, false)
