@@ -132,12 +132,20 @@ data class ShelfItem(
     }
 }
 
+/** 翻页方式常量 */
+const val PAGE_MODE_SCROLL = 0 // 上下滚动
+const val PAGE_MODE_SLIDE = 1  // 左右翻页
+const val PAGE_MODE_MANGA = 2  // 日漫翻书（从右向左）
+const val PAGE_MODE_CURL = 3   // 仿真翻书（3D 卷页）
+
 /** 阅读设置 */
 data class ReaderPrefs(
     val fontSize: Float = 19f,
     val lineHeight: Float = 1.75f,
     val themeIndex: Int = 0,
-    val pageMode: Int = 1, // 0 上下滚动 1 章内左右翻页
+    val pageMode: Int = PAGE_MODE_SLIDE, // 0 上下滚动 1 左右翻页 2 日漫翻书 3 仿真翻书
     val indent: Boolean = true,
     val convertSimplified: Boolean = false,
-)
+) {
+    val isPaged: Boolean get() = pageMode != PAGE_MODE_SCROLL
+}

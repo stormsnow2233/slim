@@ -40,6 +40,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.storm.shijuan.data.BookRepo
+import com.storm.shijuan.data.PAGE_MODE_CURL
+import com.storm.shijuan.data.PAGE_MODE_MANGA
+import com.storm.shijuan.data.PAGE_MODE_SCROLL
+import com.storm.shijuan.data.PAGE_MODE_SLIDE
 import com.storm.shijuan.data.Source
 import com.storm.shijuan.data.SourceResult
 import com.storm.shijuan.data.Sources
@@ -866,8 +870,13 @@ fun MineScreen(
                 Spacer(Modifier.height(8.dp))
                 Text("翻页方式", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(6.dp))
-                MiuixSegmentedPicker(
-                    items = listOf(0 to "上下滚动", 1 to "左右翻页"),
+                PageTurnModeGrid(
+                    items = listOf(
+                        PAGE_MODE_SCROLL to "上下滚动",
+                        PAGE_MODE_SLIDE to "左右翻页",
+                        PAGE_MODE_MANGA to "日漫翻书",
+                        PAGE_MODE_CURL to "仿真翻书",
+                    ),
                     selectedItem = prefs.pageMode,
                     onSelect = {
                         prefs = prefs.copy(pageMode = it)

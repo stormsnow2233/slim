@@ -47,6 +47,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.storm.shijuan.BuildConfig
 import com.storm.shijuan.data.Net
+import com.storm.shijuan.data.PAGE_MODE_CURL
+import com.storm.shijuan.data.PAGE_MODE_MANGA
+import com.storm.shijuan.data.PAGE_MODE_SCROLL
+import com.storm.shijuan.data.PAGE_MODE_SLIDE
 import com.storm.shijuan.data.ReleaseInfo
 import com.storm.shijuan.data.Store
 import com.storm.shijuan.data.TtsRoleSplitter
@@ -278,26 +282,34 @@ fun SettingsScreen(
 
                 MiuixDivider(hasIcon = false)
 
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "翻页模式",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            if (prefs.pageMode == 0) "上下连续平滑滚动" else "左右仿真点击/滑动翻页",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    MiuixSegmentedPicker(
-                        items = listOf(0 to "上下滚动", 1 to "左右翻页"),
+                    Text(
+                        "翻页模式",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        when (prefs.pageMode) {
+                            PAGE_MODE_SCROLL -> "上下连续平滑滚动"
+                            PAGE_MODE_MANGA -> "日漫从右向左翻页"
+                            PAGE_MODE_CURL -> "3D 仿真卷页翻书动画"
+                            else -> "左右滑动/点击翻页"
+                        },
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PageTurnModeGrid(
+                        items = listOf(
+                            PAGE_MODE_SCROLL to "上下滚动",
+                            PAGE_MODE_SLIDE to "左右翻页",
+                            PAGE_MODE_MANGA to "日漫翻书",
+                            PAGE_MODE_CURL to "仿真翻书",
+                        ),
                         selectedItem = prefs.pageMode,
                         onSelect = { mode ->
                             if (prefs.pageMode != mode) {
@@ -312,17 +324,43 @@ fun SettingsScreen(
             // ── 漫画阅读偏好 ──
             MiuixSectionHeader("漫画阅读偏好")
             MiuixCardGroup {
-                MiuixSwitchPreference(
-                    title = "上下滚动浏览",
-                    subtitle = if (comicMode == "scroll") "当前为上下瀑布流连续滚动" else "当前为左右章内翻页",
-                    icon = Icons.Rounded.SwapVert,
-                    checked = comicMode == "scroll",
-                    onCheckedChange = { isScroll ->
-                        val newMode = if (isScroll) "scroll" else "page"
-                        comicMode = newMode
-                        store.setComicMode(newMode)
-                    }
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text(
+                        "漫画翻页方式",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        when (comicMode) {
+                            "scroll" -> "当前为上下瀑布流连续滚动"
+                            "manga" -> "当前为日漫从右向左翻页"
+                            "curl" -> "当前为 3D 仿真翻书"
+                            else -> "当前为左右章内翻页"
+                        },
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PageTurnModeGrid(
+                        items = listOf(
+                            "scroll" to "上下滚动",
+                            "page" to "左右翻页",
+                            "manga" to "日漫翻书",
+                            "curl" to "仿真翻书",
+                        ),
+                        selectedItem = comicMode,
+                        onSelect = { newMode ->
+                            if (comicMode != newMode) {
+                                comicMode = newMode
+                                store.setComicMode(newMode)
+                            }
+                        }
+                    )
+                }
                 MiuixDivider(hasIcon = true)
                 MiuixSwitchPreference(
                     title = "手势缩放支持",

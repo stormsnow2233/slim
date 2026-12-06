@@ -60,6 +60,9 @@ import com.storm.shijuan.data.ComicDownloader
 import com.storm.shijuan.data.ComicRepo
 import com.storm.shijuan.data.DownloadTask
 import com.storm.shijuan.data.Offline
+import com.storm.shijuan.data.PAGE_MODE_CURL
+import com.storm.shijuan.data.PAGE_MODE_MANGA
+import com.storm.shijuan.data.PAGE_MODE_SLIDE
 import com.storm.shijuan.data.STATE_DONE
 import com.storm.shijuan.data.STATE_ERROR
 import com.storm.shijuan.data.STATE_PAUSED
@@ -1211,16 +1214,14 @@ fun ComicReaderScreen(
         ComicRepo.prefetchPages(activeComic, activeChapters.getOrNull(index + 1))
     }
 
-    // 章节图片加载完成后，精确定位目标页码（下一话定位至第 0 页，上一话定位至末页，重开定位至记忆页）
-    LaunchedEffect(images, index) {
+    // 章节图片加载完成或切换翻页方式后，精确定位目标页码，保持阅读进度不变
+    LaunchedEffect(images, index, mode) {
         if (images.isNotEmpty()) {
             val dest = if (targetPage < 0) images.size - 1 else targetPage.coerceIn(0, images.size - 1)
-            if (dest > 0) {
-                if (mode == "page") {
-                    runCatching { pagerState.scrollToPage(dest) }
-                } else {
-                    runCatching { listState.scrollToItem(dest) }
-                }
+            if (mode != "scroll") {
+                runCatching { pagerState.scrollToPage(dest) }
+            } else {
+                runCatching { listState.scrollToItem(dest) }
             }
             store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), dest)
         }
@@ -1228,8 +1229,11 @@ fun ComicReaderScreen(
 
     LaunchedEffect(images.size, mode, activeHeaders, index) {
         if (images.isEmpty()) return@LaunchedEffect
-        snapshotFlow { if (mode == "page") pagerState.currentPage else listState.firstVisibleItemIndex }.collect { p ->
-            if (p in images.indices) store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), p)
+        snapshotFlow { if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex }.collect { p ->
+            if (p in images.indices) {
+                targetPage = p
+                store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), p)
+            }
         }
     }
 
@@ -1237,7 +1241,7 @@ fun ComicReaderScreen(
 
     fun switchComicChapter(newIndex: Int, fallbackLastPage: Boolean = false) {
         if (newIndex !in activeChapters.indices || newIndex == index) return
-        val curPage = if (mode == "page") pagerState.currentPage else listState.firstVisibleItemIndex
+        val curPage = if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex
         if (images.isNotEmpty() && curPage in images.indices) {
             store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), curPage)
         }
@@ -1246,13 +1250,16 @@ fun ComicReaderScreen(
         index = newIndex
     }
 
-    // 点屏幕：左边上一页、右边下一页，到头了才切话；中间叫出/隐藏工具栏
+    // 点屏幕：左边上一页、右边下一页，到头了才切话（日漫模式左右方向对调）；中间叫出/隐藏工具栏
     fun tapAt(x: Float, width: Int) {
         if (width <= 0) { chrome = !chrome; return }
         val f = x / width
-        if (mode == "page") {
+        if (mode != "scroll") {
+            val isManga = mode == "manga"
+            val tapPrev = if (isManga) f > 0.70f else f < 0.30f
+            val tapNext = if (isManga) f < 0.30f else f > 0.70f
             when {
-                f < 0.30f -> when {
+                tapPrev -> when {
                     pagerState.currentPage > 0 ->
                         scope.launch {
                             if (einkMode) pagerState.scrollToPage(pagerState.currentPage - 1)
@@ -1261,7 +1268,7 @@ fun ComicReaderScreen(
                     index > 0 -> switchComicChapter(index - 1, fallbackLastPage = true)
                     else -> chrome = !chrome
                 }
-                f > 0.70f -> when {
+                tapNext -> when {
                     pagerState.currentPage < images.size - 1 ->
                         scope.launch {
                             if (einkMode) pagerState.scrollToPage(pagerState.currentPage + 1)
@@ -1441,18 +1448,34 @@ fun ComicReaderScreen(
                 }
             }
 
-            mode == "page" -> {
-                // 左右翻页：一屏一页，划屏翻页。缩放作用在整页上（PDF 阅读器那种），
-                // 不是每张图各自在自己格子里放大
+            mode != "scroll" -> {
+                // 左右/日漫/仿真翻页：一屏一页，划屏翻页。缩放作用在整页上（PDF 阅读器那种）
+                val animMode = when (mode) {
+                    "manga" -> PAGE_MODE_MANGA
+                    "curl" -> PAGE_MODE_CURL
+                    else -> PAGE_MODE_SLIDE
+                }
                 androidx.compose.foundation.pager.HorizontalPager(
                     state = pagerState,
+                    reverseLayout = (mode == "manga"),
                     modifier = Modifier.fillMaxSize().canvasZoom(zoomScale, zoomOffset),
                     beyondViewportPageCount = 1,
                 ) { page ->
-                    ComicPage(
-                        src = images.getOrNull(page).orEmpty(),
-                        headers = activeHeaders,
-                    )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .pageTurnEffect(
+                                pagerState = pagerState,
+                                page = page,
+                                pageMode = animMode,
+                                bgColor = Color.Black,
+                            )
+                    ) {
+                        ComicPage(
+                            src = images.getOrNull(page).orEmpty(),
+                            headers = activeHeaders,
+                        )
+                    }
                 }
             }
 
@@ -1481,7 +1504,7 @@ fun ComicReaderScreen(
 
         // 沉浸式阅读底部常驻进度指示（页码与细进度条，无控制条时也一眼可知阅读进度；唤出控制条时隐藏，避免与底栏滑块叠影）
         if (!chrome && images.isNotEmpty() && !loading) {
-            val curPage = if (mode == "page") pagerState.currentPage else listState.firstVisibleItemIndex
+            val curPage = if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex
             val progress = ((curPage + 1).toFloat() / images.size.toFloat()).coerceIn(0f, 1f)
             Box(
                 Modifier
@@ -1565,7 +1588,7 @@ fun ComicReaderScreen(
             ) {
                 // 页面进度条与页码指示
                 if (images.isNotEmpty()) {
-                    val curPage = if (mode == "page") pagerState.currentPage else listState.firstVisibleItemIndex
+                    val curPage = if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex
                     var sliderPos by remember(curPage) { mutableFloatStateOf(curPage.toFloat()) }
                     val displayPage = (sliderPos.roundToInt() + 1).coerceIn(1, images.size)
                     Row(
@@ -1589,7 +1612,7 @@ fun ComicReaderScreen(
                                 val target = sliderPos.roundToInt().coerceIn(0, images.size - 1)
                                 targetPage = target
                                 scope.launch {
-                                    if (mode == "page") pagerState.scrollToPage(target)
+                                    if (mode != "scroll") pagerState.scrollToPage(target)
                                     else listState.scrollToItem(target)
                                 }
                             },
@@ -1633,12 +1656,23 @@ fun ComicReaderScreen(
                 Column {
                     Text("翻页方式", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(8.dp))
-                    MiuixSegmentedPicker(
-                        items = listOf("page" to "左右翻页", "scroll" to "上下滚动"),
+                    PageTurnModeGrid(
+                        items = listOf(
+                            "scroll" to "上下滚动",
+                            "page" to "左右翻页",
+                            "manga" to "日漫翻书",
+                            "curl" to "仿真翻书",
+                        ),
                         selectedItem = mode,
-                        onSelect = {
-                            mode = it
-                            store.setComicMode(it)
+                        onSelect = { newMode ->
+                            if (mode != newMode) {
+                                val cur = if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex
+                                if (images.isNotEmpty()) {
+                                    targetPage = cur.coerceIn(0, images.size - 1)
+                                }
+                                mode = newMode
+                                store.setComicMode(newMode)
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     )

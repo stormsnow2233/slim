@@ -110,6 +110,8 @@ fun ReaderScreen(
     var sliderPage by remember { mutableStateOf<Int?>(null) }
     var lastSave by remember { mutableLongStateOf(0L) }
     var restoredScrollKey by remember { mutableStateOf<String?>(null) }
+    var pendingScrollRatio by remember { mutableStateOf<Float?>(null) }
+    var pendingPageRatio by remember { mutableStateOf<Float?>(null) }
     var ttsAutoContinue by remember { mutableStateOf(false) }
 
     val einkMode = LocalEinkMode.current
@@ -145,11 +147,11 @@ fun ReaderScreen(
 
     fun persistProgress() {
         val p = when {
-            prefs.pageMode == 1 -> if (pageCount > 0) (currentPage + 1).toFloat() / pageCount else 0f
+            prefs.isPaged -> if (pageCount > 0) (currentPage + 1).toFloat() / pageCount else 0f
             scrollState.maxValue > 0 -> scrollState.value.toFloat() / scrollState.maxValue
             else -> 0f
         }
-        if (prefs.pageMode != 1 && !loading && scrollState.maxValue > 0) {
+        if (!prefs.isPaged && !loading && scrollState.maxValue > 0) {
             store.saveBookScroll(currentBook.url, index, scrollState.value)
         }
         store.saveBookPage(currentBook.url, index, currentPage)
@@ -284,7 +286,7 @@ fun ReaderScreen(
 
     // 滚动模式：使用 snapshotFlow 监听 scrollState.value，debounce(500ms) 只在停下时写盘，IO 抛到 Dispatchers.IO
     LaunchedEffect(currentBook.url, index, prefs.pageMode, loading) {
-        if (prefs.pageMode != 1 && !loading) {
+        if (!prefs.isPaged && !loading) {
             val bookUrl = currentBook.url
             val chapterIndex = index
             snapshotFlow { scrollState.value }
@@ -305,17 +307,26 @@ fun ReaderScreen(
 
     // 翻页模式下按页数算进度并实时持久化当前页码
     LaunchedEffect(currentBook.url, index, pagerState, currentPage, pageCount, prefs.pageMode, loading) {
-        if (prefs.pageMode == 1 && !loading && pagerState != null && currentPage in 0 until pageCount) {
+        if (prefs.isPaged && !loading && pagerState != null && currentPage in 0 until pageCount) {
             store.saveBookPage(currentBook.url, index, currentPage)
             saveProgress((currentPage + 1).toFloat() / pageCount, currentPage)
         }
     }
 
-    // 滚动模式恢复保存的滚动高度
-    LaunchedEffect(scrollState.maxValue, index, currentBook.url, loading) {
-        if (prefs.pageMode != 1 && !loading && scrollState.maxValue > 0) {
+    // 滚动模式恢复保存的滚动高度（切换翻页方式时按比例换算）
+    LaunchedEffect(scrollState.maxValue, index, currentBook.url, loading, prefs.pageMode) {
+        if (!prefs.isPaged && !loading && scrollState.maxValue > 0) {
             val key = "${currentBook.url}|$index"
-            if (restoredScrollKey != key) {
+            val pending = pendingScrollRatio
+            if (pending != null) {
+                pendingScrollRatio = null
+                restoredScrollKey = key
+                val targetY = (pending * scrollState.maxValue).toInt().coerceIn(0, scrollState.maxValue)
+                scrollState.scrollTo(targetY)
+                withContext(Dispatchers.IO) {
+                    store.saveBookScroll(currentBook.url, index, targetY)
+                }
+            } else if (restoredScrollKey != key) {
                 restoredScrollKey = key
                 val savedScroll = store.loadBookScroll(currentBook.url, index)
                 if (savedScroll > 0) {
@@ -360,7 +371,7 @@ fun ReaderScreen(
     ) {
         if (!TtsPlayer.isActive || !TtsPlayer.isPlaying || TtsPlayer.totalCount <= 0) return@LaunchedEffect
         val segText = TtsPlayer.currentText.trim()
-        if (prefs.pageMode == 1) {
+        if (prefs.isPaged) {
             val pager = pagerState ?: return@LaunchedEffect
             if (pageContents.isEmpty()) return@LaunchedEffect
             val snippet = segText.take(14).trim()
@@ -395,12 +406,15 @@ fun ReaderScreen(
     }
     BackHandler(enabled = !showSettings && !showToc && showBar) { showBar = false }
 
-    // 翻页模式下的边缘点击：先翻页，翻到头才切章
+    // 翻页模式下的边缘点击：先翻页，翻到头才切章（日漫模式左右方向对调）
     fun handleTap(x: Float, width: Int) {
         if (loading && (x < width * 0.30f || x > width * 0.70f)) return
-        if (prefs.pageMode == 1) {
+        if (prefs.isPaged) {
+            val isManga = prefs.pageMode == PAGE_MODE_MANGA
+            val tapPrev = if (isManga) x > width * 0.70f else x < width * 0.30f
+            val tapNext = if (isManga) x < width * 0.30f else x > width * 0.70f
             when {
-                x < width * 0.30f -> {
+                tapPrev -> {
                     val p = pagerState
                     if (p?.isScrollInProgress == true) return
                     if (p != null && p.settledPage > 0) {
@@ -410,7 +424,7 @@ fun ReaderScreen(
                         }
                     } else if (index > 0) switchChapter(index - 1)
                 }
-                x > width * 0.70f -> {
+                tapNext -> {
                     val p = pagerState
                     if (p?.isScrollInProgress == true) return
                     if (p != null && p.settledPage < pageCount - 1) {
@@ -588,8 +602,8 @@ fun ReaderScreen(
                     }
                 }
 
-                prefs.pageMode == 1 -> {
-                    // ── 章内左右滑动翻页 ──
+                prefs.isPaged -> {
+                    // ── 章内左右/日漫/仿真翻页 ──
                     val rawText = content?.text.orEmpty()
                     val rawTitle = content?.title ?: chapter?.name ?: ""
                     val effectiveText = remember(rawText, prefs.convertSimplified) {
@@ -614,6 +628,14 @@ fun ReaderScreen(
                                 onPagerReady = { p, count ->
                                     pagerState = p
                                     pageCount = count
+                                    val pending = pendingPageRatio
+                                    if (pending != null && count > 0) {
+                                        pendingPageRatio = null
+                                        val dest = (pending * (count - 1)).roundToInt().coerceIn(0, count - 1)
+                                        currentPage = dest
+                                        targetPageForChapter = dest
+                                        scope.launch { runCatching { p.scrollToPage(dest) } }
+                                    }
                                 },
                                 onPageChanged = { page ->
                                     currentPage = page
@@ -711,7 +733,7 @@ fun ReaderScreen(
                     .navigationBarsPadding()
                     .padding(vertical = 4.dp),
             ) {
-                if (prefs.pageMode == 1 && pageCount > 1) {
+                if (prefs.isPaged && pageCount > 1) {
                     val shownPage = (sliderPage ?: currentPage).coerceIn(0, pageCount - 1)
                     Row(
                         Modifier
@@ -956,24 +978,56 @@ fun ReaderScreen(
                 Spacer(Modifier.height(18.dp))
                 Text("翻页方式", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
-                MiuixSegmentedPicker(
-                    items = listOf(0 to "上下滚动", 1 to "左右翻页"),
+                PageTurnModeGrid(
+                    items = listOf(
+                        PAGE_MODE_SCROLL to "上下滚动",
+                        PAGE_MODE_SLIDE to "左右翻页",
+                        PAGE_MODE_MANGA to "日漫翻书",
+                        PAGE_MODE_CURL to "仿真翻书",
+                    ),
                     selectedItem = prefs.pageMode,
-                    onSelect = {
-                        if (prefs.pageMode != it) {
-                            pagerState = null
-                            pageCount = 0
-                            sliderPage = null
+                    onSelect = { newMode ->
+                        val oldMode = prefs.pageMode
+                        if (oldMode != newMode) {
+                            val wasPaged = oldMode != PAGE_MODE_SCROLL
+                            val willBePaged = newMode != PAGE_MODE_SCROLL
+                            when {
+                                wasPaged && !willBePaged -> {
+                                    val ratio = if (pageCount > 1) currentPage.toFloat() / (pageCount - 1) else 0f
+                                    pendingScrollRatio = ratio.coerceIn(0f, 1f)
+                                    pendingPageRatio = null
+                                    pagerState = null
+                                    pageCount = 0
+                                    sliderPage = null
+                                }
+                                !wasPaged && willBePaged -> {
+                                    val ratio = if (scrollState.maxValue > 0) scrollState.value.toFloat() / scrollState.maxValue else 0f
+                                    pendingPageRatio = ratio.coerceIn(0f, 1f)
+                                    pendingScrollRatio = null
+                                    pagerState = null
+                                    pageCount = 0
+                                    sliderPage = null
+                                }
+                                wasPaged && willBePaged -> {
+                                    targetPageForChapter = currentPage
+                                    pendingScrollRatio = null
+                                    pendingPageRatio = null
+                                }
+                            }
+                            prefs = prefs.copy(pageMode = newMode)
+                            store.saveReaderPrefs(prefs)
                         }
-                        prefs = prefs.copy(pageMode = it)
-                        store.saveReaderPrefs(prefs)
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (prefs.pageMode == 1) "左右滑动在章内翻页，翻到本章最后一页继续滑才进下一章"
-                    else "上下滑动阅读，轻点左右两侧切章",
+                    when (prefs.pageMode) {
+                        PAGE_MODE_SCROLL -> "上下滑动阅读，轻点左右两侧切章"
+                        PAGE_MODE_MANGA -> "日漫模式：从右向左翻页（左滑回看、右滑翻页），轻点左侧进下一页"
+                        PAGE_MODE_CURL -> "仿真翻书：3D 卷页动画，翻到本章最后一页继续滑才进下一章"
+                        else -> "左右滑动在章内翻页，翻到本章最后一页继续滑才进下一章"
+                    },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 )

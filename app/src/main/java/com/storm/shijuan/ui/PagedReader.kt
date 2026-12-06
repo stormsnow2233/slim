@@ -5,10 +5,16 @@ import android.graphics.Canvas
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.View
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -16,25 +22,40 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.storm.shijuan.R
+import com.storm.shijuan.data.PAGE_MODE_CURL
+import com.storm.shijuan.data.PAGE_MODE_MANGA
+import com.storm.shijuan.data.PAGE_MODE_SLIDE
 import com.storm.shijuan.data.ReaderPrefs
 
 /**
@@ -327,7 +348,8 @@ fun PagedChapter(
             )
         }
 
-        key(wPx, hPx, bodyText, title) {
+        val isMangaRtl = prefs.pageMode == PAGE_MODE_MANGA
+        key(wPx, hPx, bodyText, title, isMangaRtl) {
             val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, pages.lastIndex)) {
                 pages.size + if (hasNextChapter) 1 else 0
             }
@@ -347,58 +369,235 @@ fun PagedChapter(
 
             HorizontalPager(
                 state = pager,
+                reverseLayout = isMangaRtl,
                 // 甩动时逐页吸附，先停在末页，再滑进下一章。
                 flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(1)),
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxSize(),
             ) { i ->
                 val page = pages.getOrNull(i)
-                when (page) {
-                    is PageSlice.Text -> {
-                        AndroidView(
-                            factory = { ctx -> PageView(ctx) },
-                            update = { v ->
-                                v.renderIfChanged(
-                                    key = listOf(page, title, bodyPaint, titlePaint, wPx, prefs.lineHeight, gapPx),
-                                    title = if (page.showTitle) title else "",
-                                    titlePaint = titlePaint,
-                                    body = page.content,
-                                    bodyPaint = bodyPaint,
-                                    width = wPx.toInt(),
-                                    spacingMult = prefs.lineHeight,
-                                    titleGapPx = gapPx,
-                                )
-                            },
-                            modifier = Modifier.fillMaxSize(),
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pageTurnEffect(
+                            pagerState = pager,
+                            page = i,
+                            pageMode = prefs.pageMode,
+                            bgColor = colors.bg,
                         )
-                    }
-                    is PageSlice.Image -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current)
-                                    .data(page.url.trim())
-                                    .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/122.0.0.0 Mobile Safari/537.36")
-                                    .addHeader("Referer", imageReferer(page.url))
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "插图",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onImageClick(page.url) }
+                ) {
+                    when (page) {
+                        is PageSlice.Text -> {
+                            AndroidView(
+                                factory = { ctx -> PageView(ctx) },
+                                update = { v ->
+                                    v.renderIfChanged(
+                                        key = listOf(page, title, bodyPaint, titlePaint, wPx, prefs.lineHeight, gapPx),
+                                        title = if (page.showTitle) title else "",
+                                        titlePaint = titlePaint,
+                                        body = page.content,
+                                        bodyPaint = bodyPaint,
+                                        width = wPx.toInt(),
+                                        spacingMult = prefs.lineHeight,
+                                        titleGapPx = gapPx,
+                                    )
+                                },
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
-                    }
-                    null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("下一章", color = colors.text.copy(alpha = 0.55f))
+                        is PageSlice.Image -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(page.url.trim())
+                                        .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/122.0.0.0 Mobile Safari/537.36")
+                                        .addHeader("Referer", imageReferer(page.url))
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "插图",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onImageClick(page.url) }
+                                )
+                            }
+                        }
+                        null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("下一章", color = colors.text.copy(alpha = 0.55f))
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 翻书动画修饰符：
+ * - PAGE_MODE_SLIDE (1): 原生左右平推
+ * - PAGE_MODE_MANGA (2): 日漫翻书（配合 reverseLayout = true 从右向左翻，带书脊阴影与轻微纸张景深）
+ * - PAGE_MODE_CURL (3): 仿真翻书（3D 书脊翻折 + 下层投射阴影）
+ */
+fun Modifier.pageTurnEffect(
+    pagerState: PagerState,
+    page: Int,
+    pageMode: Int,
+    bgColor: Color,
+): Modifier = when (pageMode) {
+    PAGE_MODE_CURL -> {
+        val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+        this
+            .zIndex(if (pageOffset >= 0f) 1f - pageOffset.coerceIn(0f, 1f) else 0f)
+            .background(bgColor)
+            .graphicsLayer {
+                when {
+                    pageOffset < -1f || pageOffset > 1f -> {
+                        alpha = 0f
+                    }
+                    pageOffset >= 0f -> {
+                        // 上层正在向左翻起的书页
+                        translationX = pageOffset * size.width
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                        cameraDistance = 12f * density
+                        rotationY = -pageOffset * 105f
+                        alpha = (1f - ((pageOffset - 0.72f) / 0.28f).coerceIn(0f, 1f))
+                    }
+                    else -> {
+                        // 下层即将显露的书页：固定在原位
+                        translationX = pageOffset * size.width
+                    }
+                }
+            }
+            .drawWithContent {
+                drawContent()
+                if (pageOffset in 0.001f..1f) {
+                    // 翻起页的折痕高光与背光微暗
+                    drawRect(color = Color.Black.copy(alpha = 0.14f * pageOffset))
+                    val edgeWidth = (size.width * 0.08f).coerceAtLeast(16f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f * pageOffset)),
+                            startX = (size.width - edgeWidth).coerceAtLeast(0f),
+                            endX = size.width,
+                        ),
+                        topLeft = Offset((size.width - edgeWidth).coerceAtLeast(0f), 0f),
+                        size = Size(edgeWidth, size.height),
+                    )
+                } else if (pageOffset in -1f..-0.001f) {
+                    // 上层翻起页投射到下层书页的动态阴影
+                    val progress = (-pageOffset).coerceIn(0f, 1f)
+                    drawRect(color = Color.Black.copy(alpha = 0.18f * progress))
+                    val shadowStart = (size.width * (1f - progress) * 0.65f).coerceIn(0f, size.width)
+                    val shadowWidth = (size.width * 0.25f).coerceAtLeast(24f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.28f * progress),
+                                Color.Transparent,
+                            ),
+                            startX = shadowStart,
+                            endX = (shadowStart + shadowWidth).coerceAtMost(size.width),
+                        ),
+                        topLeft = Offset(shadowStart, 0f),
+                        size = Size((shadowWidth).coerceAtMost(size.width - shadowStart), size.height),
+                    )
+                }
+            }
+    }
+
+    PAGE_MODE_MANGA -> {
+        val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+        this
+            .graphicsLayer {
+                if (pageOffset in 0f..1f) {
+                    val scale = 1f - 0.035f * pageOffset
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 1f - 0.12f * pageOffset
+                }
+            }
+            .drawWithContent {
+                drawContent()
+                if (pageOffset in 0.001f..1f) {
+                    // 日漫右翻书脊微阴影（右侧装订线）
+                    val spineW = (size.width * 0.06f).coerceAtLeast(12f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.20f * pageOffset)),
+                            startX = (size.width - spineW).coerceAtLeast(0f),
+                            endX = size.width,
+                        ),
+                        topLeft = Offset((size.width - spineW).coerceAtLeast(0f), 0f),
+                        size = Size(spineW, size.height),
+                    )
+                }
+            }
+    }
+
+    else -> this
+}
+
+/**
+ * 翻页方式多选项（支持 4 种以上模式自适应换行，避免窄弹窗溢出）
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun <T> PageTurnModeGrid(
+    items: List<Pair<T, String>>,
+    selectedItem: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    FlowRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        maxItemsInEachRow = 4,
+    ) {
+        items.forEach { (key, label) ->
+            val isSelected = selectedItem == key
+            val pillBg = when {
+                !isSelected -> Color.Transparent
+                isMiuix -> MaterialTheme.colorScheme.surface
+                else -> MaterialTheme.colorScheme.primary
+            }
+            val textColor = when {
+                isSelected && isMiuix -> MaterialTheme.colorScheme.primary
+                isSelected -> MaterialTheme.colorScheme.onPrimary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(
+                        if (isSelected && isMiuix) {
+                            Modifier.shadow(1.5.dp, RoundedCornerShape(12.dp))
+                        } else Modifier
+                    )
+                    .background(pillBg)
+                    .clickable { onSelect(key) }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = textColor,
+                    maxLines = 1,
+                )
             }
         }
     }
