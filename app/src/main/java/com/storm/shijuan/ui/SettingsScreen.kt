@@ -1514,6 +1514,7 @@ fun UpdateDialog(
     val scope = rememberCoroutineScope()
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadStatus by remember { mutableStateOf("安装包下载中…") }
     var downloadedFile by remember { mutableStateOf<File?>(null) }
     var downloadError by remember { mutableStateOf("") }
 
@@ -1587,7 +1588,7 @@ fun UpdateDialog(
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("安装包下载中…", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                        Text(downloadStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                         Text("${(downloadProgress * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -1616,9 +1617,15 @@ fun UpdateDialog(
                 Button(
                     onClick = {
                         downloading = true
+                        downloadProgress = 0f
+                        downloadStatus = "正在测速选择加速节点…"
                         downloadError = ""
                         scope.launch {
-                            UpdateManager.downloadApk(ctx, info.downloadUrl) { bytes, total ->
+                            UpdateManager.downloadApk(
+                                ctx = ctx,
+                                url = info.downloadUrl,
+                                onStatus = { downloadStatus = it },
+                            ) { bytes, total ->
                                 if (total > 0) downloadProgress = (bytes.toFloat() / total).coerceIn(0f, 1f)
                             }.fold(
                                 onSuccess = { file ->

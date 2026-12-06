@@ -182,4 +182,26 @@ class BugfixVerificationTest {
             urls,
         )
     }
+
+    @Test
+    fun `update manager builds proxy candidates and labels`() {
+        val raw = "https://github.com/stormsnow2233/slim/releases/download/v4.02/Shijuan-v4.02.apk"
+        val candidates = com.storm.shijuan.data.UpdateManager.buildDownloadCandidates(raw)
+        assertTrue(candidates.size > 2)
+        assertTrue(candidates.first().startsWith("https://"))
+        assertTrue(candidates.first().endsWith(raw))
+        assertEquals(raw, candidates.last())
+
+        assertEquals(
+            "edgeone.gh-proxy.org",
+            com.storm.shijuan.data.UpdateManager.extractProxyLabel("https://edgeone.gh-proxy.org/$raw"),
+        )
+        assertEquals(
+            "GitHub 直连",
+            com.storm.shijuan.data.UpdateManager.extractProxyLabel(raw),
+        )
+
+        val nonGithub = "https://example.com/app.apk"
+        assertEquals(listOf(nonGithub), com.storm.shijuan.data.UpdateManager.buildDownloadCandidates(nonGithub))
+    }
 }
