@@ -104,7 +104,7 @@ fun ReaderScreen(
 
     // 章内分页状态
     var pageCount by remember { mutableIntStateOf(0) }
-    var pagerState by remember { mutableStateOf<PagerState?>(null) }
+    var pagerState by remember { mutableStateOf<ReaderPagerHandle?>(null) }
     var pageContents by remember(currentBook.url, index) { mutableStateOf<List<String>>(emptyList()) }
     var currentPage by remember { mutableIntStateOf(targetPageForChapter) }
     var sliderPage by remember { mutableStateOf<Int?>(null) }
@@ -649,6 +649,7 @@ fun ReaderScreen(
                                 onNextChapter = { switchChapter(index + 1) },
                                 onImageClick = { previewImageUrl = it },
                                 onPagesContent = { pageContents = it },
+                                onCenterTap = { showBar = !showBar },
                             )
                         }
                         Text(

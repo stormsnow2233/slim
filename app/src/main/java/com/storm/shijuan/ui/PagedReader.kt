@@ -265,11 +265,12 @@ fun PagedChapter(
     modifier: Modifier = Modifier,
     initialPage: Int = 0,
     hasNextChapter: Boolean,
-    onPagerReady: (PagerState, Int) -> Unit,
+    onPagerReady: (ReaderPagerHandle, Int) -> Unit,
     onPageChanged: (Int) -> Unit,
     onNextChapter: () -> Unit,
     onImageClick: (String) -> Unit = {},
     onPagesContent: (List<String>) -> Unit = {},
+    onCenterTap: () -> Unit = {},
 ) {
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
@@ -349,15 +350,79 @@ fun PagedChapter(
         }
 
         val einkMode = LocalEinkMode.current
+        val isCurlMode = prefs.pageMode == PAGE_MODE_CURL && !einkMode
         val isMangaRtl = prefs.pageMode == PAGE_MODE_MANGA
-        key(wPx, hPx, bodyText, title, isMangaRtl) {
+
+        if (isCurlMode) {
+            val reportPage = rememberUpdatedState(onPageChanged)
+            val nextChapter = rememberUpdatedState(onNextChapter)
+            val centerTap = rememberUpdatedState(onCenterTap)
+            key(wPx, hPx, bodyText, title, colors.bg, colors.text, prefs.fontSize, prefs.lineHeight) {
+                val curlView = remember(context) { BookCurlView(context) }
+                LaunchedEffect(curlView, pages.size, hasNextChapter) {
+                    curlView.jumpToPage(initialPage.coerceIn(0, pages.lastIndex))
+                    onPagerReady(curlView.pagerHandle, pages.size)
+                    onPagesContent(pages.map { if (it is PageSlice.Text) it.content else "" })
+                }
+                AndroidView(
+                    factory = {
+                        curlView.apply {
+                            totalPages = pages.size
+                            hasNextChapterPlaceholder = hasNextChapter
+                            bgColorInt = colors.bg.toArgb()
+                            this.onPageSettled = { page -> reportPage.value(page.coerceIn(0, pages.lastIndex)) }
+                            this.onNextChapterRequested = { nextChapter.value() }
+                            this.onCenterTap = { centerTap.value() }
+                            pageBitmapProvider = { pageIndex, w, h ->
+                                renderPageSliceToBitmap(
+                                    slice = pages.getOrNull(pageIndex),
+                                    title = title,
+                                    titlePaint = titlePaint,
+                                    bodyPaint = bodyPaint,
+                                    spacingMult = prefs.lineHeight,
+                                    titleGapPx = gapPx,
+                                    bgColorInt = colors.bg.toArgb(),
+                                    textColorInt = colors.text.toArgb(),
+                                    width = w,
+                                    height = h,
+                                )
+                            }
+                            jumpToPage(initialPage.coerceIn(0, pages.lastIndex))
+                        }
+                    },
+                    update = { v ->
+                        v.totalPages = pages.size
+                        v.hasNextChapterPlaceholder = hasNextChapter
+                        v.bgColorInt = colors.bg.toArgb()
+                        v.onPageSettled = { page -> reportPage.value(page.coerceIn(0, pages.lastIndex)) }
+                        v.onNextChapterRequested = { nextChapter.value() }
+                        v.onCenterTap = { centerTap.value() }
+                        v.pageBitmapProvider = { pageIndex, w, h ->
+                            renderPageSliceToBitmap(
+                                slice = pages.getOrNull(pageIndex),
+                                title = title,
+                                titlePaint = titlePaint,
+                                bodyPaint = bodyPaint,
+                                spacingMult = prefs.lineHeight,
+                                titleGapPx = gapPx,
+                                bgColorInt = colors.bg.toArgb(),
+                                textColorInt = colors.text.toArgb(),
+                                width = w,
+                                height = h,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else key(wPx, hPx, bodyText, title, isMangaRtl) {
             val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, pages.lastIndex)) {
                 pages.size + if (hasNextChapter) 1 else 0
             }
             val reportPage = rememberUpdatedState(onPageChanged)
             val nextChapter = rememberUpdatedState(onNextChapter)
             LaunchedEffect(pager, pages.size, hasNextChapter) {
-                onPagerReady(pager, pages.size)
+                onPagerReady(PagerStateHandle(pager), pages.size)
                 onPagesContent(pages.map { if (it is PageSlice.Text) it.content else "" })
                 snapshotFlow { pager.settledPage }.collect { page ->
                     if (hasNextChapter && page == pages.size) {
@@ -465,15 +530,11 @@ fun Modifier.pageTurnEffect(
                         alpha = 0f
                     }
                     pageOffset >= 0f -> {
-                        // 上层正在向左翻起的书页
-                        translationX = pageOffset * size.width
-                        transformOrigin = TransformOrigin(0f, 0.5f)
-                        cameraDistance = 12f * density
-                        rotationY = -pageOffset * 105f
-                        alpha = (1f - ((pageOffset - 0.72f) / 0.28f).coerceIn(0f, 1f))
+                        // 上层书页向左滑出揭开下层书页
+                        translationX = 0f
                     }
                     else -> {
-                        // 下层即将显露的书页：固定在原位
+                        // 下层书页固定在原位等待揭开
                         translationX = pageOffset * size.width
                     }
                 }
@@ -481,12 +542,11 @@ fun Modifier.pageTurnEffect(
             .drawWithContent {
                 drawContent()
                 if (pageOffset in 0.001f..1f) {
-                    // 翻起页的折痕高光与背光微暗
-                    drawRect(color = Color.Black.copy(alpha = 0.14f * pageOffset))
-                    val edgeWidth = (size.width * 0.08f).coerceAtLeast(16f)
+                    // 翻起页右侧边缘阴影
+                    val edgeWidth = (size.width * 0.05f).coerceAtLeast(12f)
                     drawRect(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f * pageOffset)),
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)),
                             startX = (size.width - edgeWidth).coerceAtLeast(0f),
                             endX = size.width,
                         ),
@@ -494,23 +554,9 @@ fun Modifier.pageTurnEffect(
                         size = Size(edgeWidth, size.height),
                     )
                 } else if (pageOffset in -1f..-0.001f) {
-                    // 上层翻起页投射到下层书页的动态阴影
+                    // 下层书页被遮挡时的柔和投影
                     val progress = (-pageOffset).coerceIn(0f, 1f)
-                    drawRect(color = Color.Black.copy(alpha = 0.18f * progress))
-                    val shadowStart = (size.width * (1f - progress) * 0.65f).coerceIn(0f, size.width)
-                    val shadowWidth = (size.width * 0.25f).coerceAtLeast(24f)
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.28f * progress),
-                                Color.Transparent,
-                            ),
-                            startX = shadowStart,
-                            endX = (shadowStart + shadowWidth).coerceAtMost(size.width),
-                        ),
-                        topLeft = Offset(shadowStart, 0f),
-                        size = Size((shadowWidth).coerceAtMost(size.width - shadowStart), size.height),
-                    )
+                    drawRect(color = Color.Black.copy(alpha = 0.25f * progress))
                 }
             }
     }
@@ -605,4 +651,64 @@ fun <T> PageTurnModeGrid(
             }
         }
     }
+}
+
+private fun renderPageSliceToBitmap(
+    slice: PageSlice?,
+    title: String,
+    titlePaint: TextPaint,
+    bodyPaint: TextPaint,
+    spacingMult: Float,
+    titleGapPx: Int,
+    bgColorInt: Int,
+    textColorInt: Int,
+    width: Int,
+    height: Int,
+): android.graphics.Bitmap? {
+    if (width <= 0 || height <= 0) return null
+    val bmp = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    canvas.drawColor(bgColorInt)
+    when (slice) {
+        is PageSlice.Text -> {
+            val titleLayout = if (!slice.showTitle || title.isBlank()) null else runCatching {
+                StaticLayout.Builder.obtain(title, 0, title.length, titlePaint, width)
+                    .setIncludePad(false)
+                    .build()
+            }.getOrNull()
+            val titleBlock = (titleLayout?.height ?: 0) + if (titleLayout != null) titleGapPx else 0
+            val bodyLayout = runCatching {
+                StaticLayout.Builder.obtain(slice.content, 0, slice.content.length, bodyPaint, width)
+                    .setLineSpacing(0f, spacingMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY)
+                    .setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+            }.getOrNull()
+            canvas.save()
+            titleLayout?.draw(canvas)
+            canvas.translate(0f, titleBlock.toFloat())
+            bodyLayout?.draw(canvas)
+            canvas.restore()
+        }
+        is PageSlice.Image -> {
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = textColorInt
+                alpha = 140
+                textSize = bodyPaint.textSize * 0.9f
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+            canvas.drawText("[插图]", width * 0.5f, height * 0.5f, p)
+        }
+        null -> {
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = textColorInt
+                alpha = 140
+                textSize = bodyPaint.textSize
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+            canvas.drawText("下一章", width * 0.5f, height * 0.5f, p)
+        }
+    }
+    return bmp
 }
