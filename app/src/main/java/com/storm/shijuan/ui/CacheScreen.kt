@@ -65,6 +65,8 @@ fun CacheScreen(
     var fetchingCatalog by remember { mutableStateOf(false) }
     var catalogError by remember { mutableStateOf("") }
     var downloadingId by remember { mutableStateOf<String?>(null) }
+    var downloadBytes by remember { mutableStateOf(0L) }
+    var downloadTotal by remember { mutableStateOf(-1L) }
 
     val assetPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -119,6 +121,9 @@ fun CacheScreen(
             }
         }
 
+        val ttsEnabled = store.isTtsExperimentalEnabled
+        if (tab == 2 && !ttsEnabled) tab = 0
+
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -126,7 +131,9 @@ fun CacheScreen(
         ) {
             FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("漫画 ${comics.size}", fontSize = 12.sp) })
             FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("小说 ${novels.size}", fontSize = 12.sp) })
-            FilterChip(selected = tab == 2, onClick = { tab = 2 }, label = { Text("资源管理", fontSize = 12.sp) })
+            if (ttsEnabled) {
+                FilterChip(selected = tab == 2, onClick = { tab = 2 }, label = { Text("资源管理", fontSize = 12.sp) })
+            }
             Spacer(Modifier.weight(1f))
             if (scanning) {
                 CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
@@ -229,6 +236,27 @@ fun CacheScreen(
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text("下载完怎么用？", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "拾卷听书调用的是手机「系统 TTS 引擎」。下载完 .tar.bz2 音色包后：\n" +
+                                            "1. 点击下方文件右侧「导出」保存到 Download/ShijuanTTS（或点「分享」发给 SherpaTTS / MultiTTS）；\n" +
+                                            "2. 在 SherpaTTS / MultiTTS 等本地语音引擎中导入该音色包；\n" +
+                                            "3. 点击「系统 TTS 设置」将其设为默认语音引擎，回到拾卷即可生效。",
+                                        fontSize = 11.sp,
+                                        lineHeight = 16.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -255,6 +283,31 @@ fun CacheScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
+                                        if (!TtsAssetManager.openSystemTtsSettings(ctx)) {
+                                            Toast.makeText(ctx, "请前往系统设置 → 无障碍 → 文字转语音设置", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Text("系统 TTS 设置", fontSize = 12.sp)
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { assetPicker.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Icon(Icons.Rounded.FileOpen, null, Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("本地导入", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
                                         runCatching {
                                             ctx.startActivity(
                                                 Intent(Intent.ACTION_VIEW, Uri.parse(TtsAssetManager.DEFAULT_PAGES_URL))
@@ -266,15 +319,6 @@ fun CacheScreen(
                                 ) {
                                     Text("网页下载 .so", fontSize = 12.sp)
                                 }
-                            }
-                            OutlinedButton(
-                                onClick = { assetPicker.launch(arrayOf("*/*")) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Icon(Icons.Rounded.FileOpen, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("从本地导入音色包 / .so 库文件", fontSize = 12.sp)
                             }
                             if (catalogError.isNotBlank()) {
                                 Text(catalogError, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
@@ -302,6 +346,32 @@ fun CacheScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(file.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(fmtBytes(file.length()), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val res = withContext(Dispatchers.IO) {
+                                                TtsAssetManager.exportToDownloads(ctx, file)
+                                            }
+                                            res.onSuccess { path ->
+                                                Toast.makeText(ctx, "已导出到：$path", Toast.LENGTH_LONG).show()
+                                            }.onFailure { e ->
+                                                Toast.makeText(ctx, "导出失败：${e.message}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Text("导出", fontSize = 12.sp)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        runCatching { TtsAssetManager.shareAsset(ctx, file) }
+                                            .onFailure { Toast.makeText(ctx, "分享失败：${it.message}", Toast.LENGTH_SHORT).show() }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Text("分享", fontSize = 12.sp)
                                 }
                                 IconButton(
                                     onClick = {
@@ -332,42 +402,79 @@ fun CacheScreen(
                             val exists = localAssets.any { it.name == item.fileName }
                             val isBusy = downloadingId == item.id
                             Card(shape = RoundedCornerShape(12.dp)) {
-                                Row(
+                                Column(
                                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("${item.name} [${item.badge}]", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                        Text("${item.desc} · ${item.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    TextButton(
-                                        onClick = {
-                                            if (downloadingId != null) return@TextButton
-                                            downloadingId = item.id
-                                            scope.launch {
-                                                val res = withContext(Dispatchers.IO) {
-                                                    TtsAssetManager.downloadAsset(ctx, item)
-                                                }
-                                                downloadingId = null
-                                                res.onSuccess { f ->
-                                                    localAssets = TtsAssetManager.listAssets(ctx)
-                                                    Toast.makeText(ctx, "已下载：${f.name}", Toast.LENGTH_SHORT).show()
-                                                }.onFailure { e ->
-                                                    Toast.makeText(ctx, "下载失败：${e.message}", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        },
-                                        enabled = downloadingId == null,
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(
-                                            when {
-                                                isBusy -> "下载中…"
-                                                exists -> "重新下载"
-                                                else -> "下载"
+                                        Column(Modifier.weight(1f)) {
+                                            Text("${item.name} [${item.badge}]", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                            Text("${item.desc} · ${item.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        TextButton(
+                                            onClick = {
+                                                if (downloadingId != null) return@TextButton
+                                                downloadingId = item.id
+                                                downloadBytes = 0L
+                                                downloadTotal = -1L
+                                                scope.launch {
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        TtsAssetManager.downloadAsset(ctx, item) { dl, total ->
+                                                            scope.launch {
+                                                                downloadBytes = dl
+                                                                downloadTotal = total
+                                                            }
+                                                        }
+                                                    }
+                                                    downloadingId = null
+                                                    res.onSuccess { f ->
+                                                        localAssets = TtsAssetManager.listAssets(ctx)
+                                                        Toast.makeText(ctx, "已下载：${f.name}", Toast.LENGTH_SHORT).show()
+                                                    }.onFailure { e ->
+                                                        Toast.makeText(ctx, "下载失败：${e.message}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
                                             },
-                                            fontSize = 12.sp,
-                                        )
+                                            enabled = downloadingId == null,
+                                        ) {
+                                            Text(
+                                                when {
+                                                    isBusy -> if (downloadTotal > 0) "${(downloadBytes * 100 / downloadTotal).toInt()}%" else "下载中…"
+                                                    exists -> "重新下载"
+                                                    else -> "下载"
+                                                },
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    }
+                                    if (isBusy) {
+                                        Spacer(Modifier.height(6.dp))
+                                        if (downloadTotal > 0) {
+                                            val frac = (downloadBytes.toFloat() / downloadTotal.toFloat()).coerceIn(0f, 1f)
+                                            AdaptiveLinearProgressIndicator(
+                                                progress = { frac },
+                                                modifier = Modifier.fillMaxWidth().height(5.dp),
+                                            )
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                "${fmtBytes(downloadBytes)} / ${fmtBytes(downloadTotal)} · ${(frac * 100).toInt()}%",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                modifier = Modifier.fillMaxWidth().height(5.dp),
+                                            )
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                "已下载 ${fmtBytes(downloadBytes)}…",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -348,6 +348,7 @@ fun PagedChapter(
             )
         }
 
+        val einkMode = LocalEinkMode.current
         val isMangaRtl = prefs.pageMode == PAGE_MODE_MANGA
         key(wPx, hPx, bodyText, title, isMangaRtl) {
             val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, pages.lastIndex)) {
@@ -379,11 +380,14 @@ fun PagedChapter(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pageTurnEffect(
-                            pagerState = pager,
-                            page = i,
-                            pageMode = prefs.pageMode,
-                            bgColor = colors.bg,
+                        .then(
+                            if (einkMode) Modifier
+                            else Modifier.pageTurnEffect(
+                                pagerState = pager,
+                                page = i,
+                                pageMode = prefs.pageMode,
+                                bgColor = colors.bg,
+                            )
                         )
                 ) {
                     when (page) {
@@ -417,7 +421,7 @@ fun PagedChapter(
                                         .data(page.url.trim())
                                         .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/122.0.0.0 Mobile Safari/537.36")
                                         .addHeader("Referer", imageReferer(page.url))
-                                        .crossfade(true)
+                                        .crossfade(!einkMode)
                                         .build(),
                                     contentDescription = "插图",
                                     contentScale = ContentScale.Fit,

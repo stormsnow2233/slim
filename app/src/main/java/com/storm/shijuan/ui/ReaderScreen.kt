@@ -115,7 +115,12 @@ fun ReaderScreen(
     var ttsAutoContinue by remember { mutableStateOf(false) }
 
     val einkMode = LocalEinkMode.current
-    val theme = if (einkMode) EinkReaderTheme else ReaderThemes.getOrElse(prefs.themeIndex) { ReaderThemes[0] }
+    val einkDark = LocalEinkDark.current
+    val theme = if (einkMode) {
+        if (einkDark) EinkDarkReaderTheme else EinkReaderTheme
+    } else {
+        ReaderThemes.getOrElse(prefs.themeIndex) { ReaderThemes[0] }
+    }
     val ctx = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -686,8 +691,8 @@ fun ReaderScreen(
         // ── 顶部栏 ──
         AnimatedVisibility(
             visible = showBar,
-            enter = fadeIn() + slideInVertically { -it },
-            exit = fadeOut() + slideOutVertically { -it },
+            enter = if (einkMode) androidx.compose.animation.EnterTransition.None else fadeIn() + slideInVertically { -it },
+            exit = if (einkMode) androidx.compose.animation.ExitTransition.None else fadeOut() + slideOutVertically { -it },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             Row(
@@ -722,8 +727,8 @@ fun ReaderScreen(
         // ── 底部栏 ──
         AnimatedVisibility(
             visible = showBar,
-            enter = fadeIn() + slideInVertically { it },
-            exit = fadeOut() + slideOutVertically { it },
+            enter = if (einkMode) androidx.compose.animation.EnterTransition.None else fadeIn() + slideInVertically { it },
+            exit = if (einkMode) androidx.compose.animation.ExitTransition.None else fadeOut() + slideOutVertically { it },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             Column(

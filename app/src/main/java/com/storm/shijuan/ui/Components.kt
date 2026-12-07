@@ -16,12 +16,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import com.storm.shijuan.data.Offline
 
 /** 根据应用风格呈现通用对话框，内容与关闭行为由调用方控制。 */
 @Composable
@@ -47,17 +51,21 @@ fun AdaptiveDialog(
             show = show,
             onDismissRequest = onDismissRequest,
         ) {
-            title()
-            Spacer(Modifier.height(18.dp))
-            text()
-            Spacer(Modifier.height(20.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalContentColor provides MaterialTheme.colorScheme.onSurface,
             ) {
-                dismissButton()
-                confirmButton()
+                title()
+                Spacer(Modifier.height(18.dp))
+                text()
+                Spacer(Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    dismissButton()
+                    confirmButton()
+                }
             }
         }
     }
@@ -91,8 +99,24 @@ fun BookCover(
             )
     ) {
         if (cover.isNotBlank()) {
+            val ctx = LocalContext.current
+            val online = Offline.isOnline(ctx)
+            val localFile = remember(cover) { CoverCache.existingFile(ctx, cover) }
+            val req = remember(cover, localFile, online) {
+                if (localFile != null) {
+                    ImageRequest.Builder(ctx)
+                        .data(localFile)
+                        .build()
+                } else {
+                    ImageRequest.Builder(ctx)
+                        .data(cover)
+                        .diskCacheKey(cover)
+                        .networkCachePolicy(if (online) CachePolicy.ENABLED else CachePolicy.DISABLED)
+                        .build()
+                }
+            }
             AsyncImage(
-                model = cover,
+                model = req,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 colorFilter = grayscaleFilter,
@@ -121,7 +145,9 @@ fun BookCover(
 /** 进度条（细） */
 @Composable
 fun ThinProgress(progress: Float, modifier: Modifier = Modifier) {
-    val p by animateFloatAsState(progress.coerceIn(0f, 1f), label = "p")
+    val einkMode = LocalEinkMode.current
+    val target = progress.coerceIn(0f, 1f)
+    val p by if (einkMode) androidx.compose.runtime.rememberUpdatedState(target) else animateFloatAsState(target, label = "p")
     Box(
         modifier = modifier
             .height(3.dp)

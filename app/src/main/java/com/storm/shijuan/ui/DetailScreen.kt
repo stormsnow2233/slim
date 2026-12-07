@@ -146,6 +146,7 @@ fun DetailScreen(
                                     author = currentBook.author.ifBlank { tocRes.getOrNull()?.author.orEmpty() },
                                 )
                                 store.rememberBook(currentBook)
+                                if (inShelf) CoverCache.ensureCached(ctx, currentBook.cover)
                                 full = currentBook
                                 success = true
                                 break
@@ -500,6 +501,12 @@ fun DetailScreen(
                         } else {
                             store.addToShelf(full)
                             inShelf = true
+                            val snapshot = full
+                            val tocSnapshot = toc
+                            scope.launch(Dispatchers.IO) {
+                                if (tocSnapshot.isNotEmpty()) store.saveToc(snapshot.url, tocSnapshot)
+                                CoverCache.ensureCached(ctx, snapshot.cover)
+                            }
                         }
                         onShelfChanged()
                     }) {

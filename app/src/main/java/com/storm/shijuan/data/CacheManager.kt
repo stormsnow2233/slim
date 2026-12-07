@@ -84,7 +84,8 @@ object CacheManager {
         return dirs.mapNotNull { dir ->
             val comic = ComicDownloader.comicOfDir(dir) ?: known[dir.name] ?: return@mapNotNull null
             runCatching { evaluate(dir, comic) }.getOrNull()
-        }.sortedByDescending { it.pages }
+        }.filter { it.cachedCount > 0 || it.pages > 0 || ComicDownloader.taskOf(it.comic) != null }
+            .sortedByDescending { it.pages }
     }
 
     private fun evaluate(dir: File, comic: Comic): ComicCacheEntry {
@@ -93,11 +94,20 @@ object CacheManager {
             ?.filter { it.isDirectory && it.name.startsWith("ch") }
             ?: emptyList()
 
-        // 没有 chapters.json 的老缓存：按目录名把话补出来，缺哪些话没法判断
-        val chapters = if (toc.isNotEmpty()) toc else chDirs
-            .mapNotNull { it.name.removePrefix("ch").toIntOrNull() }
-            .sorted()
-            .map { ComicChapter(name = "第 ${it + 1} 话", url = "", index = it, sourceId = comic.sourceId) }
+        // 没有 chapters.json 或此前只保存了部分章节时：把磁盘上已存在的 ch 目录也并入列表
+        val diskIndices = chDirs.mapNotNull { it.name.removePrefix("ch").toIntOrNull() }.sorted()
+        val chapters = if (toc.isNotEmpty()) {
+            val byIndex = LinkedHashMap<Int, ComicChapter>()
+            toc.forEach { byIndex[it.index] = it }
+            diskIndices.forEach { idx ->
+                if (!byIndex.containsKey(idx)) {
+                    byIndex[idx] = ComicChapter(name = "第 ${idx + 1} 话", url = "", index = idx, sourceId = comic.sourceId)
+                }
+            }
+            byIndex.values.sortedBy { it.index }
+        } else {
+            diskIndices.map { ComicChapter(name = "第 ${it + 1} 话", url = "", index = it, sourceId = comic.sourceId) }
+        }
 
         val complete = ArrayList<Int>()
         val partial = ArrayList<Int>()
@@ -148,7 +158,7 @@ object CacheManager {
             }
         }
 
-        val missing = chapters.indices.filter { it !in seen }
+        val missing = chapters.map { it.index }.filter { it !in seen }
         return ComicCacheEntry(
             key = dir.name,
             comic = comic,
@@ -180,8 +190,9 @@ object CacheManager {
 
     /** 补齐缺失的话：已下完的话有完成标记，会秒过，只补真的缺的 */
     fun repair(entry: ComicCacheEntry) {
-        if (entry.chapters.isEmpty()) return
-        ComicDownloader.start(entry.comic, entry.chapters, force = true)
+        val validChapters = entry.chapters.filter { it.url.isNotBlank() }
+        if (validChapters.isEmpty()) return
+        ComicDownloader.start(entry.comic, validChapters, force = true)
     }
 
     fun deleteComic(entry: ComicCacheEntry) {

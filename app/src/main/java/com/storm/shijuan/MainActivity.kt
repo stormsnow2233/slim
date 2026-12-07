@@ -65,12 +65,14 @@ class MainActivity : ComponentActivity() {
             }
             val isLiquidGlass = store.isLiquidGlassEnabled
             val isEinkMode = store.isEinkModeEnabled
+            val isEinkDark = store.isEinkDarkBackground
             ShijuanTheme(
                 style = style,
                 dark = dark,
                 customSeedColor = customSeedColor,
                 isLiquidGlass = isLiquidGlass,
                 isEinkMode = isEinkMode,
+                isEinkDark = isEinkDark,
             ) {
                 LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
                     ShijuanApp(store)
@@ -159,20 +161,14 @@ fun ShijuanApp(store: Store) {
     val comicShelf = remember(store.comicTick) { store.comicShelf() }
     val comicRecords = remember(store.comicTick) { store.comicRecords() }
 
-    // 离线：书架上只留本地有正文缓存的，最近读的也一样；JM 漫画永不在书架显示
-    val shelfShown = remember(online, shelf) {
-        if (online) shelf else shelf.filter { store.cachedChaptersOf(it.book) > 0 }
+    // 离线也保留全部书架与最近阅读条目（JM 漫画永不在书架显示）
+    val shelfShown = remember(shelf) { shelf }
+    val recordsShown = remember(records) { records }
+    val comicShelfShown = remember(comicShelf) {
+        comicShelf.filter { it.sourceId != "jm" }
     }
-    val recordsShown = remember(online, records) {
-        if (online) records else records.filter { store.cachedChaptersOf(it.book) > 0 }
-    }
-    val comicShelfShown = remember(online, comicShelf) {
-        val list = comicShelf.filter { it.sourceId != "jm" }
-        if (online) list else list.filter { ComicDownloader.cachedChapters(it).isNotEmpty() }
-    }
-    val comicRecordsShown = remember(online, comicRecords) {
-        val list = comicRecords.filter { it.comic.sourceId != "jm" }
-        if (online) list else list.filter { ComicDownloader.cachedChapters(it.comic).isNotEmpty() }
+    val comicRecordsShown = remember(comicRecords) {
+        comicRecords.filter { it.comic.sourceId != "jm" }
     }
 
     val refreshShelf = {

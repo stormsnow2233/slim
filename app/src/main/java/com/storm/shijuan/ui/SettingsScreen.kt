@@ -579,12 +579,53 @@ fun ExperimentalSettingsScreen(
                 )
                 MiuixDivider(hasIcon = true)
                 MiuixSwitchPreference(
-                    title = "电子书模式 (E-Ink)",
-                    subtitle = "黑白高对比界面，减少动画并关闭液态玻璃以降低功耗",
+                    title = "电子书模式 (Kindle 墨水屏)",
+                    subtitle = "Kindle 极简黑白墨水屏样式，完全关闭动画并降低亮度以极致省电",
                     icon = Icons.Rounded.MenuBook,
                     checked = store.isEinkModeEnabled,
                     onCheckedChange = { store.saveEinkModeEnabled(it) },
                 )
+                if (store.isEinkModeEnabled) {
+                    MiuixDivider(hasIcon = true)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 52.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "屏幕类型",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            if (store.einkScreenType == "oled") "OLED：纯黑背景 + 降低亮度，像素级极致省电"
+                            else "LCD：墨水屏高对比 + 降低亮度",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        MiuixSegmentedPicker(
+                            items = listOf("oled" to "OLED", "lcd" to "LCD"),
+                            selectedItem = store.einkScreenType,
+                            onSelect = { store.saveEinkScreenType(it) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (store.einkScreenType == "lcd") {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "LCD 背景颜色",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            MiuixSegmentedPicker(
+                                items = listOf(false to "白色背景", true to "黑色背景"),
+                                selectedItem = store.einkLcdDark,
+                                onSelect = { store.saveEinkLcdDark(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
             }
 
             MiuixSectionHeader("AI 听书")
@@ -900,13 +941,26 @@ fun TtsSettingsScreen(store: Store, onBack: () -> Unit) {
 
             MiuixSectionHeader("本地语音引擎说明")
             MiuixCardGroup {
-                Text(
-                    "语音合成直接调用手机本地 TTS 引擎。若系统仅有一个默认音色，听书时会自动微调音高区分旁白/男声/女声；安装 MultiTTS 等多音色本地语音引擎可自动匹配不同的男女声。离线音色包与 .so 增值资源请在「缓存管理 → 资源管理」中下载或导入。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                    lineHeight = 19.sp,
-                )
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "语音合成直接调用手机系统默认 TTS 引擎。若系统仅有一个默认音色，听书时会自动微调音高区分旁白/男声/女声；安装 SherpaTTS / MultiTTS 等多音色本地语音引擎并设为系统默认后，即可自动匹配不同男女声。\n" +
+                            "在「缓存管理 → 资源管理」下载的 .tar.bz2 离线音色包，可点击「导出 / 分享」导入到 SherpaTTS 或 MultiTTS 中使用。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 19.sp,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            if (!com.storm.shijuan.data.TtsAssetManager.openSystemTtsSettings(ctx)) {
+                                Toast.makeText(ctx, "请前往系统设置 → 无障碍 → 文字转语音设置", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("打开系统 TTS 引擎设置", fontSize = 13.sp)
+                    }
+                }
             }
 
             Button(
@@ -1573,7 +1627,8 @@ fun UpdateDialog(
                     Text(
                         "发现新版本 ${info.tagName}",
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (info.title.isNotBlank() && info.title != info.tagName) {
                         Text(
@@ -1627,7 +1682,12 @@ fun UpdateDialog(
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(downloadStatus, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                        Text("${(downloadProgress * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${(downloadProgress * 100).toInt()}%",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
 

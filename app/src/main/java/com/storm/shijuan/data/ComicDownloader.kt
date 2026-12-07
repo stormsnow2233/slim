@@ -229,6 +229,7 @@ object ComicDownloader {
     fun startLatestIfMissing(comic: Comic, chapters: List<ComicChapter>): Boolean {
         val latest = chapters.lastOrNull() ?: return false
         if (isChapterComplete(comic, latest.index)) return false
+        saveChapters(comic, chapters)
         start(comic, listOf(latest), force = true)
         return true
     }
@@ -306,11 +307,22 @@ object ComicDownloader {
      * 章节表跟着缓存一起存本地。
      * 断网的时候开详情页，联网拉不到目录，就用这份，照样能进阅读器看已缓存的那些话。
      */
-    private fun saveChapters(comic: Comic, chapters: List<ComicChapter>) {
+    fun saveChapters(comic: Comic, chapters: List<ComicChapter>) {
         runCatching {
             val dir = dirOf(comic).apply { mkdirs() }
+            val existing = localChapters(comic)
+            val merged = LinkedHashMap<Int, ComicChapter>()
+            existing.forEach { merged[it.index] = it }
+            chapters.forEach { ch ->
+                val prev = merged[ch.index]
+                merged[ch.index] = if (ch.url.isBlank() && prev != null && prev.url.isNotBlank()) {
+                    prev.copy(name = ch.name.ifBlank { prev.name })
+                } else {
+                    ch
+                }
+            }
             val arr = JSONArray()
-            chapters.forEach { c ->
+            merged.values.sortedBy { it.index }.forEach { c ->
                 arr.put(
                     JSONObject().apply {
                         put("n", c.name); put("u", c.url); put("i", c.index)

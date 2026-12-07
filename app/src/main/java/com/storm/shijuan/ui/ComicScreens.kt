@@ -118,18 +118,14 @@ fun ComicScreen(
     val scope = rememberCoroutineScope()
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
 
-    val records = remember(tick, store.comicTick, offline) {
-        val all = store.comicRecords().filter { it.comic.sourceId != "jm" }
-        // 离线时「继续看」只留本地有图的，点进去别白屏
-        if (offline) all.filter { ComicDownloader.cachedChapters(it.comic).isNotEmpty() } else all
+    val records = remember(tick, store.comicTick) {
+        store.comicRecords().filter { it.comic.sourceId != "jm" }
     }
 
     // 顶部三个入口：探索 / 书架 / 缓存
     var shelfTick by remember { mutableStateOf(0) }
-    val shelfList = remember(tab, shelfTick, store.comicTick, offline) {
-        val all = store.comicShelf().filter { it.sourceId != "jm" }
-        // 离线只留本地有图的：缓存过至少一话的才算
-        if (offline) all.filter { ComicDownloader.cachedChapters(it).isNotEmpty() } else all
+    val shelfList = remember(tab, shelfTick, store.comicTick) {
+        store.comicShelf().filter { it.sourceId != "jm" }
     }
     val dlTasks = ComicDownloader.tasks
     // 首次进入优先渲染本地缓存榜单（0 秒出内容），后台静默刷新
@@ -241,8 +237,10 @@ fun ComicScreen(
                     if (got != null && got.isNotEmpty()) {
                         withContext(Dispatchers.Main) {
                             val updated = h.copy(list = got)
-                            hits = hits.map { if (it.sourceId == updated.sourceId) updated else it }
-                            list = ComicRepo.merge(hits, query)
+                            val nextHits = hits.map { if (it.sourceId == updated.sourceId) updated else it }
+                            hits = nextHits
+                            list = ComicRepo.merge(nextHits, query)
+                            if (query.isBlank()) store.saveComicHits(nextHits)
                         }
                     }
                 }
@@ -790,6 +788,7 @@ fun ComicDetailScreen(
     var selectedChapters by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var orderAscending by remember(comic.url) { mutableStateOf(true) }
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(comic.url, tick) {
         loading = true
@@ -819,6 +818,12 @@ fun ComicDetailScreen(
             store.updateComicMetadata(d)
             if (c.isNotEmpty()) {
                 chapters = c
+                if (store.inComicShelf(d)) {
+                    withContext(Dispatchers.IO) {
+                        ComicDownloader.saveChapters(d, c)
+                        CoverCache.ensureCached(ctx, d.cover)
+                    }
+                }
                 error = ""
                 offlineNote = if (switched) {
                     "原源「${comic.sourceName.ifBlank { comic.sourceId }}」暂无目录，已自动切换至「${d.sourceName}」"
@@ -941,8 +946,19 @@ fun ComicDetailScreen(
                             if (full.sourceId != "jm") {
                                 OutlinedButton(
                                     onClick = {
-                                        if (inShelf) store.removeComicFromShelf(full)
-                                        else store.addComicToShelf(full)
+                                        if (inShelf) {
+                                            store.removeComicFromShelf(full)
+                                        } else {
+                                            store.addComicToShelf(full)
+                                            val snapshot = full
+                                            val chSnapshot = chapters
+                                            scope.launch(Dispatchers.IO) {
+                                                if (chSnapshot.isNotEmpty()) {
+                                                    ComicDownloader.saveChapters(snapshot, chSnapshot)
+                                                }
+                                                CoverCache.ensureCached(ctx, snapshot.cover)
+                                            }
+                                        }
                                         shelfTick++
                                         onShelfChanged()
                                     },
@@ -1464,11 +1480,14 @@ fun ComicReaderScreen(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .pageTurnEffect(
-                                pagerState = pagerState,
-                                page = page,
-                                pageMode = animMode,
-                                bgColor = Color.Black,
+                            .then(
+                                if (einkMode) Modifier
+                                else Modifier.pageTurnEffect(
+                                    pagerState = pagerState,
+                                    page = page,
+                                    pageMode = animMode,
+                                    bgColor = Color.Black,
+                                )
                             )
                     ) {
                         ComicPage(
@@ -1535,7 +1554,12 @@ fun ComicReaderScreen(
             }
         }
 
-        AnimatedVisibility(visible = chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+        AnimatedVisibility(
+            visible = chrome,
+            enter = if (einkMode) androidx.compose.animation.EnterTransition.None else fadeIn(),
+            exit = if (einkMode) androidx.compose.animation.ExitTransition.None else fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1575,8 +1599,8 @@ fun ComicReaderScreen(
 
         AnimatedVisibility(
             visible = chrome,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = if (einkMode) androidx.compose.animation.EnterTransition.None else fadeIn(),
+            exit = if (einkMode) androidx.compose.animation.ExitTransition.None else fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             Column(

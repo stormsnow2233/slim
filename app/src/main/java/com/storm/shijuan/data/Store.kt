@@ -1008,7 +1008,7 @@ class Store(val context: Context) {
         Net.setCloudflarePreferredEnabled(enabled)
     }
 
-    // ── 实验性功能：电子书模式 (E-Ink 黑白低功耗、减少动画) ──
+    // ── 实验性功能：电子书模式（Kindle 墨水屏） ──
     var isEinkModeEnabled: Boolean by mutableStateOf(
         sp.getBoolean("eink_mode_enabled", false)
     )
@@ -1018,6 +1018,32 @@ class Store(val context: Context) {
         isEinkModeEnabled = enabled
         sp.edit().putBoolean("eink_mode_enabled", enabled).apply()
     }
+
+    /** "oled" 或 "lcd" */
+    var einkScreenType: String by mutableStateOf(
+        sp.getString("eink_screen_type", "oled") ?: "oled"
+    )
+        private set
+
+    fun saveEinkScreenType(type: String) {
+        val norm = if (type == "lcd") "lcd" else "oled"
+        einkScreenType = norm
+        sp.edit().putString("eink_screen_type", norm).apply()
+    }
+
+    /** LCD 模式下是否使用黑色背景（false = 白色背景，true = 黑色背景） */
+    var einkLcdDark: Boolean by mutableStateOf(
+        sp.getBoolean("eink_lcd_dark", false)
+    )
+        private set
+
+    fun saveEinkLcdDark(dark: Boolean) {
+        einkLcdDark = dark
+        sp.edit().putBoolean("eink_lcd_dark", dark).apply()
+    }
+
+    val isEinkDarkBackground: Boolean
+        get() = isEinkModeEnabled && (einkScreenType == "oled" || einkLcdDark)
 
     // ── 实验性功能：AI 听书（本地 TTS + 分角） ──
     var isTtsExperimentalEnabled: Boolean by mutableStateOf(

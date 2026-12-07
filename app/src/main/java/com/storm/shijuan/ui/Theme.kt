@@ -51,6 +51,7 @@ enum class AppThemeMode(val id: Int, val title: String) {
 val LocalAppThemeStyle = compositionLocalOf { AppThemeStyle.Classic }
 val LocalAppThemeSeedColor = compositionLocalOf<Color?> { null }
 val LocalEinkMode = compositionLocalOf { false }
+val LocalEinkDark = compositionLocalOf { false }
 
 // ── 经典书卷色：暖米白 + 赭石 ──
 val Paper = Color(0xFFF8F3EA)
@@ -298,6 +299,29 @@ private val EinkLightColors = lightColorScheme(
     onError = Color.White,
 )
 
+private val EinkDarkColors = darkColorScheme(
+    primary = Color(0xFFE0E0E0),
+    onPrimary = Color.Black,
+    primaryContainer = Color(0xFF1A1A1A),
+    onPrimaryContainer = Color(0xFFE0E0E0),
+    secondary = Color(0xFFBDBDBD),
+    onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF141414),
+    onSecondaryContainer = Color(0xFFE0E0E0),
+    tertiary = Color(0xFF9E9E9E),
+    onTertiary = Color.Black,
+    background = Color.Black,
+    onBackground = Color(0xFFE0E0E0),
+    surface = Color.Black,
+    onSurface = Color(0xFFE0E0E0),
+    surfaceVariant = Color(0xFF0E0E0E),
+    onSurfaceVariant = Color(0xFF9E9E9E),
+    outline = Color(0xFF444444),
+    outlineVariant = Color(0xFF222222),
+    error = Color(0xFFE0E0E0),
+    onError = Color.Black,
+)
+
 @Composable
 fun ShijuanTheme(
     style: Int = 0,
@@ -305,24 +329,40 @@ fun ShijuanTheme(
     customSeedColor: Int? = null,
     isLiquidGlass: Boolean = true,
     isEinkMode: Boolean = false,
+    isEinkDark: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val themeStyle = AppThemeStyle.fromId(style)
-    val effectiveDark = if (isEinkMode) false else dark
-    val (colors, miuixColors) = remember(themeStyle, effectiveDark, customSeedColor, isEinkMode) {
+    val effectiveDark = if (isEinkMode) isEinkDark else dark
+    val (colors, miuixColors) = remember(themeStyle, effectiveDark, customSeedColor, isEinkMode, isEinkDark) {
         if (isEinkMode) {
-            val mColors = top.yukonga.miuix.kmp.theme.lightColorScheme().copy(
-                primary = Color.Black,
-                onPrimary = Color.White,
-                primaryContainer = Color(0xFFEAEAEA),
-                onPrimaryContainer = Color.Black,
-                surface = Color.White,
-                onSurface = Color.Black,
-                background = Color.White,
-                onBackground = Color.Black,
-                dividerLine = Color(0xFFD5D5D5),
-            )
-            Pair(EinkLightColors, mColors)
+            if (isEinkDark) {
+                val mColors = top.yukonga.miuix.kmp.theme.darkColorScheme().copy(
+                    primary = Color(0xFFE0E0E0),
+                    onPrimary = Color.Black,
+                    primaryContainer = Color(0xFF1A1A1A),
+                    onPrimaryContainer = Color(0xFFE0E0E0),
+                    surface = Color.Black,
+                    onSurface = Color(0xFFE0E0E0),
+                    background = Color.Black,
+                    onBackground = Color(0xFFE0E0E0),
+                    dividerLine = Color(0xFF222222),
+                )
+                Pair(EinkDarkColors, mColors)
+            } else {
+                val mColors = top.yukonga.miuix.kmp.theme.lightColorScheme().copy(
+                    primary = Color.Black,
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xFFEAEAEA),
+                    onPrimaryContainer = Color.Black,
+                    surface = Color.White,
+                    onSurface = Color.Black,
+                    background = Color.White,
+                    onBackground = Color.Black,
+                    dividerLine = Color(0xFFD5D5D5),
+                )
+                Pair(EinkLightColors, mColors)
+            }
         } else if (customSeedColor != null) {
             val seed = Color(customSeedColor)
             when (themeStyle) {
@@ -374,6 +414,12 @@ fun ShijuanTheme(
             window.statusBarColor = Color.Transparent.toArgb()
             @Suppress("DEPRECATION")
             window.navigationBarColor = Color.Transparent.toArgb()
+            val lp = window.attributes
+            val targetBrightness = if (isEinkMode) 0.22f else android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            if (lp.screenBrightness != targetBrightness) {
+                lp.screenBrightness = targetBrightness
+                window.attributes = lp
+            }
         }
     }
     CompositionLocalProvider(
@@ -381,6 +427,7 @@ fun ShijuanTheme(
         LocalAppThemeSeedColor provides (customSeedColor?.let { Color(it) }),
         LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode),
         LocalEinkMode provides isEinkMode,
+        LocalEinkDark provides isEinkDark,
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = currentFontFamily),
     ) {
         MaterialTheme(
@@ -421,6 +468,7 @@ data class ReaderTheme(
 )
 
 val EinkReaderTheme = ReaderTheme("水墨", Color.White, Color.Black, Color(0xFFF3F3F3))
+val EinkDarkReaderTheme = ReaderTheme("墨水·暗", Color.Black, Color(0xFFD8D8D8), Color(0xFF0A0A0A))
 
 val ReaderThemes = listOf(
     ReaderTheme("纸白", Color(0xFFF8F3EA), Color(0xFF2B241C), Color(0xFFEFE6D8)),

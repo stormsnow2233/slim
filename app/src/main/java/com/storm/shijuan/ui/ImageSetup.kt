@@ -38,17 +38,26 @@ object ComicImages {
     @Volatile
     private var cached: ImageLoader? = null
 
+    @Volatile
+    private var cachedHttp: OkHttpClient? = null
+
     fun loader(ctx: Context): ImageLoader = cached ?: synchronized(this) {
         cached ?: build(ctx.applicationContext).also { cached = it }
+    }
+
+    fun httpClient(ctx: Context): OkHttpClient {
+        loader(ctx)
+        return cachedHttp ?: buildHttpClient().also { cachedHttp = it }
     }
 
     fun invalidate() {
         synchronized(this) {
             cached = null
+            cachedHttp = null
         }
     }
 
-    private fun build(ctx: Context): ImageLoader {
+    private fun buildHttpClient(): OkHttpClient {
         val dispatcher = okhttp3.Dispatcher().apply {
             maxRequests = 16
             maxRequestsPerHost = 4
@@ -104,7 +113,11 @@ object ComicImages {
             clientBuilder.hostnameVerifier { _, _ -> true }
         }
         com.storm.shijuan.data.Net.applyProxy(clientBuilder)
-        val client = clientBuilder.build()
+        return clientBuilder.build()
+    }
+
+    private fun build(ctx: Context): ImageLoader {
+        val client = buildHttpClient().also { cachedHttp = it }
         return ImageLoader.Builder(ctx)
             .okHttpClient { client }
             .components { add(ComicPageRecovery) }
@@ -131,6 +144,65 @@ object ComicImages {
             JmPageDecoder.configure(this, url)
         }
 
+}
+
+/** 封面持久化缓存（存入 filesDir/covers，断网或系统清理 cacheDir 后封面依然不丢失） */
+object CoverCache {
+
+    private fun dir(ctx: Context): java.io.File =
+        java.io.File(ctx.filesDir, "covers").apply { mkdirs() }
+
+    private fun keyOf(url: String): String {
+        val md = java.security.MessageDigest.getInstance("MD5")
+        return md.digest(url.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
+    fun existingFile(ctx: Context, url: String): java.io.File? {
+        if (!url.startsWith("http")) return null
+        val f = java.io.File(dir(ctx), "${keyOf(url)}.img")
+        return if (f.isFile && f.length() > 64L) f else null
+    }
+
+    @coil.annotation.ExperimentalCoilApi
+    fun ensureCached(ctx: Context, url: String) {
+        if (!url.startsWith("http")) return
+        val dst = java.io.File(dir(ctx), "${keyOf(url)}.img")
+        if (dst.isFile && dst.length() > 64L) return
+
+        // 优先从 Coil 磁盘缓存拷贝，省去重复网络请求
+        val snap = runCatching { ComicImages.loader(ctx).diskCache?.openSnapshot(url) }.getOrNull()
+        if (snap != null) {
+            try {
+                val tmp = java.io.File(dir(ctx), "${keyOf(url)}.tmp")
+                snap.data.toFile().copyTo(tmp, overwrite = true)
+                if (tmp.length() > 64L) {
+                    if (dst.exists()) dst.delete()
+                    tmp.renameTo(dst)
+                    return
+                } else {
+                    tmp.delete()
+                }
+            } catch (_: Throwable) {
+            } finally {
+                runCatching { snap.close() }
+            }
+        }
+
+        if (!com.storm.shijuan.data.Offline.isOnline(ctx)) return
+        runCatching {
+            val req = okhttp3.Request.Builder().url(url).get().build()
+            ComicImages.httpClient(ctx).newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val bytes = resp.body?.bytes() ?: return@use
+                if (bytes.size > 64) {
+                    val tmp = java.io.File(dir(ctx), "${keyOf(url)}.tmp")
+                    tmp.writeBytes(bytes)
+                    if (dst.exists()) dst.delete()
+                    tmp.renameTo(dst)
+                }
+            }
+        }
+    }
 }
 
 internal object ComicPageRecovery : Interceptor {
