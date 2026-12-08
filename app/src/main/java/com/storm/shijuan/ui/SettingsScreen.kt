@@ -580,7 +580,7 @@ fun ExperimentalSettingsScreen(
                 MiuixDivider(hasIcon = true)
                 MiuixSwitchPreference(
                     title = "电子书模式 (Kindle 墨水屏)",
-                    subtitle = "Kindle 极简黑白墨水屏样式，完全关闭动画并降低亮度以极致省电",
+                    subtitle = "Kindle 极简黑白墨水屏样式，完全关闭动画以极致省电",
                     icon = Icons.Rounded.MenuBook,
                     checked = store.isEinkModeEnabled,
                     onCheckedChange = { store.saveEinkModeEnabled(it) },
@@ -599,8 +599,8 @@ fun ExperimentalSettingsScreen(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            if (store.einkScreenType == "oled") "OLED：纯黑背景 + 降低亮度，像素级极致省电"
-                            else "LCD：墨水屏高对比 + 降低亮度",
+                            if (store.einkScreenType == "oled") "OLED：纯黑背景，像素级极致省电"
+                            else "LCD：墨水屏高对比配色",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

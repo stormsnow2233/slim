@@ -415,9 +415,8 @@ fun ShijuanTheme(
             @Suppress("DEPRECATION")
             window.navigationBarColor = Color.Transparent.toArgb()
             val lp = window.attributes
-            val targetBrightness = if (isEinkMode) 0.22f else android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            if (lp.screenBrightness != targetBrightness) {
-                lp.screenBrightness = targetBrightness
+            if (lp.screenBrightness != android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                lp.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 window.attributes = lp
             }
         }

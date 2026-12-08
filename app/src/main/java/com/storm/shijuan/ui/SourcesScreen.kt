@@ -293,6 +293,7 @@ fun SourcesScreen(
                                 targets.map { s ->
                                     launch(Dispatchers.IO) {
                                         sem.acquire()
+                                        val t0 = System.currentTimeMillis()
                                         val rep = try {
                                             kotlinx.coroutines.withTimeoutOrNull(15_000L) {
                                                 runCatching { BookRepo.healthDeep(s) }
@@ -301,7 +302,8 @@ fun SourcesScreen(
                                         } finally {
                                             sem.release()
                                         }
-                                        val res = SourceResult(s.id, s.name, rep.ok, emptyList(), rep.detail, status = rep.status, httpCode = rep.httpCode)
+                                        val elapsed = System.currentTimeMillis() - t0
+                                        val res = SourceResult(s.id, s.name, rep.ok, emptyList(), rep.detail, ms = elapsed, status = rep.status, httpCode = rep.httpCode)
                                         withContext(Dispatchers.Main) {
                                             checks = checks + (s.id to res)
                                             checkProgress = (checkProgress.first + 1) to targets.size
@@ -650,15 +652,27 @@ private fun SourceCard(
         }
     }
 
+    val checkTint: androidx.compose.ui.graphics.Color? = when {
+        check == null -> null
+        check.ok && check.ms < 3000L -> androidx.compose.ui.graphics.Color(0xFF4C7A54)
+        (check.ok && check.ms >= 3000L) ||
+            check.status == com.storm.shijuan.data.SourceStatus.ACCESS_RESTRICTED ||
+            check.status == com.storm.shijuan.data.SourceStatus.NEEDS_LOGIN -> androidx.compose.ui.graphics.Color(0xFFD99B26)
+        else -> MaterialTheme.colorScheme.error
+    }
+
     val cardBg = when {
         isSelectionMode && isCustom && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
         isSelectionMode && !isCustom -> MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
+        checkTint != null -> checkTint.copy(alpha = 0.16f)
         else -> MaterialTheme.colorScheme.surface
     }
 
-    val border = if (isSelectionMode && isCustom && isSelected) {
-        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-    } else null
+    val border = when {
+        isSelectionMode && isCustom && isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        checkTint != null -> BorderStroke(1.dp, checkTint.copy(alpha = 0.45f))
+        else -> null
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
