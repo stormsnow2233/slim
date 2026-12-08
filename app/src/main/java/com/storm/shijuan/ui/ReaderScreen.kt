@@ -766,7 +766,7 @@ fun ReaderScreen(
                                 val pager = pagerState
                                 scope.launch { pager?.scrollToPage(target) }
                             },
-                            vibrateOnSteps = false,
+                            vibrateOnSteps = true,
                             valueRange = 0f..(pageCount - 1).toFloat(),
                             steps = (pageCount - 2).coerceAtLeast(0),
                             modifier = Modifier.weight(1f),

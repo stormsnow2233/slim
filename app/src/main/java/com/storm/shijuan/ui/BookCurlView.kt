@@ -51,18 +51,22 @@ class BookCurlView(context: Context) : View(context) {
 
     var totalPages: Int = 1
         set(value) {
-            field = value.coerceAtLeast(1)
+            val next = value.coerceAtLeast(1)
+            if (field == next) return
+            field = next
             if (currentPage >= field) currentPage = field - 1
             invalidatePageCache()
             invalidate()
         }
 
     var hasNextChapterPlaceholder: Boolean = false
+    var curlEnabled: Boolean = true
     var currentPage: Int = 0
         private set
 
     var bgColorInt: Int = android.graphics.Color.WHITE
         set(value) {
+            if (field == value) return
             field = value
             isDarkPaper = Color(value).luminance() < 0.35f
             invalidatePageCache()
@@ -74,7 +78,10 @@ class BookCurlView(context: Context) : View(context) {
     var pageBitmapProvider: ((pageIndex: Int, width: Int, height: Int) -> Bitmap?)? = null
     var onPageSettled: ((Int) -> Unit)? = null
     var onNextChapterRequested: (() -> Unit)? = null
+    var onPrevChapterRequested: (() -> Unit)? = null
     var onCenterTap: (() -> Unit)? = null
+    var onMiddleTap: ((pageIndex: Int, normY: Float) -> Boolean)? = null
+    var onDoubleTap: (() -> Unit)? = null
 
     private var viewW = 0
     private var viewH = 0
@@ -125,6 +132,10 @@ class BookCurlView(context: Context) : View(context) {
     private val scroller = Scroller(context, DecelerateInterpolator(1.4f))
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var velocityTracker: VelocityTracker? = null
+    private var lastTapTimeMs = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+    private var pendingSingleTap: Runnable? = null
 
     private val shadowDrawableRight = GradientDrawable(
         GradientDrawable.Orientation.LEFT_RIGHT,
@@ -152,7 +163,17 @@ class BookCurlView(context: Context) : View(context) {
 
     fun invalidatePageCache() {
         cachedCurIdx = -1
+        cachedCurBmp = null
         cachedNextIdx = -1
+        cachedNextBmp = null
+    }
+
+    override fun onDetachedFromWindow() {
+        pendingSingleTap?.let { removeCallbacks(it) }
+        pendingSingleTap = null
+        velocityTracker?.recycle()
+        velocityTracker = null
+        super.onDetachedFromWindow()
     }
 
     fun jumpToPage(page: Int) {
@@ -222,8 +243,42 @@ class BookCurlView(context: Context) : View(context) {
         return bmp
     }
 
+    private fun performSingleTap(x: Float, y: Float) {
+        if (viewW <= 0 || viewH <= 0) return
+        when {
+            x < viewW * 0.30f -> {
+                when {
+                    currentPage > 0 -> animateToPage(currentPage - 1)
+                    onPrevChapterRequested != null -> onPrevChapterRequested?.invoke()
+                    else -> onCenterTap?.invoke()
+                }
+            }
+            x > viewW * 0.70f -> {
+                val maxPage = if (hasNextChapterPlaceholder) totalPages else totalPages - 1
+                if (currentPage < maxPage) animateToPage(currentPage + 1)
+                else onCenterTap?.invoke()
+            }
+            else -> {
+                val normY = (y / viewH.toFloat()).coerceIn(0f, 1f)
+                val handled = onMiddleTap?.invoke(currentPage, normY) == true
+                if (!handled) onCenterTap?.invoke()
+            }
+        }
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (viewW <= 0 || viewH <= 0) return false
+        if (viewW <= 0 || viewH <= 0 || !curlEnabled) return false
+        if (event.pointerCount >= 2 || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            pendingSingleTap?.let { removeCallbacks(it) }
+            pendingSingleTap = null
+            if (isDragging) {
+                isDragging = false
+                dragDir = DragDir.NONE
+                invalidate()
+            }
+            parent?.requestDisallowInterceptTouchEvent(false)
+            return false
+        }
         if (velocityTracker == null) velocityTracker = VelocityTracker.obtain()
         velocityTracker?.addMovement(event)
 
@@ -245,6 +300,8 @@ class BookCurlView(context: Context) : View(context) {
                 val dx = event.x - startPt.x
                 val dy = event.y - startPt.y
                 if (!isDragging && hypot(dx, dy) > touchSlop) {
+                    pendingSingleTap?.let { removeCallbacks(it) }
+                    pendingSingleTap = null
                     if (dx < 0f) {
                         val maxPage = if (hasNextChapterPlaceholder) totalPages else totalPages - 1
                         if (currentPage < maxPage) {
@@ -298,17 +355,29 @@ class BookCurlView(context: Context) : View(context) {
                     }
                 } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                     val x = event.x
-                    when {
-                        x < viewW * 0.30f -> {
-                            if (currentPage > 0) animateToPage(currentPage - 1)
-                            else onCenterTap?.invoke()
+                    val y = event.y
+                    val dbl = onDoubleTap
+                    if (dbl != null) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastTapTimeMs < 260L && hypot(x - lastTapX, y - lastTapY) < touchSlop * 4f) {
+                            pendingSingleTap?.let { removeCallbacks(it) }
+                            pendingSingleTap = null
+                            lastTapTimeMs = 0L
+                            dbl.invoke()
+                        } else {
+                            lastTapTimeMs = now
+                            lastTapX = x
+                            lastTapY = y
+                            pendingSingleTap?.let { removeCallbacks(it) }
+                            val r = Runnable {
+                                pendingSingleTap = null
+                                performSingleTap(x, y)
+                            }
+                            pendingSingleTap = r
+                            postDelayed(r, 240L)
                         }
-                        x > viewW * 0.70f -> {
-                            val maxPage = if (hasNextChapterPlaceholder) totalPages else totalPages - 1
-                            if (currentPage < maxPage) animateToPage(currentPage + 1)
-                            else onCenterTap?.invoke()
-                        }
-                        else -> onCenterTap?.invoke()
+                    } else {
+                        performSingleTap(x, y)
                     }
                 }
                 return true

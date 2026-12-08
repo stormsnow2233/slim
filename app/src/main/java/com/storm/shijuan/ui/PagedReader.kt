@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import com.storm.shijuan.data.PAGE_MODE_CURL
 import com.storm.shijuan.data.PAGE_MODE_MANGA
 import com.storm.shijuan.data.PAGE_MODE_SLIDE
 import com.storm.shijuan.data.ReaderPrefs
+import kotlinx.coroutines.launch
 
 /**
  * 每一页的内容形态（参考 MewX 文库分页器模型）：
@@ -357,12 +359,44 @@ fun PagedChapter(
             val reportPage = rememberUpdatedState(onPageChanged)
             val nextChapter = rememberUpdatedState(onNextChapter)
             val centerTap = rememberUpdatedState(onCenterTap)
+            val imageClick = rememberUpdatedState(onImageClick)
+            val imageScope = rememberCoroutineScope()
+            val curlImageLoader = remember(context, imageScope) {
+                CurlBitmapLoader(context, imageScope, maxEntries = 10)
+            }
             key(wPx, hPx, bodyText, title, colors.bg, colors.text, prefs.fontSize, prefs.lineHeight) {
                 val curlView = remember(context) { BookCurlView(context) }
                 LaunchedEffect(curlView, pages.size, hasNextChapter) {
                     curlView.jumpToPage(initialPage.coerceIn(0, pages.lastIndex))
                     onPagerReady(curlView.pagerHandle, pages.size)
                     onPagesContent(pages.map { if (it is PageSlice.Text) it.content else "" })
+                }
+                val providePageBitmap: (Int, Int, Int) -> android.graphics.Bitmap? = { pageIndex, w, h ->
+                    val onImgReady = {
+                        curlView.invalidatePageCache()
+                        curlView.invalidate()
+                    }
+                    // 预加载相邻插图页，翻到插图页时直接命中缓存
+                    listOf(pageIndex - 1, pageIndex + 1).forEach { adjIdx ->
+                        val adj = pages.getOrNull(adjIdx)
+                        if (adj is PageSlice.Image) {
+                            curlImageLoader.request(adj.url, w, h, emptyMap(), onImgReady)
+                        }
+                    }
+                    renderPageSliceToBitmap(
+                        slice = pages.getOrNull(pageIndex),
+                        title = title,
+                        titlePaint = titlePaint,
+                        bodyPaint = bodyPaint,
+                        spacingMult = prefs.lineHeight,
+                        titleGapPx = gapPx,
+                        bgColorInt = colors.bg.toArgb(),
+                        textColorInt = colors.text.toArgb(),
+                        width = w,
+                        height = h,
+                        imageLoader = curlImageLoader,
+                        onImageReady = onImgReady,
+                    )
                 }
                 AndroidView(
                     factory = {
@@ -373,20 +407,25 @@ fun PagedChapter(
                             this.onPageSettled = { page -> reportPage.value(page.coerceIn(0, pages.lastIndex)) }
                             this.onNextChapterRequested = { nextChapter.value() }
                             this.onCenterTap = { centerTap.value() }
-                            pageBitmapProvider = { pageIndex, w, h ->
-                                renderPageSliceToBitmap(
-                                    slice = pages.getOrNull(pageIndex),
-                                    title = title,
-                                    titlePaint = titlePaint,
-                                    bodyPaint = bodyPaint,
-                                    spacingMult = prefs.lineHeight,
-                                    titleGapPx = gapPx,
-                                    bgColorInt = colors.bg.toArgb(),
-                                    textColorInt = colors.text.toArgb(),
-                                    width = w,
-                                    height = h,
-                                )
+                            this.onMiddleTap = { pageIndex, normY ->
+                                val slice = pages.getOrNull(pageIndex)
+                                if (slice is PageSlice.Image && normY in 0.16f..0.84f) {
+                                    val vw = width.coerceAtLeast(1)
+                                    val vh = height.coerceAtLeast(1)
+                                    if (curlImageLoader.isFailed(slice.url, vw, vh)) {
+                                        curlImageLoader.retry(slice.url, vw, vh, emptyMap()) {
+                                            invalidatePageCache()
+                                            invalidate()
+                                        }
+                                    } else {
+                                        imageClick.value(slice.url)
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
                             }
+                            pageBitmapProvider = providePageBitmap
                             jumpToPage(initialPage.coerceIn(0, pages.lastIndex))
                         }
                     },
@@ -397,20 +436,25 @@ fun PagedChapter(
                         v.onPageSettled = { page -> reportPage.value(page.coerceIn(0, pages.lastIndex)) }
                         v.onNextChapterRequested = { nextChapter.value() }
                         v.onCenterTap = { centerTap.value() }
-                        v.pageBitmapProvider = { pageIndex, w, h ->
-                            renderPageSliceToBitmap(
-                                slice = pages.getOrNull(pageIndex),
-                                title = title,
-                                titlePaint = titlePaint,
-                                bodyPaint = bodyPaint,
-                                spacingMult = prefs.lineHeight,
-                                titleGapPx = gapPx,
-                                bgColorInt = colors.bg.toArgb(),
-                                textColorInt = colors.text.toArgb(),
-                                width = w,
-                                height = h,
-                            )
+                        v.onMiddleTap = { pageIndex, normY ->
+                            val slice = pages.getOrNull(pageIndex)
+                            if (slice is PageSlice.Image && normY in 0.16f..0.84f) {
+                                val vw = v.width.coerceAtLeast(1)
+                                val vh = v.height.coerceAtLeast(1)
+                                if (curlImageLoader.isFailed(slice.url, vw, vh)) {
+                                    curlImageLoader.retry(slice.url, vw, vh, emptyMap()) {
+                                        v.invalidatePageCache()
+                                        v.invalidate()
+                                    }
+                                } else {
+                                    imageClick.value(slice.url)
+                                }
+                                true
+                            } else {
+                                false
+                            }
                         }
+                        v.pageBitmapProvider = providePageBitmap
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -664,8 +708,28 @@ private fun renderPageSliceToBitmap(
     textColorInt: Int,
     width: Int,
     height: Int,
+    imageLoader: CurlBitmapLoader? = null,
+    onImageReady: (() -> Unit)? = null,
 ): android.graphics.Bitmap? {
     if (width <= 0 || height <= 0) return null
+    if (slice is PageSlice.Image && imageLoader != null && onImageReady != null) {
+        val pad = (width * 0.025f).coerceIn(8f, 24f)
+        return renderImagePageToBitmap(
+            url = slice.url,
+            headers = emptyMap(),
+            width = width,
+            height = height,
+            bgColorInt = bgColorInt,
+            textColorInt = textColorInt,
+            paddingX = pad,
+            paddingY = pad * 1.2f,
+            cornerRadiusPx = pad,
+            placeholderText = "插图加载中…",
+            failedText = "插图加载失败（点中间重试）",
+            imageLoader = imageLoader,
+            onImageReady = onImageReady,
+        )
+    }
     val bmp = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     canvas.drawColor(bgColorInt)
@@ -711,4 +775,175 @@ private fun renderPageSliceToBitmap(
         }
     }
     return bmp
+}
+
+internal fun renderImagePageToBitmap(
+    url: String,
+    headers: Map<String, String>,
+    width: Int,
+    height: Int,
+    bgColorInt: Int,
+    textColorInt: Int,
+    paddingX: Float,
+    paddingY: Float,
+    cornerRadiusPx: Float,
+    placeholderText: String,
+    failedText: String,
+    imageLoader: CurlBitmapLoader,
+    onImageReady: () -> Unit,
+): android.graphics.Bitmap? {
+    if (width <= 0 || height <= 0) return null
+    val pageBmp = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(pageBmp)
+    canvas.drawColor(bgColorInt)
+
+    val clean = url.trim()
+    val loaded = imageLoader.getCached(clean, width, height)
+    if (loaded != null && !loaded.isRecycled) {
+        val availW = (width - paddingX * 2f).coerceAtLeast(1f)
+        val availH = (height - paddingY * 2f).coerceAtLeast(1f)
+        val scale = minOf(availW / loaded.width.coerceAtLeast(1), availH / loaded.height.coerceAtLeast(1))
+        val drawW = loaded.width * scale
+        val drawH = loaded.height * scale
+        val left = (width - drawW) * 0.5f
+        val top = (height - drawH) * 0.5f
+        val dst = android.graphics.RectF(left, top, left + drawW, top + drawH)
+        val imgPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
+        if (cornerRadiusPx > 0.5f) {
+            val path = android.graphics.Path().apply {
+                addRoundRect(dst, cornerRadiusPx, cornerRadiusPx, android.graphics.Path.Direction.CW)
+            }
+            canvas.save()
+            canvas.clipPath(path)
+            canvas.drawBitmap(loaded, null, dst, imgPaint)
+            canvas.restore()
+        } else {
+            canvas.drawBitmap(loaded, null, dst, imgPaint)
+        }
+        return pageBmp
+    }
+
+    val isFailed = imageLoader.isFailed(clean, width, height)
+    if (!isFailed) {
+        imageLoader.request(clean, width, height, headers, onImageReady)
+    }
+    val msg = if (isFailed) failedText else placeholderText
+    val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = textColorInt
+        alpha = 155
+        textSize = (width * 0.036f).coerceIn(28f, 44f)
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+    canvas.drawText(msg, width * 0.5f, height * 0.5f, p)
+    return pageBmp
+}
+
+internal class CurlBitmapLoader(
+    private val context: Context,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    maxEntries: Int = 10,
+) {
+    private val cache = object : android.util.LruCache<String, android.graphics.Bitmap>(maxEntries) {}
+    private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val failed = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    private fun keyOf(url: String, w: Int, h: Int): String = "$url|${w}x$h"
+
+    fun getCached(url: String, width: Int, height: Int): android.graphics.Bitmap? {
+        val clean = url.trim()
+        if (clean.isEmpty() || width <= 0 || height <= 0) return null
+        val key = keyOf(clean, width, height)
+        val bmp = cache.get(key) ?: return null
+        return if (bmp.isRecycled) {
+            cache.remove(key)
+            null
+        } else {
+            bmp
+        }
+    }
+
+    fun isFailed(url: String, width: Int, height: Int): Boolean =
+        failed.contains(keyOf(url.trim(), width, height))
+
+    fun retry(url: String, width: Int, height: Int, headers: Map<String, String>, onReady: () -> Unit) {
+        failed.remove(keyOf(url.trim(), width, height))
+        request(url, width, height, headers, onReady)
+    }
+
+    fun request(
+        url: String,
+        width: Int,
+        height: Int,
+        headers: Map<String, String>,
+        onReady: () -> Unit,
+    ) {
+        val clean = url.trim()
+        if (clean.isEmpty() || width <= 0 || height <= 0) return
+        val key = keyOf(clean, width, height)
+        if (getCached(clean, width, height) != null || failed.contains(key)) return
+        if (!inFlight.add(key)) return
+
+        scope.launch {
+            try {
+                val reqBuilder = if (headers.isEmpty()) {
+                    ImageRequest.Builder(context)
+                        .data(clean)
+                        .addHeader(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/122.0.0.0 Mobile Safari/537.36",
+                        )
+                        .apply {
+                            val ref = imageReferer(clean)
+                            if (ref.isNotBlank()) addHeader("Referer", ref)
+                        }
+                } else {
+                    ComicImages.pageRequest(context, clean, headers)
+                }
+                val request = reqBuilder
+                    .size(width.coerceAtLeast(1), height.coerceAtLeast(1))
+                    .scale(coil.size.Scale.FIT)
+                    .allowHardware(false)
+                    .build()
+
+                val result = ComicImages.loader(context).execute(request)
+                val drawable = (result as? coil.request.SuccessResult)?.drawable
+                val bmp = drawableToSoftwareBitmap(drawable)
+                if (bmp != null && !bmp.isRecycled) {
+                    failed.remove(key)
+                    cache.put(key, bmp)
+                } else {
+                    failed.add(key)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                failed.add(key)
+            } finally {
+                inFlight.remove(key)
+            }
+            onReady()
+        }
+    }
+
+    private fun drawableToSoftwareBitmap(drawable: android.graphics.drawable.Drawable?): android.graphics.Bitmap? {
+        if (drawable == null) return null
+        if (drawable is android.graphics.drawable.BitmapDrawable) {
+            val b = drawable.bitmap
+            if (b != null && !b.isRecycled) {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+                    b.config != android.graphics.Bitmap.Config.HARDWARE
+                ) {
+                    return b
+                }
+                return b.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            }
+        }
+        val w = drawable.intrinsicWidth.coerceAtLeast(1)
+        val h = drawable.intrinsicHeight.coerceAtLeast(1)
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawable.setBounds(0, 0, w, h)
+        drawable.draw(canvas)
+        return bmp
+    }
 }

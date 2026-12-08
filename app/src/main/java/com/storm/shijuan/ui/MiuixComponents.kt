@@ -2,6 +2,7 @@ package com.storm.shijuan.ui
 
 import android.content.Context
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -69,8 +70,28 @@ object HapticUtil {
                 context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
             if (vibrator != null && vibrator.hasVibrator()) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+                val effect = when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                        val supported = vibrator.areAllEffectsSupported(VibrationEffect.EFFECT_TICK)
+                        if (supported == Vibrator.VIBRATION_EFFECT_SUPPORT_YES) {
+                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                        } else {
+                            VibrationEffect.createOneShot(10L, 140)
+                        }
+                    }
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+                        VibrationEffect.createOneShot(10L, 140)
+                    else -> null
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && effect != null) {
+                    val attrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_TOUCH)
+                        .build()
+                    vibrator.vibrate(effect, attrs)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && effect != null) {
+                    vibrator.vibrate(effect)
                 } else {
                     @Suppress("DEPRECATION")
                     vibrator.vibrate(10L)
@@ -461,9 +482,16 @@ fun AdaptiveSlider(
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
 
     // 追踪滑动经过的离散点位（实现每经过一个刻度/一张图片就清脆震动一次）
+    var isDragging by remember { mutableStateOf(false) }
     var lastVibratedStep by remember { mutableIntStateOf(value.roundToInt()) }
+    LaunchedEffect(value, isDragging) {
+        if (!isDragging) {
+            lastVibratedStep = value.roundToInt()
+        }
+    }
 
     val wrappedOnValueChange: (Float) -> Unit = { newVal ->
+        isDragging = true
         if (vibrateOnSteps) {
             val currentStep = newVal.roundToInt()
             if (currentStep != lastVibratedStep) {
@@ -486,6 +514,7 @@ fun AdaptiveSlider(
             steps = steps,
             height = 30.dp,
             onValueChangeFinished = {
+                isDragging = false
                 lastVibratedStep = value.roundToInt()
                 onValueChangeFinished?.invoke()
             },
@@ -499,6 +528,7 @@ fun AdaptiveSlider(
             valueRange = valueRange,
             steps = steps,
             onValueChangeFinished = {
+                isDragging = false
                 lastVibratedStep = value.roundToInt()
                 onValueChangeFinished?.invoke()
             },

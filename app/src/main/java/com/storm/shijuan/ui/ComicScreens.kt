@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import com.storm.shijuan.data.Comic
@@ -1201,6 +1203,7 @@ fun ComicReaderScreen(
     var altSourceError by remember { mutableStateOf("") }
     val einkMode = LocalEinkMode.current
     var mode by remember { mutableStateOf(store.comicMode()) }
+    val isCurlMode = (mode == "curl" && !einkMode)
     var zoomable by remember { mutableStateOf(store.comicZoom()) }
     var fromCache by remember { mutableStateOf(false) }
     // 整页缩放（PDF 阅读器那种），不是单张图各缩各的
@@ -1217,6 +1220,15 @@ fun ComicReaderScreen(
             pageCount = { images.size }
         )
     }
+    var curlPage by remember(activeComic.url, index) { mutableIntStateOf(0) }
+    var curlViewRef by remember(activeComic.url, index) { mutableStateOf<BookCurlView?>(null) }
+
+    fun currentComicPage(): Int = when {
+        isCurlMode -> curlPage
+        mode != "scroll" -> pagerState.currentPage
+        else -> listState.firstVisibleItemIndex
+    }
+
     val defaultHeaders = remember(activeComic.sourceId) { ComicRepo.imageHeaders(activeComic) }
     val activeHeaders = if (pageHeaders.isNotEmpty()) pageHeaders else defaultHeaders
 
@@ -1231,21 +1243,24 @@ fun ComicReaderScreen(
     }
 
     // 章节图片加载完成或切换翻页方式后，精确定位目标页码，保持阅读进度不变
-    LaunchedEffect(images, index, mode) {
+    LaunchedEffect(images, index, mode, einkMode) {
         if (images.isNotEmpty()) {
             val dest = if (targetPage < 0) images.size - 1 else targetPage.coerceIn(0, images.size - 1)
-            if (mode != "scroll") {
-                runCatching { pagerState.scrollToPage(dest) }
-            } else {
-                runCatching { listState.scrollToItem(dest) }
+            when {
+                isCurlMode -> {
+                    curlPage = dest
+                    curlViewRef?.jumpToPage(dest)
+                }
+                mode != "scroll" -> runCatching { pagerState.scrollToPage(dest) }
+                else -> runCatching { listState.scrollToItem(dest) }
             }
             store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), dest)
         }
     }
 
-    LaunchedEffect(images.size, mode, activeHeaders, index) {
+    LaunchedEffect(images.size, mode, einkMode, activeHeaders, index) {
         if (images.isEmpty()) return@LaunchedEffect
-        snapshotFlow { if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex }.collect { p ->
+        snapshotFlow { currentComicPage() }.collect { p ->
             if (p in images.indices) {
                 targetPage = p
                 store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), p)
@@ -1257,7 +1272,7 @@ fun ComicReaderScreen(
 
     fun switchComicChapter(newIndex: Int, fallbackLastPage: Boolean = false) {
         if (newIndex !in activeChapters.indices || newIndex == index) return
-        val curPage = if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex
+        val curPage = currentComicPage()
         if (images.isNotEmpty() && curPage in images.indices) {
             store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), curPage)
         }
@@ -1270,7 +1285,23 @@ fun ComicReaderScreen(
     fun tapAt(x: Float, width: Int) {
         if (width <= 0) { chrome = !chrome; return }
         val f = x / width
-        if (mode != "scroll") {
+        if (isCurlMode) {
+            val tapPrev = f < 0.30f
+            val tapNext = f > 0.70f
+            when {
+                tapPrev -> when {
+                    curlPage > 0 -> curlViewRef?.animateToPage(curlPage - 1)
+                    index > 0 -> switchComicChapter(index - 1, fallbackLastPage = true)
+                    else -> chrome = !chrome
+                }
+                tapNext -> when {
+                    curlPage < images.size - 1 -> curlViewRef?.animateToPage(curlPage + 1)
+                    index < activeChapters.size - 1 -> switchComicChapter(index + 1)
+                    else -> chrome = !chrome
+                }
+                else -> chrome = !chrome
+            }
+        } else if (mode != "scroll") {
             val isManga = mode == "manga"
             val tapPrev = if (isManga) f > 0.70f else f < 0.30f
             val tapNext = if (isManga) f < 0.30f else f > 0.70f
@@ -1464,6 +1495,145 @@ fun ComicReaderScreen(
                 }
             }
 
+            isCurlMode && images.isNotEmpty() -> {
+                val curlBgColor = MaterialTheme.colorScheme.surface.toArgb()
+                val curlTextColor = MaterialTheme.colorScheme.onSurface.toArgb()
+                val comicCurlLoader = remember(ctx, activeComic.url, index) {
+                    CurlBitmapLoader(ctx, scope, maxEntries = 14)
+                }
+                val hasNext = index < activeChapters.lastIndex
+                val hasPrev = index > 0
+                val switchPrev = rememberUpdatedState { switchComicChapter(index - 1, fallbackLastPage = true) }
+                val switchNext = rememberUpdatedState { switchComicChapter(index + 1) }
+                val toggleChrome = rememberUpdatedState { chrome = !chrome }
+                val toggleZoom = rememberUpdatedState {
+                    if (zoomable) {
+                        if (zoomScale > 1f) {
+                            zoomScale = 1f
+                            zoomOffset = androidx.compose.ui.geometry.Offset.Zero
+                        } else {
+                            zoomScale = 2.2f
+                        }
+                    }
+                }
+                val initPage = remember(images, index, mode, einkMode) {
+                    if (targetPage < 0) images.size - 1 else targetPage.coerceIn(0, (images.size - 1).coerceAtLeast(0))
+                }
+                key(activeComic.url, index, images) {
+                    val curlView = remember(ctx) { BookCurlView(ctx) }
+                    DisposableEffect(curlView) {
+                        curlViewRef = curlView
+                        onDispose {
+                            if (curlViewRef === curlView) curlViewRef = null
+                        }
+                    }
+                    val provideBitmap: (Int, Int, Int) -> android.graphics.Bitmap? = { pageIdx, w, h ->
+                        val imgUrl = images.getOrNull(pageIdx)
+                        if (imgUrl == null) {
+                            val bmp = android.graphics.Bitmap.createBitmap(
+                                w.coerceAtLeast(1),
+                                h.coerceAtLeast(1),
+                                android.graphics.Bitmap.Config.ARGB_8888,
+                            )
+                            val canvas = android.graphics.Canvas(bmp)
+                            canvas.drawColor(curlBgColor)
+                            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                color = curlTextColor
+                                alpha = 150
+                                textSize = (w * 0.042f).coerceIn(32f, 48f)
+                                textAlign = android.graphics.Paint.Align.CENTER
+                            }
+                            canvas.drawText("下一话", w * 0.5f, h * 0.5f, p)
+                            bmp
+                        } else {
+                            val onImgReady = {
+                                curlView.invalidatePageCache()
+                                curlView.invalidate()
+                            }
+                            // 预加载相邻页漫画图片，仿真翻书顺滑不卡顿
+                            listOf(pageIdx + 1, pageIdx + 2, pageIdx - 1).forEach { adjIdx ->
+                                images.getOrNull(adjIdx)?.let { adjUrl ->
+                                    comicCurlLoader.request(adjUrl, w, h, activeHeaders, onImgReady)
+                                }
+                            }
+                            renderImagePageToBitmap(
+                                url = imgUrl,
+                                headers = activeHeaders,
+                                width = w,
+                                height = h,
+                                bgColorInt = curlBgColor,
+                                textColorInt = curlTextColor,
+                                paddingX = 0f,
+                                paddingY = 0f,
+                                cornerRadiusPx = 0f,
+                                placeholderText = "第 ${pageIdx + 1} 页 加载中…",
+                                failedText = "第 ${pageIdx + 1} 页 加载失败（点中间重试）",
+                                imageLoader = comicCurlLoader,
+                                onImageReady = onImgReady,
+                            )
+                        }
+                    }
+                    AndroidView(
+                        factory = {
+                            curlView.apply {
+                                totalPages = images.size
+                                hasNextChapterPlaceholder = hasNext
+                                curlEnabled = (zoomScale <= 1.01f)
+                                bgColorInt = curlBgColor
+                                this.onPageSettled = { p -> curlPage = p.coerceIn(0, images.lastIndex) }
+                                this.onNextChapterRequested = { switchNext.value.invoke() }
+                                this.onPrevChapterRequested = if (hasPrev) ({ switchPrev.value.invoke() }) else null
+                                this.onCenterTap = { toggleChrome.value.invoke() }
+                                this.onDoubleTap = if (zoomable) ({ toggleZoom.value.invoke() }) else null
+                                this.onMiddleTap = { pageIdx, normY ->
+                                    val url = images.getOrNull(pageIdx)
+                                    val vw = width.coerceAtLeast(1)
+                                    val vh = height.coerceAtLeast(1)
+                                    if (url != null && normY in 0.20f..0.80f && comicCurlLoader.isFailed(url, vw, vh)) {
+                                        comicCurlLoader.retry(url, vw, vh, activeHeaders) {
+                                            invalidatePageCache()
+                                            invalidate()
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                pageBitmapProvider = provideBitmap
+                                jumpToPage(initPage)
+                            }
+                        },
+                        update = { v ->
+                            v.totalPages = images.size
+                            v.hasNextChapterPlaceholder = hasNext
+                            v.curlEnabled = (zoomScale <= 1.01f)
+                            v.bgColorInt = curlBgColor
+                            v.onPageSettled = { p -> curlPage = p.coerceIn(0, images.lastIndex) }
+                            v.onNextChapterRequested = { switchNext.value.invoke() }
+                            v.onPrevChapterRequested = if (hasPrev) ({ switchPrev.value.invoke() }) else null
+                            v.onCenterTap = { toggleChrome.value.invoke() }
+                            v.onDoubleTap = if (zoomable) ({ toggleZoom.value.invoke() }) else null
+                            v.onMiddleTap = { pageIdx, normY ->
+                                val url = images.getOrNull(pageIdx)
+                                val vw = v.width.coerceAtLeast(1)
+                                val vh = v.height.coerceAtLeast(1)
+                                if (url != null && normY in 0.20f..0.80f && comicCurlLoader.isFailed(url, vw, vh)) {
+                                    comicCurlLoader.retry(url, vw, vh, activeHeaders) {
+                                        v.invalidatePageCache()
+                                        v.invalidate()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            v.pageBitmapProvider = provideBitmap
+                        },
+                        modifier = Modifier.fillMaxSize().canvasZoom(zoomScale, zoomOffset),
+                    )
+                }
+            }
+
             mode != "scroll" -> {
                 // 左右/日漫/仿真翻页：一屏一页，划屏翻页。缩放作用在整页上（PDF 阅读器那种）
                 val animMode = when (mode) {
@@ -1523,7 +1693,7 @@ fun ComicReaderScreen(
 
         // 沉浸式阅读底部常驻进度指示（页码与细进度条，无控制条时也一眼可知阅读进度；唤出控制条时隐藏，避免与底栏滑块叠影）
         if (!chrome && images.isNotEmpty() && !loading) {
-            val curPage = if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex
+            val curPage = currentComicPage()
             val progress = ((curPage + 1).toFloat() / images.size.toFloat()).coerceIn(0f, 1f)
             Box(
                 Modifier
@@ -1612,7 +1782,7 @@ fun ComicReaderScreen(
             ) {
                 // 页面进度条与页码指示
                 if (images.isNotEmpty()) {
-                    val curPage = if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex
+                    val curPage = currentComicPage()
                     var sliderPos by remember(curPage) { mutableFloatStateOf(curPage.toFloat()) }
                     val displayPage = (sliderPos.roundToInt() + 1).coerceIn(1, images.size)
                     Row(
@@ -1636,8 +1806,14 @@ fun ComicReaderScreen(
                                 val target = sliderPos.roundToInt().coerceIn(0, images.size - 1)
                                 targetPage = target
                                 scope.launch {
-                                    if (mode != "scroll") pagerState.scrollToPage(target)
-                                    else listState.scrollToItem(target)
+                                    when {
+                                        isCurlMode -> {
+                                            curlPage = target
+                                            curlViewRef?.jumpToPage(target)
+                                        }
+                                        mode != "scroll" -> pagerState.scrollToPage(target)
+                                        else -> listState.scrollToItem(target)
+                                    }
                                 }
                             },
                             valueRange = 0f..(images.size - 1).coerceAtLeast(0).toFloat(),
@@ -1690,7 +1866,7 @@ fun ComicReaderScreen(
                         selectedItem = mode,
                         onSelect = { newMode ->
                             if (mode != newMode) {
-                                val cur = if (mode != "scroll") pagerState.currentPage else listState.firstVisibleItemIndex
+                                val cur = currentComicPage()
                                 if (images.isNotEmpty()) {
                                     targetPage = cur.coerceIn(0, images.size - 1)
                                 }

@@ -272,15 +272,16 @@ fun ShijuanApp(store: Store) {
             )
         },
     ) {
+        val showOfflineBar = !online && route !is Route.Reader && route !is Route.ComicRead
         Column(
             Modifier
                 .fillMaxSize()
                 .then(
-                    if (!online) Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                    if (showOfflineBar) Modifier.consumeWindowInsets(WindowInsets.statusBars)
                     else Modifier
                 )
         ) {
-            if (!online) {
+            if (showOfflineBar) {
                 OfflineBar(onRetry = { Offline.refresh(ctx.applicationContext) })
             }
 
