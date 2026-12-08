@@ -598,33 +598,29 @@ private fun BookRow(m: MergedBook, onOpen: (Book) -> Unit, modifier: Modifier = 
             Spacer(Modifier.height(6.dp))
             // 混合显示所有书源，支持单独点击切换
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 m.sources.forEach { s ->
                     val isVerified = Sources.byId(s.sourceId)?.status == "verified"
                     val tagColor = if (isVerified) Color_OK else MaterialTheme.colorScheme.primary
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = tagColor.copy(alpha = 0.12f),
-                        onClick = {
-                            val target = s.copy(
-                                cover = s.cover.ifBlank { b.cover },
-                                author = s.author.ifBlank { b.author },
-                                intro = s.intro.ifBlank { b.intro },
-                                altSources = listOf(s) + m.sources.filter { it.sourceId != s.sourceId },
-                            )
-                            onOpen(target)
-                        }
-                    ) {
-                        Text(
-                            s.sourceName,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = tagColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+                    Text(
+                        s.sourceName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = tagColor,
+                        modifier = Modifier
+                            .clickable {
+                                val target = s.copy(
+                                    cover = s.cover.ifBlank { b.cover },
+                                    author = s.author.ifBlank { b.author },
+                                    intro = s.intro.ifBlank { b.intro },
+                                    altSources = listOf(s) + m.sources.filter { it.sourceId != s.sourceId },
+                                )
+                                onOpen(target)
+                            }
+                            .padding(vertical = 2.dp),
+                    )
                 }
             }
         }
@@ -641,13 +637,13 @@ private fun FlowRowChips(items: List<String>, maxLines: Int = Int.MAX_VALUE, onC
     ) {
         items.forEach { t ->
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 onClick = { onClick(t) },
             ) {
                 Text(
                     t,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }

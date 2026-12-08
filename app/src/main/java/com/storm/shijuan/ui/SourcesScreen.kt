@@ -363,18 +363,6 @@ fun SourcesScreen(
                     )
                 }
             }
-            item {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "提示：标「已实测」的源在当前网络下验证过可用；标「国内直连」的源只对中国大陆网络开放，" +
-                        "海外网络会打不开。点「全部体检」可以自己测一遍，哪张卡转圈失败就换别的源。\n" +
-                        "右上角「+」支持自制书源与一键导入（本地 JSON、剪贴板及在线订阅）；长按任意自定义书源即可触发多选批量删除。",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
         }
     }
 
@@ -721,14 +709,6 @@ private fun SourceCard(
                 val metrics = com.storm.shijuan.data.BookRepo.sourceMetrics[src.id]
                 if (check != null) {
                     Spacer(Modifier.height(5.dp))
-                    val bg = when (check.status) {
-                        com.storm.shijuan.data.SourceStatus.NORMAL -> androidx.compose.ui.graphics.Color(0xFF4C7A54).copy(alpha = 0.1f)
-                        com.storm.shijuan.data.SourceStatus.ACCESS_RESTRICTED -> androidx.compose.ui.graphics.Color(0xFFE65100).copy(alpha = 0.12f)
-                        com.storm.shijuan.data.SourceStatus.NEEDS_LOGIN -> androidx.compose.ui.graphics.Color(0xFF1565C0).copy(alpha = 0.12f)
-                        com.storm.shijuan.data.SourceStatus.SITE_ERROR -> MaterialTheme.colorScheme.error.copy(alpha = 0.09f)
-                        com.storm.shijuan.data.SourceStatus.RULE_INVALID -> androidx.compose.ui.graphics.Color(0xFF6A1B9A).copy(alpha = 0.12f)
-                        else -> if (check.ok) androidx.compose.ui.graphics.Color(0xFF4C7A54).copy(alpha = 0.1f) else MaterialTheme.colorScheme.error.copy(alpha = 0.09f)
-                    }
                     val fg = when (check.status) {
                         com.storm.shijuan.data.SourceStatus.NORMAL -> androidx.compose.ui.graphics.Color(0xFF4C7A54)
                         com.storm.shijuan.data.SourceStatus.ACCESS_RESTRICTED -> androidx.compose.ui.graphics.Color(0xFFE65100)
@@ -737,40 +717,26 @@ private fun SourceCard(
                         com.storm.shijuan.data.SourceStatus.RULE_INVALID -> androidx.compose.ui.graphics.Color(0xFF6A1B9A)
                         else -> if (check.ok) androidx.compose.ui.graphics.Color(0xFF4C7A54) else MaterialTheme.colorScheme.error
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(bg)
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        val rateStr = if (metrics != null && metrics.totalRequests > 0) " · 成功率 ${(metrics.overallSuccessRate * 100).toInt()}%" else ""
-                        Text(
-                            (if (check.ok) "可用 · ${check.error.ifBlank { "${check.books.size} 本 · ${check.ms}ms" }}"
-                            else "${check.status.label} · ${check.error}") + rateStr,
-                            fontSize = 10.sp,
-                            color = fg,
-                        )
-                    }
+                    val rateStr = if (metrics != null && metrics.totalRequests > 0) " · 成功率 ${(metrics.overallSuccessRate * 100).toInt()}%" else ""
+                    Text(
+                        (if (check.ok) "可用 · ${check.error.ifBlank { "${check.books.size} 本 · ${check.ms}ms" }}"
+                        else "${check.status.label} · ${check.error}") + rateStr,
+                        fontSize = 11.sp,
+                        color = fg,
+                    )
                 } else if (metrics != null && metrics.totalRequests > 0) {
-                    Spacer(Modifier.height(5.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        val searchRate = if (metrics.searchTotal > 0) "搜 ${(metrics.searchSuccessRate * 100).toInt()}% " else ""
-                        val tocRate = if (metrics.tocTotal > 0) "目 ${(metrics.tocSuccessRate * 100).toInt()}% " else ""
-                        val contentRate = if (metrics.contentTotal > 0) "文 ${(metrics.contentSuccessRate * 100).toInt()}%" else ""
-                        val subRates = "$searchRate$tocRate$contentRate".trim()
-                        val extra = if (subRates.isNotBlank()) " ($subRates)" else ""
-                        val failWarn = if (metrics.consecutiveFailures > 0) " · 连败 ${metrics.consecutiveFailures}" else ""
-                        Text(
-                            "请求 ${metrics.totalRequests} 次 · 成功率 ${(metrics.overallSuccessRate * 100).toInt()}%$extra$failWarn",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    val searchRate = if (metrics.searchTotal > 0) "搜 ${(metrics.searchSuccessRate * 100).toInt()}% " else ""
+                    val tocRate = if (metrics.tocTotal > 0) "目 ${(metrics.tocSuccessRate * 100).toInt()}% " else ""
+                    val contentRate = if (metrics.contentTotal > 0) "文 ${(metrics.contentSuccessRate * 100).toInt()}%" else ""
+                    val subRates = "$searchRate$tocRate$contentRate".trim()
+                    val extra = if (subRates.isNotBlank()) " ($subRates)" else ""
+                    val failWarn = if (metrics.consecutiveFailures > 0) " · 连败 ${metrics.consecutiveFailures}" else ""
+                    Text(
+                        "请求 ${metrics.totalRequests} 次 · 成功率 ${(metrics.overallSuccessRate * 100).toInt()}%$extra$failWarn",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             if (isSelectionMode) {

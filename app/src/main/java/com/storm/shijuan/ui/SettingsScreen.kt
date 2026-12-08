@@ -1282,7 +1282,7 @@ private fun ThemeSettingsCard(
                     ) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             color = effectiveSeed.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, effectiveSeed.copy(alpha = 0.45f))
                         ) {

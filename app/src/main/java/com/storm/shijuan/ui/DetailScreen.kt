@@ -415,12 +415,17 @@ fun DetailScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            if (full.kind.isNotBlank()) TinyTag(full.kind, MaterialTheme.colorScheme.secondary)
-                            if (full.latest.isNotBlank()) {
-                                TinyTag("更新 ${full.latest.take(10)}", MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        val metaParts = listOfNotNull(
+                            full.kind.takeIf { it.isNotBlank() },
+                            full.latest.takeIf { it.isNotBlank() }?.let { "更新 ${it.take(10)}" },
+                        )
+                        if (metaParts.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                metaParts.joinToString(" · "),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Spacer(Modifier.height(10.dp))
                         if (full.external) {

@@ -190,15 +190,14 @@ fun EmptyState(title: String, subtitle: String = "", action: (@Composable () -> 
     }
 }
 
-/** 标签小胶囊 */
+/** 轻量状态文字标签（无胶囊底色） */
 @Composable
 fun TinyTag(text: String, color: Color = MaterialTheme.colorScheme.primary) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(color.copy(alpha = 0.12f))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(text, fontSize = 10.sp, color = color, maxLines = 1)
-    }
+    Text(
+        text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        color = color.copy(alpha = 0.9f),
+        maxLines = 1,
+    )
 }
