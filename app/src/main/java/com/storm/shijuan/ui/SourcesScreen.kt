@@ -677,7 +677,12 @@ private fun SourceCard(
                 )
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(src.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        src.name,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                     Spacer(Modifier.width(8.dp))
                     when (src.status) {
                         "verified" -> TinyTag("已实测", androidx.compose.ui.graphics.Color(0xFF4C7A54))
@@ -697,18 +702,8 @@ private fun SourceCard(
                         }
                     }
                 }
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    src.note,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    lineHeight = 16.sp,
-                )
-                val metrics = com.storm.shijuan.data.BookRepo.sourceMetrics[src.id]
                 if (check != null) {
-                    Spacer(Modifier.height(5.dp))
+                    Spacer(Modifier.height(4.dp))
                     val fg = when (check.status) {
                         com.storm.shijuan.data.SourceStatus.NORMAL -> androidx.compose.ui.graphics.Color(0xFF4C7A54)
                         com.storm.shijuan.data.SourceStatus.ACCESS_RESTRICTED -> androidx.compose.ui.graphics.Color(0xFFE65100)
@@ -717,25 +712,11 @@ private fun SourceCard(
                         com.storm.shijuan.data.SourceStatus.RULE_INVALID -> androidx.compose.ui.graphics.Color(0xFF6A1B9A)
                         else -> if (check.ok) androidx.compose.ui.graphics.Color(0xFF4C7A54) else MaterialTheme.colorScheme.error
                     }
-                    val rateStr = if (metrics != null && metrics.totalRequests > 0) " · 成功率 ${(metrics.overallSuccessRate * 100).toInt()}%" else ""
                     Text(
-                        (if (check.ok) "可用 · ${check.error.ifBlank { "${check.books.size} 本 · ${check.ms}ms" }}"
-                        else "${check.status.label} · ${check.error}") + rateStr,
+                        if (check.ok) "可用 · ${check.error.ifBlank { "${check.books.size} 本 · ${check.ms}ms" }}"
+                        else "${check.status.label} · ${check.error}",
                         fontSize = 11.sp,
                         color = fg,
-                    )
-                } else if (metrics != null && metrics.totalRequests > 0) {
-                    Spacer(Modifier.height(4.dp))
-                    val searchRate = if (metrics.searchTotal > 0) "搜 ${(metrics.searchSuccessRate * 100).toInt()}% " else ""
-                    val tocRate = if (metrics.tocTotal > 0) "目 ${(metrics.tocSuccessRate * 100).toInt()}% " else ""
-                    val contentRate = if (metrics.contentTotal > 0) "文 ${(metrics.contentSuccessRate * 100).toInt()}%" else ""
-                    val subRates = "$searchRate$tocRate$contentRate".trim()
-                    val extra = if (subRates.isNotBlank()) " ($subRates)" else ""
-                    val failWarn = if (metrics.consecutiveFailures > 0) " · 连败 ${metrics.consecutiveFailures}" else ""
-                    Text(
-                        "请求 ${metrics.totalRequests} 次 · 成功率 ${(metrics.overallSuccessRate * 100).toInt()}%$extra$failWarn",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
