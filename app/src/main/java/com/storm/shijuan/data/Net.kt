@@ -200,7 +200,14 @@ object Net {
         val h = host.trim().lowercase()
         return h.endsWith(".us.ci") ||
             h.endsWith(".pages.dev") ||
-            h.endsWith(".workers.dev")
+            h.endsWith(".workers.dev") ||
+            h == "biqugese.com" || h.endsWith(".biqugese.com") ||
+            h == "deqixs.org" || h.endsWith(".deqixs.org") ||
+            h == "deqixs.cc" || h.endsWith(".deqixs.cc") ||
+            h == "sudugu.cc" || h.endsWith(".sudugu.cc") ||
+            h == "sudugu.com" || h.endsWith(".sudugu.com") ||
+            h == "esjzone.one" || h.endsWith(".esjzone.one") ||
+            h == "esjzone.cc" || h.endsWith(".esjzone.cc")
     }
 
     fun clearCloudflareDnsCache() {
@@ -302,11 +309,8 @@ object Net {
         val h = host.lowercase()
         return h.contains("wenku8.") ||
             h.contains("8novel.") ||
-            h.contains("biquge") ||
             h.contains("xbiquge") ||
             h.contains("sfacg.") ||
-            h.contains("sudugu.") ||
-            h.contains("deqixs.") ||
             h.contains("ciweimao.") ||
             h.contains("qidian.") ||
             h.contains("zongheng.") ||
