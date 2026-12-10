@@ -1,0 +1,7 @@
+name = "shijuan-notice"
+main = "_worker.js"
+compatibility_date = "2026-01-01"
+
+[[kv_namespaces]]
+binding = "NOTICES_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"

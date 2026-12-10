@@ -965,6 +965,26 @@ class Store(val context: Context) {
         sp.edit().putString("esj_proxy_url", url.trim()).apply()
     }
 
+    // ── 实验性：公告通知铃铛 ──
+    var isNoticeEnabled by mutableStateOf(sp.getBoolean("exp_notice_enabled", false))
+        private set
+
+    fun saveNoticeEnabled(enabled: Boolean) {
+        isNoticeEnabled = enabled
+        sp.edit().putBoolean("exp_notice_enabled", enabled).apply()
+    }
+
+    fun noticeUrl(): String {
+        val value = sp.getString("notice_api_url", null)?.trim().orEmpty()
+        return value.ifBlank { "https://shijuan-notice.tomsu-2.workers.dev/api/notices" }
+    }
+
+    fun readNoticeId(): String = sp.getString("read_notice_id", "").orEmpty()
+
+    fun setReadNoticeId(id: String) {
+        sp.edit().putString("read_notice_id", id).apply()
+    }
+
     // ── 主题风格与深色模式偏好 ──
     var currentThemeStyle by mutableIntStateOf(sp.getInt("app_theme_style", 0))
         private set

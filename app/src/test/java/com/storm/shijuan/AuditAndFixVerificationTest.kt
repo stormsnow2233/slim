@@ -358,7 +358,7 @@ class AuditAndFixVerificationTest {
         assertTrue(def.contains("sfacg"))
         assertTrue(def.contains("wenku8"))
         assertTrue(def.contains("lnovel"))
-        assertTrue(def.contains("esjzone"))
+        assertFalse("ESJ Zone 上游源站不可达，应默认关闭", def.contains("esjzone"))
         assertFalse("17K 源站已启用阿里云盾反爬，不应默认开启", def.contains("17k"))
         assertTrue("速读谷搜索重定向已适配，应默认开启", def.contains("sudugu"))
         assertNull("起点全站 JS 渲染，静态抓不到目录和正文，源已下线", Sources.byId("qidian"))

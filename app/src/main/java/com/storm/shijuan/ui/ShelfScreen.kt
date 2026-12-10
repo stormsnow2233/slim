@@ -13,13 +13,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
@@ -141,6 +146,81 @@ fun ShelfScreen(
     var confirmRemoveNovel by remember { mutableStateOf<ShelfItem?>(null) }
     var confirmRemoveComic by remember { mutableStateOf<Comic?>(null) }
 
+    data class NoticeItem(val id: String, val content: String, val createdAt: Long)
+    var notices by remember { mutableStateOf<List<NoticeItem>>(emptyList()) }
+    var showNoticeDialog by remember { mutableStateOf(false) }
+    var readNoticeId by remember { mutableStateOf(store.readNoticeId()) }
+
+    LaunchedEffect(store.isNoticeEnabled, offline) {
+        if (!store.isNoticeEnabled || offline) return@LaunchedEffect
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching {
+                val r = com.storm.shijuan.data.Net.get(store.noticeUrl(), useCache = false, fast = true, timeoutMs = 5000L)
+                if (!r.ok) return@runCatching emptyList<NoticeItem>()
+                val obj = org.json.JSONObject(r.body)
+                val arr = obj.optJSONArray("notices") ?: return@runCatching emptyList<NoticeItem>()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("id")
+                        val content = o.optString("content").trim()
+                        val createdAt = o.optLong("createdAt", 0L)
+                        if (id.isNotBlank() && content.isNotBlank()) add(NoticeItem(id, content, createdAt))
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+        if (fetched.isNotEmpty()) notices = fetched
+    }
+
+    if (showNoticeDialog) {
+        val fmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA) }
+        AlertDialog(
+            onDismissRequest = { showNoticeDialog = false },
+            title = { Text("公告", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (notices.isEmpty()) {
+                        Text(
+                            "暂无公告",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        notices.forEachIndexed { idx, item ->
+                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (item.createdAt > 0L) {
+                                    Text(
+                                        fmt.format(java.util.Date(item.createdAt)),
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    item.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    lineHeight = 20.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNoticeDialog = false }) {
+                    Text("关闭")
+                }
+            },
+        )
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             // 顶部总标题与抽屉按钮
@@ -163,7 +243,33 @@ fun ShelfScreen(
                         )
                     }
                 }
-
+                if (store.isNoticeEnabled) {
+                    val hasUnread = notices.firstOrNull()?.let { it.id != readNoticeId } == true
+                    IconButton(onClick = {
+                        notices.firstOrNull()?.let {
+                            readNoticeId = it.id
+                            store.setReadNoticeId(it.id)
+                        }
+                        showNoticeDialog = true
+                    }) {
+                        Box {
+                            Icon(
+                                if (hasUnread) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone,
+                                contentDescription = "公告",
+                                tint = if (hasUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (hasUnread) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .align(Alignment.TopEnd)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             LazyColumn(
