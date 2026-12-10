@@ -97,9 +97,9 @@ const ADMIN_HTML = `<!doctype html>
       if (!key) { statusEl.textContent = '请先填写管理密钥'; return; }
       statusEl.textContent = '发送中…';
       try {
-        const res = await fetch('/api/notices', {
+        const res = await fetch('/api/notices?apikey=' + encodeURIComponent(key), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content })
         });
         const data = await res.json();
@@ -115,9 +115,8 @@ const ADMIN_HTML = `<!doctype html>
     async function delNotice(id) {
       const key = keyEl.value.trim();
       if (!key) { statusEl.textContent = '请先填写管理密钥'; return; }
-      const res = await fetch('/api/notices/' + encodeURIComponent(id), {
-        method: 'DELETE',
-        headers: { 'Authorization': 'Bearer ' + key }
+      const res = await fetch('/api/notices/' + encodeURIComponent(id) + '?apikey=' + encodeURIComponent(key), {
+        method: 'DELETE'
       });
       if (res.ok) loadNotices();
       else statusEl.textContent = '删除失败 (' + res.status + ')';
@@ -142,12 +141,13 @@ function jsonResp(obj, status = 200) {
   });
 }
 
-function isAuthed(request, env) {
+function isAuthed(request, env, url) {
   const expected = (env.ADMIN_TOKEN || "").trim();
   if (!expected) return false;
   const auth = request.headers.get("Authorization") || "";
   const xKey = request.headers.get("X-Admin-Key") || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : xKey.trim();
+  const queryKey = url ? (url.searchParams.get("apikey") || "").trim() : "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : (xKey.trim() || queryKey);
   return token === expected;
 }
 
@@ -176,7 +176,7 @@ export default {
     }
 
     if (path === "/api/notices" && request.method === "POST") {
-      if (!isAuthed(request, env)) return jsonResp({ ok: false, error: "Unauthorized" }, 401);
+      if (!isAuthed(request, env, url)) return jsonResp({ ok: false, error: "Unauthorized" }, 401);
       const body = await request.json().catch(() => ({}));
       const content = String(body.content || "").trim();
       if (!content) return jsonResp({ ok: false, error: "Empty content" }, 400);
@@ -193,7 +193,7 @@ export default {
     }
 
     if (path.startsWith("/api/notices/") && request.method === "DELETE") {
-      if (!isAuthed(request, env)) return jsonResp({ ok: false, error: "Unauthorized" }, 401);
+      if (!isAuthed(request, env, url)) return jsonResp({ ok: false, error: "Unauthorized" }, 401);
       const id = decodeURIComponent(path.slice("/api/notices/".length));
       const notices = (await readNotices(env)).filter((n) => n.id !== id);
       await env.NOTICES_KV.put("notices", JSON.stringify(notices));
