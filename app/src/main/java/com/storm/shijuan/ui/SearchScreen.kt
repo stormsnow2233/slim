@@ -468,9 +468,29 @@ fun SearchScreen(
                             Text("最近搜索", style = MaterialTheme.typography.titleMedium)
                         }
                         if (!isMiuix) Spacer(Modifier.weight(1f))
-                        TextButton(onClick = {
-                            store.clearHistory(); history = mutableListOf()
-                        }) { Text("清空", fontSize = 12.sp) }
+                        var showClearHistoryConfirm by remember { mutableStateOf(false) }
+                        TextButton(onClick = { showClearHistoryConfirm = true }) { Text("清空", fontSize = 12.sp) }
+                        if (showClearHistoryConfirm) {
+                            AlertDialog(
+                                onDismissRequest = { showClearHistoryConfirm = false },
+                                title = { Text("清空搜索历史") },
+                                text = { Text("确定要清空全部最近搜索记录吗？") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        showClearHistoryConfirm = false
+                                        store.clearHistory()
+                                        history = mutableListOf()
+                                    }) {
+                                        Text("清空", color = MaterialTheme.colorScheme.error)
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showClearHistoryConfirm = false }) {
+                                        Text("取消")
+                                    }
+                                },
+                            )
+                        }
                     }
                     FlowRowChips(history, maxLines = 3) { doSearch(it) }
                     Spacer(Modifier.height(18.dp))
