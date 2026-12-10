@@ -91,7 +91,12 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
         scope.launch {
             val list = listOf(
                 "轻小说文库" to {
-                    val url = store.wenku8ProxyUrl().ifBlank { "https://www.wenku8.cc" }.trimEnd('/') + "/index.php"
+                    val base = store.wenku8ProxyUrl().ifBlank { "https://wenku8-proxy.us.ci" }.trimEnd('/')
+                    val url = if (base.contains("wenku8-proxy") || !base.contains("www.wenku8")) {
+                        "$base/down.php?type=utf8&node=1&id=1"
+                    } else {
+                        "$base/index.php"
+                    }
                     Net.get(url, useCache = false, fast = true, timeoutMs = 8000L)
                 },
                 "得奇小说" to {

@@ -918,7 +918,8 @@ object BookRepo {
         a.start(); b.start()
         // 共享总预算：不能对两个并行任务分别 join 35s（最坏会拖到 70s）。
         // 超时后中断尚未完成的任务，避免详情/目录继续占用调用线程。
-        val deadline = System.nanoTime() + 35_000_000_000L
+        val budgetNs = if (src.id == "wenku8") 120_000_000_000L else 35_000_000_000L
+        val deadline = System.nanoTime() + budgetNs
         fun awaitUntilDone(t: Thread) {
             val remaining = deadline - System.nanoTime()
             if (remaining > 0L) runCatching { t.join((remaining + 999_999L) / 1_000_000L) }
@@ -1041,6 +1042,16 @@ object BookRepo {
             return Fanqie.toc(book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
         }
         if (src.id == "local") return Result.success(Toc(chapters = emptyList()))
+        if (src.id == "wenku8") {
+            val aid = Wenku8Direct.extractAid(book.url)
+            if (aid != null) {
+                val directRes = Wenku8Direct.fetchAndUnpack(aid)
+                if (directRes.isSuccess && directRes.getOrNull()?.chapters?.isNotEmpty() == true) {
+                    recordTocResult(src.id, ok = true)
+                    return directRes
+                }
+            }
+        }
         val base = resolveBase(src)
         val targetBookUrl = applyProxyBase(src, book.url)
         val t = src.toc

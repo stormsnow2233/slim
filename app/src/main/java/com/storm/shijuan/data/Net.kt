@@ -623,7 +623,7 @@ object Net {
         return exec(builder.build(), charset, fast = fast, slow = isSlow, tag = tag, timeoutMs = timeoutMs)
     }
 
-    fun getBytes(url: String, referer: String = ""): ByteArray? = runCatching {
+    fun getBytes(url: String, referer: String = "", timeoutSec: Long = 0L): ByteArray? = runCatching {
         val b = Request.Builder().url(safeUrl(url)).header("User-Agent", UA)
         if (referer.isNotBlank()) b.header("Referer", referer)
         if (url.contains("wenku8")) {
@@ -633,7 +633,15 @@ object Net {
                 b.header("Cookie", ck)
             }
         }
-        client.newCall(b.build()).execute().use { r ->
+        val httpClient = if (timeoutSec > 0L) {
+            client.newBuilder()
+                .readTimeout(timeoutSec, TimeUnit.SECONDS)
+                .callTimeout(timeoutSec + 10L, TimeUnit.SECONDS)
+                .build()
+        } else {
+            client
+        }
+        httpClient.newCall(b.build()).execute().use { r ->
             if (!r.isSuccessful) null else r.body?.bytes()
         }
     }.getOrNull()

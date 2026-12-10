@@ -97,54 +97,36 @@ object Wenku8Direct {
         }
 
         val distinctUrls = urls.distinct()
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(distinctUrls.size.coerceAtMost(6))
-        val ecs = java.util.concurrent.ExecutorCompletionService<Pair<String, ByteArray>?>(pool)
-        val futures = distinctUrls.map { u ->
-            ecs.submit(java.util.concurrent.Callable {
-                Log.i(TAG, "Fetching direct wenku8 package for aid=$aid from $u")
-                val bytes = Net.getBytes(u, referer = "https://www.wenku8.net/")
-                if (bytes != null && bytes.size >= 1000) {
-                    u to bytes
-                } else null
-            })
-        }
-
         var successToc: Toc? = null
         var lastError: Exception? = null
 
-        try {
-            var completed = 0
-            while (completed < distinctUrls.size) {
-                val future = ecs.take()
-                completed++
-                val res = runCatching { future.get() }.getOrNull()
-                if (res != null) {
-                    val (u, bytes) = res
-                    val text = Exporter.decodeNovelBytes(bytes)
-                    if (text.length >= 500 && !text.contains("<html", ignoreCase = true) && !text.contains("<title>Just a moment", ignoreCase = true)) {
-                        val pairs = parseTxt(aid, text)
-                        if (pairs.isNotEmpty()) {
-                            // 持久化到本地磁盘缓存
-                            runCatching {
-                                localFile.writeText(text, Charsets.UTF_8)
-                            }
-                            fillCache(aid, pairs)
-                            val chapters = pairs.map { it.first }
-                            Log.i(TAG, "Successfully unpacked aid=$aid from $u, total chapters: ${chapters.size}")
-                            successToc = Toc(chapters = chapters)
-                            // 竞速成功，立即中断其他较慢的线程
-                            for (f in futures) runCatching { f.cancel(true) }
-                            break
-                        } else {
-                            lastError = Exception("未能从文库文本中解析出章节列表: $u")
-                        }
-                    } else {
-                        lastError = Exception("文库直连未返回合法小说文本: $u")
-                    }
-                }
+        for ((idx, u) in distinctUrls.withIndex()) {
+            val timeoutSec = if (idx == 0) 90L else 45L
+            Log.i(TAG, "Fetching direct wenku8 package for aid=$aid from $u (timeout=${timeoutSec}s)")
+            val bytes = Net.getBytes(u, referer = "https://www.wenku8.net/", timeoutSec = timeoutSec)
+            if (bytes == null || bytes.size < 1000) {
+                lastError = Exception("文库直连未返回有效数据: $u")
+                continue
             }
-        } finally {
-            pool.shutdownNow()
+            val text = Exporter.decodeNovelBytes(bytes)
+            if (text.length >= 500 && !text.contains("<html", ignoreCase = true) && !text.contains("<title>Just a moment", ignoreCase = true)) {
+                val pairs = parseTxt(aid, text)
+                if (pairs.isNotEmpty()) {
+                    // 持久化到本地磁盘缓存
+                    runCatching {
+                        localFile.writeText(text, Charsets.UTF_8)
+                    }
+                    fillCache(aid, pairs)
+                    val chapters = pairs.map { it.first }
+                    Log.i(TAG, "Successfully unpacked aid=$aid from $u, total chapters: ${chapters.size}")
+                    successToc = Toc(chapters = chapters)
+                    break
+                } else {
+                    lastError = Exception("未能从文库文本中解析出章节列表: $u")
+                }
+            } else {
+                lastError = Exception("文库直连未返回合法小说文本: $u")
+            }
         }
 
         if (successToc != null) {
