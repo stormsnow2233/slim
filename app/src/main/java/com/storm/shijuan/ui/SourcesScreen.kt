@@ -727,8 +727,8 @@ private fun SourceCard(
                         else -> if (check.ok) androidx.compose.ui.graphics.Color(0xFF4C7A54) else MaterialTheme.colorScheme.error
                     }
                     Text(
-                        if (check.ok) "可用 · ${check.error.ifBlank { "${check.books.size} 本 · ${check.ms}ms" }}"
-                        else "${check.status.label} · ${check.error}",
+                        if (check.ok) "可用 (${check.error.ifBlank { "${check.books.size} 本 ${check.ms}ms" }})"
+                        else "${check.status.label}：${check.error}",
                         fontSize = 11.sp,
                         color = fg,
                     )
@@ -861,7 +861,7 @@ fun MineScreen(
 
         Spacer(Modifier.height(26.dp))
         Text(
-            "拾卷 ${com.storm.shijuan.BuildConfig.VERSION_NAME} · 原生安卓版\n书源内容来自各公开站点，仅供个人阅读使用",
+            "拾卷 ${com.storm.shijuan.BuildConfig.VERSION_NAME}\n书源内容来自各公开站点，仅供个人阅读使用",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             lineHeight = 18.sp,

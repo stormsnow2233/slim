@@ -94,8 +94,8 @@ fun CustomSourceEditScreen(
             base = b,
             charset = charset,
             status = "custom",
-            note = if (listSel.isBlank()) "自己添加的源 · 走通用识别，认不准就在「编辑」里填选择器"
-            else "自己添加的源 · 自定义规则",
+            note = if (listSel.isBlank()) "自己添加的源，走通用识别，认不准就在「编辑」里填选择器"
+            else "自己添加的源，自定义规则",
             search = SearchRule(
                 url = sUrl,
                 method = method,

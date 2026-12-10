@@ -725,11 +725,20 @@ class Store(val context: Context) {
             val set = (0 until a.length()).map { a.getString(it) }
                 .filter { id -> Sources.all.any { it.id == id } }
                 .toMutableSet()
+            var changed = false
             if (!sp.getBoolean("fanqie_default_enabled_v1", false)) {
                 set.add(Fanqie.ID)
+                changed = true
+            }
+            if (!sp.getBoolean("esjzone_default_disabled_v1", false)) {
+                set.remove("esjzone")
+                changed = true
+            }
+            if (changed) {
                 sp.edit()
                     .putString("enabled_sources_v6", JSONArray(set.toList()).toString())
                     .putBoolean("fanqie_default_enabled_v1", true)
+                    .putBoolean("esjzone_default_disabled_v1", true)
                     .apply()
             }
             set.toSet()

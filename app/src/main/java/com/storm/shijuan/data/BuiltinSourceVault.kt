@@ -145,7 +145,7 @@ object BuiltinSourceVault {
             toc = tocRule,
             content = contentRule,
             apiKind = o.optString("apiKind"),
-            enabledByDefault = o.optBoolean("enabledByDefault", false),
+            enabledByDefault = if (o.optString("id") == "esjzone") false else o.optBoolean("enabledByDefault", false),
             probeKeyword = o.optString("probeKeyword"),
             probeUrl = o.optString("probeUrl"),
             probeMode = o.optString("probeMode", "SEARCH"),

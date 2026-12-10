@@ -363,7 +363,7 @@ fun SearchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "开发者 · 全源详情 (${results.size}/${activeSources.size})",
+                            "全源详情 (${results.size}/${activeSources.size})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
@@ -389,8 +389,8 @@ fun SearchScreen(
                                 val h = results[src.id]
                                 val statusText = when {
                                     h == null -> if (running) "请求中…" else "未触发"
-                                    h.ok -> "成功 · ${h.books.size}本 · ${h.ms}ms"
-                                    else -> "失败(${h.status.label}) · ${h.ms}ms · ${h.error}"
+                                    h.ok -> "成功 ${h.books.size}本 (${h.ms}ms)"
+                                    else -> "失败(${h.status.label}) ${h.ms}ms：${h.error}"
                                 }
                                 val color = when {
                                     h == null -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -575,8 +575,8 @@ private fun BookRow(m: MergedBook, onOpen: (Book) -> Unit, modifier: Modifier = 
             Text(
                 buildString {
                     if (m.authors.isNotEmpty()) append(m.authors.joinToString(" / "))
-                    if (b.kind.isNotBlank()) { if (isNotEmpty()) append(" · "); append(b.kind) }
-                    if (b.latest.isNotBlank()) { if (isNotEmpty()) append(" · "); append(b.latest) }
+                    if (b.kind.isNotBlank()) { if (isNotEmpty()) append(" / "); append(b.kind) }
+                    if (b.latest.isNotBlank()) { if (isNotEmpty()) append(" / "); append(b.latest) }
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -157,7 +157,7 @@ fun ShelfScreen(
                     Text("书架", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                     if (offline) {
                         Text(
-                            "离线模式 · 本地书架",
+                            "离线模式（本地书架）",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

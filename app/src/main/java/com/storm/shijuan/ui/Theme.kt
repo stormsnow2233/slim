@@ -29,8 +29,8 @@ import com.storm.shijuan.R
 
 // ── 主题风格枚举 ──
 enum class AppThemeStyle(val id: Int, val title: String, val subtitle: String) {
-    Classic(0, "经典书卷", "国风暖玉 · Google Sans"),
-    MiuiX(1, "MiuiX 极简", "澎湃蔚蓝 · MiSans");
+    Classic(0, "经典书卷", "国风暖玉"),
+    MiuiX(1, "MiuiX 极简", "澎湃蔚蓝");
 
     companion object {
         fun fromId(id: Int): AppThemeStyle = entries.find { it.id == id } ?: Classic

@@ -111,7 +111,7 @@ fun CacheScreen(
             Column(Modifier.weight(1f)) {
                 Text("缓存管理", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "漫画 ${comics.size} 本 · 小说 ${novels.size} 本 · 共约 ${fmtBytes(comicBytes + novelBytes)}",
+                    "漫画 ${comics.size} 本，小说 ${novels.size} 本，共约 ${fmtBytes(comicBytes + novelBytes)}",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

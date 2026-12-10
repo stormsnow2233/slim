@@ -148,7 +148,7 @@ fun JmComicScreen(
                     }
                 }
                 Text(
-                    "JMcomic 禁漫 · 单源独享 · 极速检索",
+                    "JMcomic 禁漫",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -169,7 +169,6 @@ fun SettingsScreen(
                         ThemeStyleCard(
                             modifier = Modifier.weight(1f),
                             title = "经典书卷",
-                            subtitle = "国风暖玉 · Google Sans",
                             paletteColors = listOf(Color(0xFFF8F3EA), Color(0xFF9C4A2F), Color(0xFF5C7A5A)),
                             selected = store.currentThemeStyle == AppThemeStyle.Classic.id,
                             onClick = { store.setAppThemeStyle(AppThemeStyle.Classic.id) },
@@ -177,7 +176,6 @@ fun SettingsScreen(
                         ThemeStyleCard(
                             modifier = Modifier.weight(1f),
                             title = "MiuiX 极简",
-                            subtitle = "澎湃蔚蓝 · MiSans",
                             paletteColors = listOf(Color(0xFFF7F7F7), Color(0xFF3482FF), Color(0xFF00C4B4)),
                             selected = store.currentThemeStyle != AppThemeStyle.Classic.id,
                             onClick = { store.setAppThemeStyle(AppThemeStyle.MiuiX.id) },
@@ -192,7 +190,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "书源管理",
-                    subtitle = "已启用 $enabledCount 个书源 · 包含轻小说文库、漫画柜、笔趣阁等 20+ 源与自定义源",
+                    subtitle = "已启用 $enabledCount 个书源，包含内置与自定义书源",
                     icon = Icons.Rounded.Layers,
                     onClick = onOpenSources,
                 )
@@ -379,7 +377,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "网络设置",
-                    subtitle = if (Net.proxy().usable && Net.proxy().enabled) "已开启自定义代理 · ${Net.proxy().host}:${Net.proxy().port}" else "直连模式 · 支持配置自定义代理与站点反代",
+                    subtitle = if (Net.proxy().usable && Net.proxy().enabled) "已开启自定义代理 (${Net.proxy().host}:${Net.proxy().port})" else "直连模式，支持配置自定义代理与站点反代",
                     icon = Icons.Rounded.Wifi,
                     onClick = onOpenNetwork
                 )
@@ -1530,7 +1528,6 @@ private fun ThemeSettingsCard(
 private fun ThemeStyleCard(
     modifier: Modifier = Modifier,
     title: String,
-    subtitle: String,
     paletteColors: List<Color>,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1547,9 +1544,13 @@ private fun ThemeStyleCard(
         color = containerBg
     ) {
         Column(
-            modifier = Modifier.padding(12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 92.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 色彩胶囊展示
+            // 色彩展示
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1581,16 +1582,10 @@ private fun ThemeStyleCard(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                fontSize = 20.sp,
+                lineHeight = 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 15.sp
             )
         }
     }

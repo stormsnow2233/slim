@@ -584,13 +584,13 @@ fun DetailScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     when {
-                                        isAllCached -> "已完成整本离线 · 全书共 ${toc.size} 章均已存入本地"
-                                        isRunning -> "正在离线中 · ${dlTask?.doneChapters ?: cachedCount}/${toc.size} 章" +
-                                            (if (dlTask?.speedFormatted?.isNotBlank() == true) " · ${dlTask.speedFormatted}" else "")
-                                        dlTask?.state == STATE_PAUSED -> "离线已暂停 · 已缓存 $cachedCount/${toc.size} 章"
-                                        dlTask?.state == com.storm.shijuan.data.STATE_ERROR -> "离线未完成 · 已缓存 $cachedCount/${toc.size} 章，点重试"
-                                        cachedCount > 0 -> "已离线 $cachedCount/${toc.size} 章 · 随时可离线阅读"
-                                        else -> "整本离线缓存 · 5协程极速下载，断网随心读"
+                                        isAllCached -> "已完成整本离线，全书共 ${toc.size} 章均已存入本地"
+                                        isRunning -> "正在离线 (${dlTask?.doneChapters ?: cachedCount}/${toc.size} 章)" +
+                                            (if (dlTask?.speedFormatted?.isNotBlank() == true) " (${dlTask.speedFormatted})" else "")
+                                        dlTask?.state == STATE_PAUSED -> "离线已暂停，已缓存 $cachedCount/${toc.size} 章"
+                                        dlTask?.state == com.storm.shijuan.data.STATE_ERROR -> "离线未完成，已缓存 $cachedCount/${toc.size} 章，点重试"
+                                        cachedCount > 0 -> "已离线 $cachedCount/${toc.size} 章，可离线阅读"
+                                        else -> "整本离线缓存，断网随心读"
                                     },
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
