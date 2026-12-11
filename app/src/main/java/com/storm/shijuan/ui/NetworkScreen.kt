@@ -178,6 +178,34 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                 .verticalScroll(rememberPersistedScrollState("network_screen"))
                 .padding(horizontal = 16.dp)
         ) {
+            // ── Cloudflare 优选 IP ──
+            var cfPreferredIp by remember { mutableStateOf(store.cfPreferredIpEnabled()) }
+            LiquidGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Cloudflare 优选 IP", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "自动测速并优选低延迟节点访问内置反代与 Cloudflare 站点，关闭则使用系统默认 DNS",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    AdaptiveSwitch(
+                        checked = cfPreferredIp,
+                        onCheckedChange = { checked ->
+                            cfPreferredIp = checked
+                            store.setCfPreferredIpEnabled(checked)
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
             // ── 自定义代理卡片 ──
             LiquidGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {

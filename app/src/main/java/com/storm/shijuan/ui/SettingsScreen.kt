@@ -468,7 +468,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "实验性功能",
-                    subtitle = "Cloudflare 优选 IP、液态玻璃、E-Ink、AI 听书、公告铃铛、开发者模式",
+                    subtitle = "液态玻璃、E-Ink、AI 听书、公告铃铛、开发者模式",
                     icon = Icons.Rounded.AutoAwesome,
                     onClick = onOpenExperimentalSettings,
                 )
@@ -528,7 +528,6 @@ fun ExperimentalSettingsScreen(
     onOpenTtsSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var cfPreferredIp by remember { mutableStateOf(store.cfPreferredIpEnabled()) }
     var showLogDialog by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
@@ -573,17 +572,6 @@ fun ExperimentalSettingsScreen(
                     icon = Icons.Rounded.Notifications,
                     checked = store.isNoticeEnabled,
                     onCheckedChange = { store.saveNoticeEnabled(it) },
-                )
-                MiuixDivider(hasIcon = true)
-                MiuixSwitchPreference(
-                    title = "Cloudflare 优选 IP",
-                    subtitle = "自动测速并优选低延迟节点访问内置反代，关闭则使用系统默认 DNS",
-                    icon = Icons.Rounded.Speed,
-                    checked = cfPreferredIp,
-                    onCheckedChange = { checked ->
-                        cfPreferredIp = checked
-                        store.setCfPreferredIpEnabled(checked)
-                    },
                 )
                 MiuixDivider(hasIcon = true)
                 MiuixSwitchPreference(
