@@ -1005,8 +1005,8 @@ fun AboutScreen(onBack: () -> Unit) {
     }
     val maintainers = remember {
         listOf(
-            Triple("stormsnow2233", "项目作者 · 核心维护者", "https://github.com/stormsnow2233"),
-            Triple("StarWhiteIsBusy", "核心贡献者 · 维护者", "https://github.com/StarWhiteIsBusy"),
+            listOf("stormsnow2233", "项目作者 / 核心维护者", "https://github.com/stormsnow2233", "https://github.com/stormsnow2233.png"),
+            listOf("StarWhiteIsBusy", "核心贡献者 / 维护者", "https://github.com/StarWhiteIsBusy", "https://github.com/StarWhiteIsBusy.png"),
         )
     }
 
@@ -1043,7 +1043,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 .fillMaxSize()
                 .padding(padding)
                 .adaptiveOverScroll()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberPersistedScrollState("settings_about"))
                 .padding(horizontal = 16.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1087,20 +1087,64 @@ fun AboutScreen(onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth()) {
                 MiuixSectionHeader("作者")
                 MiuixCardGroup {
-                    maintainers.forEachIndexed { idx, (name, role, url) ->
+                    maintainers.forEachIndexed { idx, item ->
+                        val (name, role, url, avatarUrl) = item
                         if (idx > 0) MiuixDivider(hasIcon = true)
-                        MiuixPreferenceItem(
-                            title = name,
-                            subtitle = role,
-                            icon = Icons.Rounded.Person,
-                            onClick = {
-                                runCatching {
-                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    runCatching {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
                                 }
-                            },
-                        )
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = avatarUrl,
+                                contentDescription = name,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = role,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                Icons.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            )
+                        }
                     }
                 }
+            }
+            Spacer(Modifier.height(28.dp))
+            TextButton(
+                onClick = {
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("QQ交流群", "892101334"))
+                    Toast.makeText(ctx, "已复制 QQ 交流群号：892101334", Toast.LENGTH_SHORT).show()
+                }
+            ) {
+                Text(
+                    text = "QQ 交流群：892101334",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
