@@ -149,7 +149,7 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .adaptiveOverScroll()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberPersistedScrollState("settings_main"))
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             // ── 外观与主题 ──
@@ -552,7 +552,7 @@ fun ExperimentalSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberPersistedScrollState("settings_exp"))
                 .padding(bottom = 32.dp),
         ) {
             MiuixSectionHeader("网络与渲染")
@@ -1119,7 +1119,7 @@ fun ThemeSettingsScreen(store: Store, onBack: () -> Unit) {
             else TopAppBar(title = { Text("主题") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent))
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).adaptiveOverScroll().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).adaptiveOverScroll().verticalScroll(rememberPersistedScrollState("settings_theme")).padding(16.dp)) {
             ThemeSettingsCard(
                 currentStyle = store.currentThemeStyle,
                 onStyleChange = { store.setAppThemeStyle(it) },

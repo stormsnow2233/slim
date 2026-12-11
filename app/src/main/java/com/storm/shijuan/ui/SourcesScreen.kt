@@ -328,6 +328,7 @@ fun SourcesScreen(
         }
 
         LazyColumn(
+            state = rememberPersistedLazyListState("sources_list"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier

@@ -522,7 +522,7 @@ fun SearchScreen(
                 else "换个书名或作者试试，也可以到书源页多开几个源",
             )
         } else {
-            val resultListState = rememberLazyListState()
+            val resultListState = rememberPersistedLazyListState("search_results")
             var userScrolled by remember(searched) { mutableStateOf(false) }
             LaunchedEffect(resultListState.isScrollInProgress) {
                 if (resultListState.isScrollInProgress) {

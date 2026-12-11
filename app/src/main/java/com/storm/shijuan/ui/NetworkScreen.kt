@@ -175,7 +175,7 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberPersistedScrollState("network_screen"))
                 .padding(horizontal = 16.dp)
         ) {
             // ── 自定义代理卡片 ──

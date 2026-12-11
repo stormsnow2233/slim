@@ -976,7 +976,7 @@ class Store(val context: Context) {
 
     fun noticeUrl(): String {
         val value = sp.getString("notice_api_url", null)?.trim().orEmpty()
-        return value.ifBlank { "https://shijuan-notice.tomsu-2.workers.dev/api/notices" }
+        return if (value.isBlank() || value.contains("workers.dev")) "https://shijuan-notice.pages.dev/api/notices" else value
     }
 
     fun readNoticeId(): String = sp.getString("read_notice_id", "").orEmpty()

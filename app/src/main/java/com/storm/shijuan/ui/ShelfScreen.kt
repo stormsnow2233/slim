@@ -273,6 +273,7 @@ fun ShelfScreen(
             }
 
             LazyColumn(
+                state = rememberPersistedLazyListState("shelf_main"),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             ) {

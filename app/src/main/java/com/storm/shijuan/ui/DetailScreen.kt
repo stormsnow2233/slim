@@ -763,6 +763,7 @@ fun DetailScreen(
                         if (orderAscending) toc.take(12) else toc.takeLast(12).asReversed()
                     }
                     LazyColumn(
+                        state = rememberPersistedLazyListState("detail_${book.url}"),
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {

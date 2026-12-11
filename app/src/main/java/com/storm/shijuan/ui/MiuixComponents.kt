@@ -694,3 +694,36 @@ fun Modifier.adaptiveOverScroll(): Modifier =
     } else {
         this
     }
+
+private object ScrollPositionStore {
+    val scrollOffsets = HashMap<String, Int>()
+    val lazyPositions = HashMap<String, Pair<Int, Int>>()
+}
+
+@Composable
+fun rememberPersistedScrollState(key: String): androidx.compose.foundation.ScrollState {
+    val initial = remember(key) { ScrollPositionStore.scrollOffsets[key] ?: 0 }
+    val state = androidx.compose.foundation.rememberScrollState(initial)
+    DisposableEffect(key, state) {
+        onDispose {
+            ScrollPositionStore.scrollOffsets[key] = state.value
+        }
+    }
+    return state
+}
+
+@Composable
+fun rememberPersistedLazyListState(key: String): androidx.compose.foundation.lazy.LazyListState {
+    val initial = remember(key) { ScrollPositionStore.lazyPositions[key] ?: (0 to 0) }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState(
+        initialFirstVisibleItemIndex = initial.first,
+        initialFirstVisibleItemScrollOffset = initial.second,
+    )
+    DisposableEffect(key, state) {
+        onDispose {
+            ScrollPositionStore.lazyPositions[key] =
+                state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
+        }
+    }
+    return state
+}
