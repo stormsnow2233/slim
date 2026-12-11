@@ -52,6 +52,7 @@ val LocalAppThemeStyle = compositionLocalOf { AppThemeStyle.Classic }
 val LocalAppThemeSeedColor = compositionLocalOf<Color?> { null }
 val LocalEinkMode = compositionLocalOf { false }
 val LocalEinkDark = compositionLocalOf { false }
+val LocalM3ExpressiveEnabled = compositionLocalOf { false }
 
 // ── 经典书卷色：暖米白 + 赭石 ──
 val Paper = Color(0xFFF8F3EA)
@@ -276,6 +277,14 @@ private val MiuixShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+private val ExpressiveShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(34.dp),
+)
+
 private val EinkLightColors = lightColorScheme(
     primary = Color.Black,
     onPrimary = Color.White,
@@ -330,6 +339,7 @@ fun ShijuanTheme(
     isLiquidGlass: Boolean = true,
     isEinkMode: Boolean = false,
     isEinkDark: Boolean = false,
+    isM3Expressive: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val themeStyle = AppThemeStyle.fromId(style)
@@ -421,18 +431,25 @@ fun ShijuanTheme(
             }
         }
     }
+    val expressiveActive = themeStyle == AppThemeStyle.Classic && isM3Expressive && !isEinkMode
+    val activeShapes = when {
+        themeStyle == AppThemeStyle.MiuiX -> MiuixShapes
+        expressiveActive -> ExpressiveShapes
+        else -> Shapes()
+    }
     CompositionLocalProvider(
         LocalAppThemeStyle provides themeStyle,
         LocalAppThemeSeedColor provides (customSeedColor?.let { Color(it) }),
         LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode),
         LocalEinkMode provides isEinkMode,
         LocalEinkDark provides isEinkDark,
+        LocalM3ExpressiveEnabled provides expressiveActive,
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = currentFontFamily),
     ) {
         MaterialTheme(
             colorScheme = colors,
             typography = typography,
-            shapes = if (themeStyle == AppThemeStyle.MiuiX) MiuixShapes else Shapes(),
+            shapes = activeShapes,
         ) {
             // Keep the content at the same composition location when switching styles,
             // so remembered navigation and screen state are not discarded.

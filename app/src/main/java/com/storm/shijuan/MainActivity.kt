@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             val isLiquidGlass = store.isLiquidGlassEnabled
             val isEinkMode = store.isEinkModeEnabled
             val isEinkDark = store.isEinkDarkBackground
+            val isM3Expressive = store.isM3ExpressiveEnabled
             ShijuanTheme(
                 style = style,
                 dark = dark,
@@ -73,6 +74,7 @@ class MainActivity : ComponentActivity() {
                 isLiquidGlass = isLiquidGlass,
                 isEinkMode = isEinkMode,
                 isEinkDark = isEinkDark,
+                isM3Expressive = isM3Expressive,
             ) {
                 LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
                     ShijuanApp(store)

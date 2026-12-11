@@ -557,6 +557,16 @@ fun ExperimentalSettingsScreen(
         ) {
             MiuixSectionHeader("网络与渲染")
             MiuixCardGroup {
+                if (store.currentThemeStyle == AppThemeStyle.Classic.id) {
+                    MiuixSwitchPreference(
+                        title = "Material 3 Expressive",
+                        subtitle = "启用新版 MD3 弹性动效、更大几何圆角与表现力字体层级",
+                        icon = Icons.Rounded.Palette,
+                        checked = store.isM3ExpressiveEnabled,
+                        onCheckedChange = { store.saveM3ExpressiveEnabled(it) },
+                    )
+                    MiuixDivider(hasIcon = true)
+                }
                 MiuixSwitchPreference(
                     title = "公告通知铃铛",
                     subtitle = "在书架右上角显示铃铛图标，查看书源维护与反代状态公告",

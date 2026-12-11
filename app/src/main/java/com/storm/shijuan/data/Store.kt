@@ -985,6 +985,15 @@ class Store(val context: Context) {
         sp.edit().putString("read_notice_id", id).apply()
     }
 
+    // ── 实验性：Material 3 Expressive 动效与形态（仅经典 MD 主题下展示） ──
+    var isM3ExpressiveEnabled by mutableStateOf(sp.getBoolean("exp_m3_expressive", false))
+        private set
+
+    fun saveM3ExpressiveEnabled(enabled: Boolean) {
+        isM3ExpressiveEnabled = enabled
+        sp.edit().putBoolean("exp_m3_expressive", enabled).apply()
+    }
+
     // ── 主题风格与深色模式偏好 ──
     var currentThemeStyle by mutableIntStateOf(sp.getInt("app_theme_style", 0))
         private set

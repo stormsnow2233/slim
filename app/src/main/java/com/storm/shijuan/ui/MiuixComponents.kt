@@ -278,12 +278,15 @@ fun MiuixCardGroup(
             content = content
         )
     } else {
+        val expressive = LocalM3ExpressiveEnabled.current
+        val cardShape = if (expressive) MaterialTheme.shapes.large else RoundedCornerShape(16.dp)
         Surface(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp)),
-            shape = RoundedCornerShape(16.dp),
+                .clip(cardShape),
+            shape = cardShape,
             color = MaterialTheme.colorScheme.surface,
+            tonalElevation = if (expressive) 2.dp else 0.dp,
             shadowElevation = 0.dp
         ) {
             Column(
