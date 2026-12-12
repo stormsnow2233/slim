@@ -250,13 +250,8 @@ class ManhuaguiComicSource : ComicSource {
         val unpacked = unpack(payload, a, c, dictList)
 
         // 解包后可能是 SMH.imgData({...}).preInit() 或新版 SMH.reader({"images":[...],"sl":{...}}).preInit()
-        val jsonMatch = Regex("""\{"b":\[[\s\S]*?\][\s\S]*?"path":"[\s\S]*?\}""").find(unpacked)
-            ?: Regex("""\{[\s\S]*?"files":\[[\s\S]*?\][\s\S]*?"path":"[\s\S]*?\}""").find(unpacked)
-            ?: Regex("""\{[\s\S]*?"images":\[[\s\S]*?\][\s\S]*?\}""").find(unpacked)
-            ?: Regex("""\{[\s\S]*?"path":"[\s\S]*?\}""").find(unpacked)
+        val jsonStr = extractBalancedJson(unpacked)
             ?: throw IllegalStateException("未能从解包代码中提取图片 JSON 配置")
-
-        val jsonStr = jsonMatch.groupValues[0]
         val obj = JSONObject(jsonStr)
 
         val filesArr = obj.optJSONArray("images")
@@ -348,6 +343,41 @@ class ManhuaguiComicSource : ComicSource {
             return wrapImageIfProxied(resolved)
         }
         return resolved
+    }
+
+    private fun extractBalancedJson(text: String): String? {
+        val anchor = Regex("""(?:SMH\.(?:reader|imgData)\s*\(|)\s*\{(?=(?:[^}]*)"(?:images|b|files|path)"\s*:)""")
+            .find(text)
+            ?: Regex("""\{""").find(text)
+            ?: return null
+        val start = text.indexOf('{', anchor.range.first)
+        if (start < 0) return null
+        var depth = 0
+        var inStr = false
+        var escaped = false
+        for (i in start until text.length) {
+            val ch = text[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (inStr) {
+                if (ch == '\\') escaped = true
+                else if (ch == '"') inStr = false
+                continue
+            }
+            when (ch) {
+                '"' -> inStr = true
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        return text.substring(start, i + 1)
+                    }
+                }
+            }
+        }
+        return null
     }
 
     private fun stripHtml(s: String): String =
