@@ -852,12 +852,27 @@ fun MineScreen(
         Spacer(Modifier.height(20.dp))
         Text("数据", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
+        var showClearHistory by remember { mutableStateOf(false) }
         Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
             Column {
-                ListRow("清空搜索历史") { store.clearHistory() }
+                ListRow("清空搜索历史") { showClearHistory = true }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 ListRow("清除离线缓存") { showClear = true }
             }
+        }
+        if (showClearHistory) {
+            AdaptiveDialog(
+                onDismissRequest = { showClearHistory = false },
+                title = { Text("清空搜索历史？") },
+                text = { Text("确定要清空全部搜索历史记录吗？") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showClearHistory = false
+                        store.clearHistory()
+                    }) { Text("清空") }
+                },
+                dismissButton = { TextButton(onClick = { showClearHistory = false }) { Text("取消") } },
+            )
         }
 
         Spacer(Modifier.height(26.dp))

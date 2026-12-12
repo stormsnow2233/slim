@@ -587,8 +587,9 @@ object ComicDownloader {
         val reqHeaders = ComicRepo.imageHeaders(comic) + pages.headers
         val referer = pages.referer.ifBlank { reqHeaders["Referer"].orEmpty() }
 
-        // 控制单话并发为 4，避免对图床并发过高触发 CDN 限流超时；重试时支持备线切换。
-        val semaphore = Semaphore(4)
+        // CDN/反代源（漫画柜、包子、JM）用 8 并发提速，直连老站保持 4 并发避免触发风控限流。
+        val concurrency = if (comic.sourceId in setOf("manhuagui", "baozi", "jm")) 8 else 4
+        val semaphore = Semaphore(concurrency)
         val okCounter = AtomicInteger(0)
 
         coroutineScope {

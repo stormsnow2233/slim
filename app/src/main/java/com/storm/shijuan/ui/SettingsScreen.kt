@@ -389,15 +389,34 @@ fun SettingsScreen(
                     onClick = onOpenCache
                 )
                 MiuixDivider(hasIcon = true)
+                var showClearHistoryConfirm by remember { mutableStateOf(false) }
                 MiuixPreferenceItem(
                     title = "清空搜索历史",
-                    subtitle = "一键清除小说和漫画搜索框的历史关键词记录",
+                    subtitle = "清除小说和漫画搜索框的历史关键词记录",
                     icon = Icons.Rounded.History,
-                    onClick = {
-                        store.clearHistory()
-                        Toast.makeText(ctx, "搜索历史已清空", Toast.LENGTH_SHORT).show()
-                    }
+                    onClick = { showClearHistoryConfirm = true }
                 )
+                if (showClearHistoryConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showClearHistoryConfirm = false },
+                        title = { Text("清空搜索历史") },
+                        text = { Text("确定要清空全部搜索历史记录吗？") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showClearHistoryConfirm = false
+                                store.clearHistory()
+                                Toast.makeText(ctx, "搜索历史已清空", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Text("清空", color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showClearHistoryConfirm = false }) {
+                                Text("取消")
+                            }
+                        },
+                    )
+                }
             }
 
             // ── 软件更新 ──
