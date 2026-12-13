@@ -1083,17 +1083,6 @@ class Store(val context: Context) {
     val isEinkDarkBackground: Boolean
         get() = isEinkModeEnabled && (einkScreenType == "oled" || einkLcdDark)
 
-    // ── 实验性功能：AI 听书（本地 TTS + 分角） ──
-    var isTtsExperimentalEnabled: Boolean by mutableStateOf(
-        sp.getBoolean("tts_experimental_enabled", false)
-    )
-        private set
-
-    fun saveTtsExperimentalEnabled(enabled: Boolean) {
-        isTtsExperimentalEnabled = enabled
-        sp.edit().putBoolean("tts_experimental_enabled", enabled).apply()
-    }
-
     // ── 实验性功能：开发者模式（完整日志 + 搜索诊断） ──
     var isDevModeEnabled: Boolean by mutableStateOf(
         sp.getBoolean("dev_mode_experimental_enabled", false)
@@ -1107,42 +1096,9 @@ class Store(val context: Context) {
         if (enabled) DevLog.d("DevMode", "开发者模式已开启，日志文件：${DevLog.logFilePath()}")
     }
 
-    fun ttsAiRoleEnabled(): Boolean = sp.getBoolean("tts_ai_role_enabled", false)
-    fun setTtsAiRoleEnabled(enabled: Boolean) {
-        sp.edit().putBoolean("tts_ai_role_enabled", enabled).apply()
-    }
-
-    fun ttsAiBaseUrl(): String =
-        sp.getString("tts_ai_base_url", "https://api.siliconflow.cn/v1") ?: "https://api.siliconflow.cn/v1"
-
-    fun setTtsAiBaseUrl(url: String) {
-        sp.edit().putString("tts_ai_base_url", url.trim()).apply()
-    }
-
-    fun ttsAiModel(): String =
-        sp.getString("tts_ai_model", "Qwen/Qwen2.5-7B-Instruct") ?: "Qwen/Qwen2.5-7B-Instruct"
-
-    fun setTtsAiModel(model: String) {
-        sp.edit().putString("tts_ai_model", model.trim()).apply()
-    }
-
-    fun ttsAiApiKey(): String = sp.getString("tts_ai_api_key", "") ?: ""
-    fun setTtsAiApiKey(key: String) {
-        sp.edit().putString("tts_ai_api_key", key.trim()).apply()
-    }
-
     fun ttsSpeed(): Float = sp.getFloat("tts_speed", 1.0f).coerceIn(0.5f, 2.5f)
     fun setTtsSpeed(speed: Float) {
         sp.edit().putFloat("tts_speed", speed.coerceIn(0.5f, 2.5f)).apply()
-    }
-
-    fun ttsPagesUrl(): String =
-        sp.getString("tts_pages_url", TtsAssetManager.DEFAULT_PAGES_URL)
-            ?.trim()?.ifBlank { TtsAssetManager.DEFAULT_PAGES_URL }
-            ?: TtsAssetManager.DEFAULT_PAGES_URL
-
-    fun setTtsPagesUrl(url: String) {
-        sp.edit().putString("tts_pages_url", url.trim()).apply()
     }
 
     fun saveTtsProgress(chapterKey: String, segmentIndex: Int) {

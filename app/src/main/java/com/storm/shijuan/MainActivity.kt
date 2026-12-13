@@ -99,7 +99,6 @@ sealed class Route {
     data object Settings : Route()
     data object Theme : Route()
     data object About : Route()
-    data object TtsSettings : Route()
     data object ExperimentalSettings : Route()
     data class Cache(val fromSettings: Boolean = false) : Route()
     data class Network(val fromSettings: Boolean = true) : Route()
@@ -123,7 +122,6 @@ private fun routeDepth(r: Route): Int = when (r) {
     is Route.Settings -> 1
     is Route.Theme -> 2
     is Route.About -> 2
-    is Route.TtsSettings -> 3
     is Route.ExperimentalSettings -> 2
     is Route.Detail -> 1
     is Route.ComicDetail -> if (r.fromCache) 3 else 1
@@ -205,7 +203,6 @@ fun ShijuanApp(store: Store) {
                 is Route.Cache -> if (r.fromSettings) Route.Settings else Route.Main
                 is Route.About -> Route.Settings
                 is Route.Theme -> Route.Settings
-                is Route.TtsSettings -> Route.ExperimentalSettings
                 is Route.ExperimentalSettings -> Route.Settings
                 is Route.Settings -> Route.Main
                 else -> Route.Main
@@ -421,11 +418,8 @@ fun ShijuanApp(store: Store) {
 
                         is Route.About -> AboutScreen(onBack = { route = Route.Settings })
 
-                        is Route.TtsSettings -> TtsSettingsScreen(store = store, onBack = { route = Route.ExperimentalSettings })
-
                         is Route.ExperimentalSettings -> ExperimentalSettingsScreen(
                             store = store,
-                            onOpenTtsSettings = { route = Route.TtsSettings },
                             onBack = { route = Route.Settings },
                         )
 

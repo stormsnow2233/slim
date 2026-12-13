@@ -92,7 +92,7 @@ object TtsPlayer {
 
         loadJob = scope.launch {
             val split = withContext(Dispatchers.IO) {
-                TtsRoleSplitter.splitChapter(appCtx, chapterKey, paragraphs, store)
+                TtsRoleSplitter.splitByRules(paragraphs)
             }
             if (split.isEmpty()) {
                 isLoading = false

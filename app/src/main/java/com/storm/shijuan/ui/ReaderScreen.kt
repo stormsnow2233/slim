@@ -784,11 +784,9 @@ fun ReaderScreen(
                         switchChapter(index - 1)
                     }
                     BarAction("目录", Icons.Rounded.FormatListBulleted, theme, true) { showToc = true }
-                    if (store.isTtsExperimentalEnabled) {
-                        BarAction("听书", Icons.Rounded.Headphones, theme, !loading && content != null) {
-                            showBar = false
-                            startTtsForCurrentChapter()
-                        }
+                    BarAction("听书", Icons.Rounded.Headphones, theme, !loading && content != null) {
+                        showBar = false
+                        startTtsForCurrentChapter()
                     }
                     BarAction("设置", Icons.Rounded.TextFields, theme, true) { showSettings = true }
                     BarAction("下一章", Icons.AutoMirrored.Rounded.KeyboardArrowRight, theme, index < currentChapters.size - 1) {
@@ -799,8 +797,8 @@ fun ReaderScreen(
         }
     }
 
-    // ── 听书浮动控制条（实验性功能） ──
-    if (store.isTtsExperimentalEnabled && TtsPlayer.isActive && !showBar) {
+    // ── 听书浮动控制条 ──
+    if (TtsPlayer.isActive && !showBar) {
         Box(
             Modifier
                 .fillMaxSize()
