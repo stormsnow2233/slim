@@ -587,7 +587,7 @@ private fun SectionDrawer(
             val on = s == current
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 14.dp, vertical = 3.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(
@@ -595,32 +595,24 @@ private fun SectionDrawer(
                         else androidx.compose.ui.graphics.Color.Transparent
                     )
                     .clickable { onPick(s) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     imageVector = s.icon,
                     contentDescription = s.label,
                     tint = if (on) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                    modifier = Modifier.size(22.dp),
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                    modifier = Modifier.size(24.dp),
                 )
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = s.label,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = s.desc,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                }
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = s.label,
+                    fontSize = 20.sp,
+                    fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
                 if (on) {
                     if (isMiuix) {
                         Icon(
@@ -630,7 +622,7 @@ private fun SectionDrawer(
                             modifier = Modifier.size(20.dp),
                         )
                     } else {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                     }
                 }
             }
@@ -640,37 +632,29 @@ private fun SectionDrawer(
         HorizontalDivider(Modifier.padding(horizontal = 24.dp))
         Spacer(Modifier.height(10.dp))
 
-        // 缓存管理：哪本存了多少、存全没有、不要了怎么删
+        // 下载入口
         Row(
             modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 3.dp)
+                .padding(horizontal = 14.dp, vertical = 4.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .clickable { onOpenCache() }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = Icons.Rounded.FolderOpen,
                 contentDescription = "下载",
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                modifier = Modifier.size(24.dp),
             )
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "下载",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = "离线漫画 · 小说 · 阅读进度",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = "下载",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
         }
 
         Spacer(Modifier.weight(1f))
@@ -680,34 +664,26 @@ private fun SectionDrawer(
         // 设置入口
         Row(
             modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 3.dp)
+                .padding(horizontal = 14.dp, vertical = 4.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .clickable { onOpenSettings() }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = Icons.Rounded.Settings,
                 contentDescription = "设置",
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                modifier = Modifier.size(24.dp),
             )
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "设置",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = "阅读偏好 · 自动更新 · 关于",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = "设置",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
         }
         Spacer(Modifier.navigationBarsPadding())
         Spacer(Modifier.height(8.dp))

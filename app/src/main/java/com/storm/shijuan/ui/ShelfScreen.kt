@@ -342,12 +342,34 @@ fun ShelfScreen(
                                                 onLongClick = { onRemoveNovelRecord(rec.book) },
                                             )
                                     ) {
-                                        BookCover(
-                                            cover = rec.book.cover,
-                                            name = rec.book.name,
-                                            modifier = Modifier.fillMaxWidth().aspectRatio(0.72f),
-                                            corner = 8.dp,
-                                        )
+                                        Box {
+                                            BookCover(
+                                                cover = rec.book.cover,
+                                                name = rec.book.name,
+                                                modifier = Modifier.fillMaxWidth().aspectRatio(0.72f),
+                                                corner = 8.dp,
+                                            )
+                                            if (rec.progress > 0f) {
+                                                val pct = (rec.progress * 100).toInt().coerceIn(1, 100)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(4.dp)
+                                                        .background(
+                                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                                            RoundedCornerShape(4.dp),
+                                                        )
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        "$pct%",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Spacer(Modifier.height(4.dp))
                                         Text(
                                             rec.book.name,
@@ -433,6 +455,8 @@ fun ShelfScreen(
                                                 corner = 9.dp,
                                             )
                                             if (item.totalChapters > 0) {
+                                                val pct = ((item.chapterIndex + 1).toFloat() / item.totalChapters * 100)
+                                                    .toInt().coerceIn(0, 100)
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.BottomEnd)
@@ -441,11 +465,12 @@ fun ShelfScreen(
                                                             MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                                                             RoundedCornerShape(4.dp),
                                                         )
-                                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp)
                                                 ) {
                                                     Text(
-                                                        "${item.chapterIndex + 1}/${item.totalChapters}",
-                                                        fontSize = 9.sp,
+                                                        "$pct%",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     )
                                                 }
@@ -637,19 +662,27 @@ fun ShelfScreen(
                                                 modifier = Modifier.fillMaxWidth().aspectRatio(0.72f),
                                                 corner = 9.dp,
                                             )
-                                            val cached = ComicDownloader.cachedChapters(c).size
-                                            if (cached > 0) {
+                                            val comicRec = comicRecords.firstOrNull { it.comic.url == c.url }
+                                            val totalCh = ComicDownloader.localChapters(c).size
+                                            if (comicRec != null && totalCh > 0) {
+                                                val pct = ((comicRec.chapterIndex + 1).toFloat() / totalCh * 100)
+                                                    .toInt().coerceIn(0, 100)
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.BottomEnd)
                                                         .padding(4.dp)
                                                         .background(
-                                                            Color(0xCC000000),
+                                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                                                             RoundedCornerShape(4.dp),
                                                         )
-                                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp)
                                                 ) {
-                                                    Text("已存 $cached", fontSize = 9.sp, color = Color.White)
+                                                    Text(
+                                                        "$pct%",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
                                                 }
                                             }
                                         }

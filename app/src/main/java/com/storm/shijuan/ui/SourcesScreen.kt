@@ -698,14 +698,6 @@ private fun SourceCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Spacer(Modifier.width(8.dp))
-                    when (src.status) {
-                        "verified" -> TinyTag("已实测", androidx.compose.ui.graphics.Color(0xFF4C7A54))
-                        "local" -> TinyTag("国内直连", MaterialTheme.colorScheme.primary)
-                        "api" -> TinyTag("接口", androidx.compose.ui.graphics.Color(0xFF456B8A))
-                        "custom" -> TinyTag("自定义", androidx.compose.ui.graphics.Color(0xFF8A5A2B))
-                        else -> {}
-                    }
                     if (check != null && !check.ok) {
                         Spacer(Modifier.width(6.dp))
                         when (check.status) {

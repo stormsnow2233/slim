@@ -378,14 +378,16 @@ fun CacheScreen(
                                     e.ok || task?.state == STATE_DONE -> EhDownloadStatus.DONE
                                     else -> EhDownloadStatus.FAILED
                                 }
-                                val rec = store.comicRecordOf(e.comic)
-                                val readProgress = if (rec != null && e.total > 0) {
-                                    ((rec.chapterIndex + 1).toFloat() / e.total).coerceIn(0f, 1f)
-                                } else 0f
+                                val downloadProgress = when {
+                                    isRunning && task.total > 0 -> (task.doneChapters.toFloat() / task.total).coerceIn(0f, 1f)
+                                    e.total > 0 -> (e.cachedCount.toFloat() / e.total).coerceIn(0f, 1f)
+                                    e.ok -> 1f
+                                    else -> 0f
+                                }
                                 val leftMeta = if (isRunning) {
-                                    "${task.doneChapters}/${task.total} 话 · 阅读 ${(readProgress * 100).toInt()}%"
+                                    "${task.doneChapters}/${task.total} 话 · ${(downloadProgress * 100).toInt()}%"
                                 } else {
-                                    "${e.cachedCount}/${e.total} 话 · 阅读 ${(readProgress * 100).toInt()}%"
+                                    "${e.cachedCount}/${e.total} 话 · ${(downloadProgress * 100).toInt()}%"
                                 }
                                 val rightMeta = when {
                                     isRunning -> task.speedFormatted.ifBlank { "下载中…" }
@@ -401,7 +403,7 @@ fun CacheScreen(
                                     author = e.comic.author.ifBlank { e.comic.sourceName.ifBlank { "未知作者" } },
                                     leftMeta = leftMeta,
                                     rightMeta = rightMeta,
-                                    readProgress = readProgress,
+                                    readProgress = downloadProgress,
                                     status = status,
                                     isDownloading = isRunning,
                                     selected = e.key in selectedKeys,
@@ -458,13 +460,17 @@ fun CacheScreen(
                                     e.ok -> EhDownloadStatus.DONE
                                     else -> EhDownloadStatus.FAILED
                                 }
-                                val rec = store.recordOf(e.book)
-                                val readProgress = when {
-                                    rec != null -> rec.progress.coerceIn(0f, 1f)
-                                    e.total > 0 -> (store.loadBookProgress(e.book.url).chapterIndex.toFloat() / e.total).coerceIn(0f, 1f)
+                                val downloadProgress = when {
+                                    isRunning && task.total > 0 -> (task.doneChapters.toFloat() / task.total).coerceIn(0f, 1f)
+                                    e.total > 0 -> (e.cached.toFloat() / e.total).coerceIn(0f, 1f)
+                                    e.ok -> 1f
                                     else -> 0f
                                 }
-                                val leftMeta = "${e.cached}/${e.total} 章 · 阅读 ${(readProgress * 100).toInt()}%"
+                                val leftMeta = if (isRunning) {
+                                    "${task.doneChapters}/${task.total} 章 · ${(downloadProgress * 100).toInt()}%"
+                                } else {
+                                    "${e.cached}/${e.total} 章 · ${(downloadProgress * 100).toInt()}%"
+                                }
                                 val rightMeta = when {
                                     isRunning -> task.speedFormatted.ifBlank { "缓存中…" }
                                     task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
@@ -479,7 +485,7 @@ fun CacheScreen(
                                     author = e.book.author.ifBlank { e.book.sourceName.ifBlank { "未知作者" } },
                                     leftMeta = leftMeta,
                                     rightMeta = rightMeta,
-                                    readProgress = readProgress,
+                                    readProgress = downloadProgress,
                                     status = status,
                                     isDownloading = isRunning,
                                     selected = e.book.url in selectedKeys,
