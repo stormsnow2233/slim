@@ -40,7 +40,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -883,7 +885,48 @@ fun AboutScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(16.dp))
+            MiuixSectionHeader("致谢")
+            MiuixCardGroup {
+                val thanksList = listOf(
+                    "Miuix" to "澎湃风格 Compose Multiplatform UI 组件库",
+                    "OkHttp" to "高性能 HTTP 网络请求库",
+                    "Jsoup" to "HTML 解析与网页抓取库",
+                    "Coil" to "现代 Android / Compose 异步图片加载库",
+                    "Jetpack Compose" to "Google 声明式 Android UI 框架",
+                    "EhViewer" to "下载页面交互与多选悬浮操作参考灵感",
+                )
+                thanksList.forEachIndexed { index, (name, desc) ->
+                    if (index > 0) MiuixDivider(hasIcon = false)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            Image(
+                painter = painterResource(id = com.storm.shijuan.R.drawable.winefox_thanks),
+                contentDescription = "酒狐感谢",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(160.dp)
+                    .clip(RoundedCornerShape(20.dp)),
+            )
+            Spacer(Modifier.height(20.dp))
             TextButton(
                 onClick = {
                     val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
