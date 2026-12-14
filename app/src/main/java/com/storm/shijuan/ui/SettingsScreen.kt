@@ -721,8 +721,8 @@ fun AboutScreen(onBack: () -> Unit) {
     }
     val maintainers = remember {
         listOf(
-            listOf("stormsnow2233", "项目作者 / 核心维护者", "https://github.com/stormsnow2233", "https://github.com/stormsnow2233.png"),
-            listOf("StarWhiteIsBusy", "核心贡献者 / 维护者", "https://github.com/StarWhiteIsBusy", "https://github.com/StarWhiteIsBusy.png"),
+            Triple("stormsnow2233", "项目作者 / 核心维护者", "https://github.com/stormsnow2233") to com.storm.shijuan.R.drawable.avatar_stormsnow2233,
+            Triple("StarWhiteIsBusy", "核心贡献者 / 维护者", "https://github.com/StarWhiteIsBusy") to com.storm.shijuan.R.drawable.avatar_starwhiteisbusy,
         )
     }
 
@@ -803,8 +803,8 @@ fun AboutScreen(onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth()) {
                 MiuixSectionHeader("作者")
                 MiuixCardGroup {
-                    maintainers.forEachIndexed { idx, item ->
-                        val (name, role, url, avatarUrl) = item
+                    maintainers.forEachIndexed { idx, (info, avatarRes) ->
+                        val (name, role, url) = info
                         if (idx > 0) MiuixDivider(hasIcon = true)
                         Row(
                             modifier = Modifier
@@ -817,8 +817,8 @@ fun AboutScreen(onBack: () -> Unit) {
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            coil.compose.AsyncImage(
-                                model = avatarUrl,
+                            Image(
+                                painter = androidx.compose.ui.res.painterResource(id = avatarRes),
                                 contentDescription = name,
                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                 modifier = Modifier
