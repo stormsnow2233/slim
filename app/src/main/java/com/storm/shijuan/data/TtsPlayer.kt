@@ -51,6 +51,10 @@ object TtsPlayer {
         private set
     var errorMsg by mutableStateOf("")
         private set
+    var autoNextChapter by mutableStateOf(true)
+        private set
+    var segmentList by mutableStateOf<List<TtsSegment>>(emptyList())
+        private set
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -100,6 +104,7 @@ object TtsPlayer {
                 return@launch
             }
             segments = split
+            segmentList = split
             totalCount = split.size
             currentIndex = store.loadTtsProgress(chapterKey).coerceIn(0, split.lastIndex)
             DevLog.d("TTS", "startChapter key=$chapterKey segments=${split.size} resumeIndex=$currentIndex")
@@ -171,7 +176,9 @@ object TtsPlayer {
                             } else {
                                 activeStore?.saveTtsProgress(activeChapterKey, 0)
                                 isPlaying = false
-                                onChapterFinished?.invoke()
+                                if (autoNextChapter) {
+                                    onChapterFinished?.invoke()
+                                }
                             }
                         }
                     }
@@ -342,6 +349,10 @@ object TtsPlayer {
         if (isPlaying) speakCurrent()
     }
 
+    fun toggleReadOrder() {
+        autoNextChapter = !autoNextChapter
+    }
+
     fun cycleSleepTimer() {
         val options = listOf(0, 15, 30, 60)
         val idx = options.indexOf(sleepRemainingMin)
@@ -410,6 +421,7 @@ object TtsPlayer {
         isLoading = false
         isActive = false
         segments = emptyList()
+        segmentList = emptyList()
         currentIndex = 0
         totalCount = 0
         currentText = ""

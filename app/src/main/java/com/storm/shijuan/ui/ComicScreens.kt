@@ -679,7 +679,7 @@ private fun DownloadPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(14.dp))
-                OutlinedButton(onClick = onOpenCache) { Text("缓存管理 · 看磁盘上存了什么", fontSize = 12.sp) }
+                OutlinedButton(onClick = onOpenCache) { Text("下载 · 看磁盘上存了什么", fontSize = 12.sp) }
             }
         }
         return
@@ -695,7 +695,7 @@ private fun DownloadPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text("缓存管理 · 占用 / 体检 / 删除", fontSize = 12.sp)
+                Text("下载 · 占用 / 进度 / 删除", fontSize = 12.sp)
             }
         }
         items(tasks, key = { it.key }) { t ->

@@ -382,8 +382,8 @@ fun SettingsScreen(
                 )
                 MiuixDivider(hasIcon = true)
                 MiuixPreferenceItem(
-                    title = "缓存管理",
-                    subtitle = "管理已离线的小说正文与漫画本地缓存，一键清理释放存储空间",
+                    title = "下载",
+                    subtitle = "查看已离线的小说与漫画、阅读进度及本地清理",
                     icon = Icons.Rounded.CleaningServices,
                     onClick = onOpenCache
                 )

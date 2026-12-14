@@ -447,6 +447,7 @@ fun ShijuanApp(store: Store) {
                             store = store,
                             onBack = { route = if (r.fromSettings) Route.Settings else Route.Main },
                             onOpenComic = { c -> route = Route.ComicDetail(c, fromCache = r.fromSettings) },
+                            onOpenNovel = { b -> route = Route.Detail(b, fromSearch = false) },
                         )
 
                         is Route.Network -> NetworkScreen(
@@ -651,19 +652,19 @@ private fun SectionDrawer(
         ) {
             Icon(
                 imageVector = Icons.Rounded.FolderOpen,
-                contentDescription = "缓存管理",
+                contentDescription = "下载",
                 tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                 modifier = Modifier.size(22.dp),
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "缓存管理",
+                    text = "下载",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
-                    text = "占用 · 体检 · 删除",
+                    text = "离线漫画 · 小说 · 阅读进度",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

@@ -19,12 +19,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -406,6 +409,14 @@ fun ReaderScreen(
     val saveOnExit = rememberUpdatedState(::persistProgress)
     DisposableEffect(Unit) { onDispose { saveOnExit.value(); TtsPlayer.stop() } }
 
+    var ttsSheetMode by remember { mutableIntStateOf(0) } // 0=迷你条 1=全屏封面 2=全屏歌词正文
+    LaunchedEffect(TtsPlayer.isActive) {
+        if (!TtsPlayer.isActive) ttsSheetMode = 0
+    }
+
+    BackHandler(enabled = TtsPlayer.isActive && ttsSheetMode > 0) {
+        ttsSheetMode = 0
+    }
     BackHandler(enabled = showSettings || showToc) {
         showSettings = false; showToc = false
     }
@@ -797,8 +808,12 @@ fun ReaderScreen(
         }
     }
 
-    // ── 听书浮动控制条 ──
-    if (TtsPlayer.isActive && !showBar) {
+    // ── 听书播放器：形态① 迷你悬浮条 / 形态② 全屏封面 / 形态③ 全屏歌词正文 ──
+    if (TtsPlayer.isActive && ttsSheetMode == 0 && !showBar) {
+        val progress = if (TtsPlayer.totalCount > 1) {
+            (TtsPlayer.currentIndex.toFloat() / (TtsPlayer.totalCount - 1)).coerceIn(0f, 1f)
+        } else if (TtsPlayer.totalCount == 1) 1f else 0f
+
         Box(
             Modifier
                 .fillMaxSize()
@@ -807,65 +822,102 @@ fun ReaderScreen(
             contentAlignment = Alignment.BottomCenter,
         ) {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = theme.bar,
                 tonalElevation = if (einkMode) 0.dp else 4.dp,
-                shadowElevation = if (einkMode) 0.dp else 6.dp,
+                shadowElevation = if (einkMode) 0.dp else 8.dp,
                 border = if (einkMode) BorderStroke(1.dp, theme.text) else null,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    val roleLabel = when (TtsPlayer.currentGender) {
-                        "M" -> "男声"
-                        "F" -> "女声"
-                        else -> "旁白"
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = theme.text.copy(alpha = 0.10f),
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    // 顶部：左上 ^ 展开、中间不可拖动进度条（或加载/报错提示）、右上 X 关闭
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { ttsSheetMode = 1 },
+                            modifier = Modifier.size(32.dp),
                         ) {
-                            Text(
-                                roleLabel,
-                                color = theme.text,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
+                            Icon(Icons.Rounded.KeyboardArrowUp, "展开播放器", tint = theme.text)
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                TtsPlayer.isLoading -> "正在准备分角与语音…"
-                                TtsPlayer.errorMsg.isNotBlank() -> TtsPlayer.errorMsg
-                                TtsPlayer.currentText.isNotBlank() -> TtsPlayer.currentText
-                                else -> "准备就绪"
-                            },
-                            color = theme.text.copy(alpha = 0.85f),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (TtsPlayer.totalCount > 0) {
-                            Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(6.dp))
+                        if (TtsPlayer.isLoading || TtsPlayer.errorMsg.isNotBlank()) {
                             Text(
-                                "${TtsPlayer.currentIndex + 1}/${TtsPlayer.totalCount}",
-                                color = theme.text.copy(alpha = 0.55f),
+                                text = if (TtsPlayer.isLoading) "正在准备语音…" else TtsPlayer.errorMsg,
+                                color = if (TtsPlayer.errorMsg.isNotBlank()) MaterialTheme.colorScheme.error else theme.text.copy(alpha = 0.75f),
                                 fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
+                        } else {
+                            // 仅展示进度的不可拖动进度条（带圆点）
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(16.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                val trackColor = theme.text.copy(alpha = 0.16f)
+                                val fillColor = if (einkMode) theme.text else MaterialTheme.colorScheme.primary
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(trackColor),
+                                )
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(progress)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(fillColor),
+                                )
+                                val thumbOffset = ((maxWidth - 10.dp) * progress).coerceAtLeast(0.dp)
+                                Box(
+                                    Modifier
+                                        .offset(x = thumbOffset)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(fillColor),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        IconButton(
+                            onClick = { ttsAutoContinue = false; TtsPlayer.stop() },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, "关闭听书", tint = theme.text.copy(alpha = 0.75f), modifier = Modifier.size(18.dp))
                         }
                     }
+
                     Spacer(Modifier.height(6.dp))
+
+                    // 底部：倍速 | 上一句 播放暂停 下一句 | 定时
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(
+                        Surface(
                             onClick = { TtsPlayer.cycleSpeed(store) },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                        ) { Text("${TtsPlayer.speed}x", color = theme.text, fontSize = 12.sp) }
+                            shape = CircleShape,
+                            color = theme.text.copy(alpha = 0.08f),
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    "${TtsPlayer.speed}x",
+                                    color = theme.text,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { TtsPlayer.prevSegment() }) {
@@ -876,6 +928,7 @@ fun ReaderScreen(
                                     if (TtsPlayer.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     if (TtsPlayer.isPlaying) "暂停" else "播放",
                                     tint = theme.text,
+                                    modifier = Modifier.size(28.dp),
                                 )
                             }
                             IconButton(onClick = { TtsPlayer.nextSegment() }) {
@@ -883,20 +936,226 @@ fun ReaderScreen(
                             }
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = { TtsPlayer.cycleSleepTimer() },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
+                        Surface(
+                            onClick = { TtsPlayer.cycleSleepTimer() },
+                            shape = CircleShape,
+                            color = theme.text.copy(alpha = 0.08f),
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    if (TtsPlayer.sleepRemainingMin > 0) "${TtsPlayer.sleepRemainingMin}分" else "定时",
+                                    if (TtsPlayer.sleepRemainingMin > 0) "${TtsPlayer.sleepRemainingMin}m" else "定时",
                                     color = theme.text,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
                                 )
                             }
-                            IconButton(onClick = { ttsAutoContinue = false; TtsPlayer.stop() }) {
-                                Icon(Icons.Rounded.Close, "关闭听书", tint = theme.text.copy(alpha = 0.7f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = TtsPlayer.isActive && ttsSheetMode > 0,
+        enter = slideInVertically { it } + fadeIn(),
+        exit = slideOutVertically { it } + fadeOut(),
+    ) {
+        val lyricsListState = rememberLazyListState()
+        LaunchedEffect(ttsSheetMode, TtsPlayer.currentIndex) {
+            if (ttsSheetMode == 2 && TtsPlayer.segmentList.isNotEmpty()) {
+                val target = (TtsPlayer.currentIndex - 2).coerceIn(0, TtsPlayer.segmentList.lastIndex)
+                runCatching { lyricsListState.animateScrollToItem(target) }
+            }
+        }
+
+        Surface(
+            color = theme.bg,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                // 顶部：左上角 v 收起
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { ttsSheetMode = 0 }) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, "收起播放器", tint = theme.text, modifier = Modifier.size(28.dp))
+                    }
+                    Text(
+                        text = currentChapters.getOrNull(index)?.name.orEmpty(),
+                        color = theme.text.copy(alpha = 0.55f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f).padding(end = 48.dp),
+                    )
+                }
+
+                // 中间区域：形态② 封面+书名+当前句 <-> 形态③ 歌词式全文滚动
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (ttsSheetMode == 1) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { ttsSheetMode = 2 }
+                                .padding(horizontal = 12.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            BookCover(
+                                cover = currentBook.cover,
+                                name = currentBook.name,
+                                modifier = Modifier
+                                    .width(200.dp)
+                                    .aspectRatio(0.72f),
+                                corner = 16.dp,
+                            )
+                            Spacer(Modifier.height(24.dp))
+                            Text(
+                                text = currentBook.name,
+                                color = theme.text,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = when {
+                                    TtsPlayer.isLoading -> "正在准备语音…"
+                                    TtsPlayer.errorMsg.isNotBlank() -> TtsPlayer.errorMsg
+                                    TtsPlayer.currentText.isNotBlank() -> TtsPlayer.currentText
+                                    else -> "准备就绪"
+                                },
+                                color = if (TtsPlayer.errorMsg.isNotBlank()) MaterialTheme.colorScheme.error
+                                else theme.text.copy(alpha = 0.7f),
+                                fontSize = 14.sp,
+                                lineHeight = 22.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    } else {
+                        val segs = TtsPlayer.segmentList
+                        LazyColumn(
+                            state = lyricsListState,
+                            contentPadding = PaddingValues(vertical = 48.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { ttsSheetMode = 1 },
+                        ) {
+                            itemsIndexed(segs) { idx, seg ->
+                                val isCurrent = idx == TtsPlayer.currentIndex
+                                Text(
+                                    text = seg.text,
+                                    color = if (isCurrent) theme.text else theme.text.copy(alpha = 0.36f),
+                                    fontSize = if (isCurrent) 19.sp else 15.sp,
+                                    lineHeight = if (isCurrent) 29.sp else 23.sp,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp),
+                                )
                             }
+                        }
+                    }
+                }
+
+                // 底部控制栏（形态②与③一致）：读顺序（1×只读本章 / 顺序） | 上一句 播放暂停 下一句 | 倍速
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        onClick = { TtsPlayer.toggleReadOrder() },
+                        shape = CircleShape,
+                        color = theme.text.copy(alpha = 0.09f),
+                        modifier = Modifier.size(46.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (TtsPlayer.autoNextChapter) Icons.Rounded.Repeat else Icons.Rounded.RepeatOne,
+                                contentDescription = if (TtsPlayer.autoNextChapter) "顺序朗读" else "只读本章（读完停）",
+                                tint = theme.text,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        IconButton(
+                            onClick = { TtsPlayer.prevSegment() },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, "上一句", tint = theme.text, modifier = Modifier.size(32.dp))
+                        }
+                        Surface(
+                            onClick = { TtsPlayer.togglePause() },
+                            shape = CircleShape,
+                            color = if (einkMode) theme.text else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(60.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (TtsPlayer.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    if (TtsPlayer.isPlaying) "暂停" else "播放",
+                                    tint = if (einkMode) theme.bg else MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { TtsPlayer.nextSegment() },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, "下一句", tint = theme.text, modifier = Modifier.size(32.dp))
+                        }
+                    }
+
+                    Surface(
+                        onClick = { TtsPlayer.cycleSpeed(store) },
+                        shape = CircleShape,
+                        color = theme.text.copy(alpha = 0.09f),
+                        modifier = Modifier.size(46.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                "${TtsPlayer.speed}x",
+                                color = theme.text,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
