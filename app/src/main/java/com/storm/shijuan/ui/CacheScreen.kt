@@ -16,6 +16,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -121,7 +123,8 @@ fun CacheScreen(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
-    var tab by remember { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(pageCount = { 2 })
+    val tab = pagerState.currentPage
     var scanning by remember { mutableStateOf(true) }
     var comics by remember { mutableStateOf<List<ComicCacheEntry>>(emptyList()) }
     var novels by remember { mutableStateOf<List<NovelCacheEntry>>(emptyList()) }
@@ -141,7 +144,7 @@ fun CacheScreen(
         fabExpanded = false
     }
 
-    LaunchedEffect(tab) {
+    LaunchedEffect(pagerState.currentPage) {
         selectedKeys = emptySet()
         fabExpanded = false
     }
@@ -288,9 +291,10 @@ fun CacheScreen(
                 }
             }
 
-            // 圆角分段切换：漫画 | 小说
+            // 圆角分段切换（点击或左右滑动页面均可联动切换）：漫画 | 小说
             val segmentOuterShape = RoundedCornerShape(if (isMiuix) 18.dp else 24.dp)
             val segmentInnerShape = RoundedCornerShape(if (isMiuix) 14.dp else 20.dp)
+            val pageFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
             Surface(
                 shape = segmentOuterShape,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -298,24 +302,35 @@ fun CacheScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 4.dp),
             ) {
-                Row(
+                BoxWithConstraints(
                     Modifier
                         .fillMaxWidth()
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    listOf("漫画 (${comics.size})", "小说 (${novels.size})").forEachIndexed { idx, label ->
-                        val selected = tab == idx
-                        Surface(
-                            onClick = { tab = idx },
-                            shape = segmentInnerShape,
-                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            tonalElevation = if (selected && !isMiuix) 2.dp else 0.dp,
-                            shadowElevation = if (selected && isMiuix) 1.dp else 0.dp,
-                            modifier = Modifier.weight(1f),
-                        ) {
+                    val halfW = maxWidth / 2f
+                    // 跟随手指滑动的指示底块
+                    Surface(
+                        shape = segmentInnerShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = if (!isMiuix) 2.dp else 0.dp,
+                        shadowElevation = if (isMiuix) 1.dp else 0.dp,
+                        modifier = Modifier
+                            .offset(x = halfW * pageFraction)
+                            .width(halfW)
+                            .height(34.dp),
+                    ) {}
+
+                    Row(Modifier.fillMaxWidth()) {
+                        listOf("漫画 (${comics.size})", "小说 (${novels.size})").forEachIndexed { idx, label ->
+                            val selected = tab == idx
                             Box(
-                                Modifier.padding(vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(segmentInnerShape)
+                                    .combinedClickable(
+                                        onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -331,159 +346,166 @@ fun CacheScreen(
                 }
             }
 
-            if (tab == 0) {
-                if (comics.isEmpty() && !scanning) {
-                    EmptyState(
-                        "没有漫画下载",
-                        "在漫画详情页点「缓存整本」，下完断网也能看。",
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 6.dp,
-                            bottom = 96.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(comics, key = { it.key }) { e ->
-                            val task = ComicDownloader.tasks.firstOrNull { it.key == e.key }
-                            val isRunning = task?.state == STATE_RUNNING
-                            val status = when {
-                                isRunning -> EhDownloadStatus.LOADING
-                                task?.state == STATE_PAUSED || task?.state == STATE_ERROR -> EhDownloadStatus.FAILED
-                                e.ok || task?.state == STATE_DONE -> EhDownloadStatus.DONE
-                                else -> EhDownloadStatus.FAILED
-                            }
-                            val rec = store.comicRecordOf(e.comic)
-                            val readProgress = if (rec != null && e.total > 0) {
-                                ((rec.chapterIndex + 1).toFloat() / e.total).coerceIn(0f, 1f)
-                            } else 0f
-                            val leftMeta = if (isRunning && task != null) {
-                                "${task.doneChapters}/${task.total} 话 · 阅读 ${(readProgress * 100).toInt()}%"
-                            } else {
-                                "${e.cachedCount}/${e.total} 话 · 阅读 ${(readProgress * 100).toInt()}%"
-                            }
-                            val rightMeta = when {
-                                isRunning && task != null -> task.speedFormatted.ifBlank { "下载中…" }
-                                task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
-                                task?.state == STATE_ERROR -> "失败 · ${fmtBytes(e.bytes)}"
-                                e.ok -> "已完成 · ${fmtBytes(e.bytes)}"
-                                else -> "未下全 · ${fmtBytes(e.bytes)}"
-                            }
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) { page ->
+                if (page == 0) {
+                    if (comics.isEmpty() && !scanning) {
+                        EmptyState(
+                            "没有漫画下载",
+                            "在漫画详情页点「缓存整本」，下完断网也能看。",
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                start = 12.dp,
+                                end = 12.dp,
+                                top = 6.dp,
+                                bottom = 96.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(comics, key = { it.key }) { e ->
+                                val task = ComicDownloader.tasks.firstOrNull { it.key == e.key }
+                                val isRunning = task?.state == STATE_RUNNING
+                                val status = when {
+                                    isRunning -> EhDownloadStatus.LOADING
+                                    task?.state == STATE_PAUSED || task?.state == STATE_ERROR -> EhDownloadStatus.FAILED
+                                    e.ok || task?.state == STATE_DONE -> EhDownloadStatus.DONE
+                                    else -> EhDownloadStatus.FAILED
+                                }
+                                val rec = store.comicRecordOf(e.comic)
+                                val readProgress = if (rec != null && e.total > 0) {
+                                    ((rec.chapterIndex + 1).toFloat() / e.total).coerceIn(0f, 1f)
+                                } else 0f
+                                val leftMeta = if (isRunning) {
+                                    "${task.doneChapters}/${task.total} 话 · 阅读 ${(readProgress * 100).toInt()}%"
+                                } else {
+                                    "${e.cachedCount}/${e.total} 话 · 阅读 ${(readProgress * 100).toInt()}%"
+                                }
+                                val rightMeta = when {
+                                    isRunning -> task.speedFormatted.ifBlank { "下载中…" }
+                                    task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
+                                    task?.state == STATE_ERROR -> "失败 · ${fmtBytes(e.bytes)}"
+                                    e.ok -> "已完成 · ${fmtBytes(e.bytes)}"
+                                    else -> "未下全 · ${fmtBytes(e.bytes)}"
+                                }
 
-                            EhDownloadCard(
-                                cover = e.comic.cover,
-                                title = e.comic.name.ifBlank { "本地漫画" },
-                                author = e.comic.author.ifBlank { e.comic.sourceName.ifBlank { "未知作者" } },
-                                leftMeta = leftMeta,
-                                rightMeta = rightMeta,
-                                readProgress = readProgress,
-                                status = status,
-                                isDownloading = isRunning,
-                                selected = e.key in selectedKeys,
-                                isMiuix = isMiuix,
-                                onCardClick = {
-                                    if (selectionMode) toggleSelect(e.key) else onOpenComic(e.comic)
-                                },
-                                onCardLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    toggleSelect(e.key)
-                                },
-                                onActionClick = {
-                                    if (selectionMode) {
+                                EhDownloadCard(
+                                    cover = e.comic.cover,
+                                    title = e.comic.name.ifBlank { "本地漫画" },
+                                    author = e.comic.author.ifBlank { e.comic.sourceName.ifBlank { "未知作者" } },
+                                    leftMeta = leftMeta,
+                                    rightMeta = rightMeta,
+                                    readProgress = readProgress,
+                                    status = status,
+                                    isDownloading = isRunning,
+                                    selected = e.key in selectedKeys,
+                                    isMiuix = isMiuix,
+                                    onCardClick = {
+                                        if (selectionMode) toggleSelect(e.key) else onOpenComic(e.comic)
+                                    },
+                                    onCardLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         toggleSelect(e.key)
-                                        return@EhDownloadCard
-                                    }
-                                    if (isRunning) {
-                                        scope.launch(Dispatchers.IO) { ComicDownloader.pause(e.key) }
-                                    } else if (task?.state == STATE_PAUSED || task?.state == STATE_ERROR) {
-                                        scope.launch(Dispatchers.IO) { ComicDownloader.resume(e.key) }
-                                    } else if (e.chapters.isNotEmpty()) {
-                                        scope.launch(Dispatchers.IO) { CacheManager.repair(e) }
-                                    } else {
-                                        onOpenComic(e.comic)
-                                    }
-                                },
-                            )
+                                    },
+                                    onActionClick = {
+                                        if (selectionMode) {
+                                            toggleSelect(e.key)
+                                            return@EhDownloadCard
+                                        }
+                                        if (isRunning) {
+                                            scope.launch(Dispatchers.IO) { ComicDownloader.pause(e.key) }
+                                        } else if (task?.state == STATE_PAUSED || task?.state == STATE_ERROR) {
+                                            scope.launch(Dispatchers.IO) { ComicDownloader.resume(e.key) }
+                                        } else if (e.chapters.isNotEmpty()) {
+                                            scope.launch(Dispatchers.IO) { CacheManager.repair(e) }
+                                        } else {
+                                            onOpenComic(e.comic)
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
-                }
-            } else {
-                if (novels.isEmpty() && !scanning) {
-                    EmptyState(
-                        "没有小说下载",
-                        "在书里读过或缓存的章节会存到本机，断网也能接着看。",
-                    )
                 } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 6.dp,
-                            bottom = 96.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(novels, key = { it.book.url }) { e ->
-                            val task = NovelDownloader.taskOf(e.book)
-                            val isRunning = task?.state == STATE_RUNNING
-                            val status = when {
-                                isRunning -> EhDownloadStatus.LOADING
-                                task?.state == STATE_PAUSED || task?.state == STATE_ERROR -> EhDownloadStatus.FAILED
-                                e.ok -> EhDownloadStatus.DONE
-                                else -> EhDownloadStatus.FAILED
-                            }
-                            val rec = store.recordOf(e.book)
-                            val readProgress = when {
-                                rec != null -> rec.progress.coerceIn(0f, 1f)
-                                e.total > 0 -> (store.loadBookProgress(e.book.url).chapterIndex.toFloat() / e.total).coerceIn(0f, 1f)
-                                else -> 0f
-                            }
-                            val leftMeta = "${e.cached}/${e.total} 章 · 阅读 ${(readProgress * 100).toInt()}%"
-                            val rightMeta = when {
-                                isRunning && task != null -> task.speedFormatted.ifBlank { "缓存中…" }
-                                task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
-                                task?.state == STATE_ERROR -> "失败 · ${fmtBytes(e.bytes)}"
-                                e.ok -> "已完成 · ${fmtBytes(e.bytes)}"
-                                else -> "部分缓存 · ${fmtBytes(e.bytes)}"
-                            }
+                    if (novels.isEmpty() && !scanning) {
+                        EmptyState(
+                            "没有小说下载",
+                            "在书里读过或缓存的章节会存到本机，断网也能接着看。",
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                start = 12.dp,
+                                end = 12.dp,
+                                top = 6.dp,
+                                bottom = 96.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(novels, key = { it.book.url }) { e ->
+                                val task = NovelDownloader.taskOf(e.book)
+                                val isRunning = task?.state == STATE_RUNNING
+                                val status = when {
+                                    isRunning -> EhDownloadStatus.LOADING
+                                    task?.state == STATE_PAUSED || task?.state == STATE_ERROR -> EhDownloadStatus.FAILED
+                                    e.ok -> EhDownloadStatus.DONE
+                                    else -> EhDownloadStatus.FAILED
+                                }
+                                val rec = store.recordOf(e.book)
+                                val readProgress = when {
+                                    rec != null -> rec.progress.coerceIn(0f, 1f)
+                                    e.total > 0 -> (store.loadBookProgress(e.book.url).chapterIndex.toFloat() / e.total).coerceIn(0f, 1f)
+                                    else -> 0f
+                                }
+                                val leftMeta = "${e.cached}/${e.total} 章 · 阅读 ${(readProgress * 100).toInt()}%"
+                                val rightMeta = when {
+                                    isRunning -> task.speedFormatted.ifBlank { "缓存中…" }
+                                    task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
+                                    task?.state == STATE_ERROR -> "失败 · ${fmtBytes(e.bytes)}"
+                                    e.ok -> "已完成 · ${fmtBytes(e.bytes)}"
+                                    else -> "部分缓存 · ${fmtBytes(e.bytes)}"
+                                }
 
-                            EhDownloadCard(
-                                cover = e.book.cover,
-                                title = e.title,
-                                author = e.book.author.ifBlank { e.book.sourceName.ifBlank { "未知作者" } },
-                                leftMeta = leftMeta,
-                                rightMeta = rightMeta,
-                                readProgress = readProgress,
-                                status = status,
-                                isDownloading = isRunning,
-                                selected = e.book.url in selectedKeys,
-                                isMiuix = isMiuix,
-                                onCardClick = {
-                                    if (selectionMode) toggleSelect(e.book.url) else onOpenNovel(e.book)
-                                },
-                                onCardLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    toggleSelect(e.book.url)
-                                },
-                                onActionClick = {
-                                    if (selectionMode) {
+                                EhDownloadCard(
+                                    cover = e.book.cover,
+                                    title = e.title,
+                                    author = e.book.author.ifBlank { e.book.sourceName.ifBlank { "未知作者" } },
+                                    leftMeta = leftMeta,
+                                    rightMeta = rightMeta,
+                                    readProgress = readProgress,
+                                    status = status,
+                                    isDownloading = isRunning,
+                                    selected = e.book.url in selectedKeys,
+                                    isMiuix = isMiuix,
+                                    onCardClick = {
+                                        if (selectionMode) toggleSelect(e.book.url) else onOpenNovel(e.book)
+                                    },
+                                    onCardLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         toggleSelect(e.book.url)
-                                        return@EhDownloadCard
-                                    }
-                                    if (isRunning && task != null) {
-                                        scope.launch(Dispatchers.IO) { NovelDownloader.pause(task.key) }
-                                    } else if (task != null && (task.state == STATE_PAUSED || task.state == STATE_ERROR)) {
-                                        scope.launch(Dispatchers.IO) { NovelDownloader.resume(task.key) }
-                                    } else {
-                                        onOpenNovel(e.book)
-                                    }
-                                },
-                            )
+                                    },
+                                    onActionClick = {
+                                        if (selectionMode) {
+                                            toggleSelect(e.book.url)
+                                            return@EhDownloadCard
+                                        }
+                                        if (isRunning) {
+                                            scope.launch(Dispatchers.IO) { NovelDownloader.pause(task.key) }
+                                        } else if (task != null && (task.state == STATE_PAUSED || task.state == STATE_ERROR)) {
+                                            scope.launch(Dispatchers.IO) { NovelDownloader.resume(task.key) }
+                                        } else {
+                                            onOpenNovel(e.book)
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }

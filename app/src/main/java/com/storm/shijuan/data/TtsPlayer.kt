@@ -341,6 +341,13 @@ object TtsPlayer {
         }
     }
 
+    fun seekTo(index: Int) {
+        if (segments.isEmpty()) return
+        currentIndex = index.coerceIn(0, segments.lastIndex)
+        if (!isPlaying) isPlaying = true
+        speakCurrent()
+    }
+
     fun cycleSpeed(store: Store) {
         val steps = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.85f)
         val idx = steps.indexOfFirst { kotlin.math.abs(it - speed) < 0.05f }

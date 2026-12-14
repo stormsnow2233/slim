@@ -6,11 +6,13 @@ data class TtsSegment(
 )
 
 /**
- * 小说文本本地规则拆句器（纯离线，按中文引号拆分旁白/对话，并结合上下文人称/称谓判断男女）。
+ * 小说文本本地规则拆句器（纯离线，按中文引号拆分旁白/对话并按句断句，结合上下文人称/称谓判断男女）。
  */
 object TtsRoleSplitter {
 
     private val quoteRegex = Regex("""[“「"]([^”」"\n]+)[”」"]""")
+    private val sentenceEndChars = setOf('。', '！', '？', '!', '?', '；', ';')
+    private val trailingPunctChars = setOf('”', '」', '"', '’', '）', ')', '》', '】', '…')
     private val maleHints = listOf(
         "他", "少年", "男子", "男人", "大汉", "老者", "老人", "青年", "公子",
         "师兄", "师弟", "师父", "师尊", "哥哥", "弟弟", "父亲", "爸爸", "爷爷",
@@ -30,7 +32,9 @@ object TtsRoleSplitter {
             if (para.isBlank()) continue
             val matches = quoteRegex.findAll(para).toList()
             if (matches.isEmpty()) {
-                out.add(TtsSegment("N", para))
+                splitSentences(para).forEach { s ->
+                    out.add(TtsSegment("N", s))
+                }
                 continue
             }
             var cursor = 0
@@ -38,7 +42,9 @@ object TtsRoleSplitter {
                 if (m.range.first > cursor) {
                     val narr = para.substring(cursor, m.range.first).trim()
                     if (narr.isNotBlank() && narr.any { it.isLetterOrDigit() }) {
-                        out.add(TtsSegment("N", narr))
+                        splitSentences(narr).forEach { s ->
+                            out.add(TtsSegment("N", s))
+                        }
                     }
                 }
                 val quoteText = m.groupValues[1].trim()
@@ -52,18 +58,53 @@ object TtsRoleSplitter {
                     val gender = inferGenderFromContext(ctx)
                         ?: if (lastDialogueGender != "N") lastDialogueGender else "N"
                     lastDialogueGender = gender
-                    out.add(TtsSegment(gender, quoteText))
+                    splitSentences(quoteText).forEach { s ->
+                        out.add(TtsSegment(gender, s))
+                    }
                 }
                 cursor = m.range.last + 1
             }
             if (cursor < para.length) {
                 val tail = para.substring(cursor).trim()
                 if (tail.isNotBlank() && tail.any { it.isLetterOrDigit() }) {
-                    out.add(TtsSegment("N", tail))
+                    splitSentences(tail).forEach { s ->
+                        out.add(TtsSegment("N", s))
+                    }
                 }
             }
         }
-        return mergeShortSegments(out)
+        return cleanTinyFragments(out)
+    }
+
+    private fun splitSentences(text: String): List<String> {
+        val clean = text.trim()
+        if (clean.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        val sb = StringBuilder()
+        var i = 0
+        while (i < clean.length) {
+            val ch = clean[i]
+            sb.append(ch)
+            val isEnd = ch in sentenceEndChars ||
+                (ch == '…' && (i + 1 >= clean.length || clean[i + 1] != '…'))
+            if (isEnd) {
+                while (i + 1 < clean.length && clean[i + 1] in trailingPunctChars) {
+                    i++
+                    sb.append(clean[i])
+                }
+                val part = sb.toString().trim()
+                if (part.isNotBlank() && part.any { it.isLetterOrDigit() }) {
+                    out.add(part)
+                }
+                sb.setLength(0)
+            }
+            i++
+        }
+        val tail = sb.toString().trim()
+        if (tail.isNotBlank() && tail.any { it.isLetterOrDigit() }) {
+            out.add(tail)
+        }
+        return out.ifEmpty { if (clean.any { it.isLetterOrDigit() }) listOf(clean) else emptyList() }
     }
 
     private fun inferGenderFromContext(ctx: String): String? {
@@ -76,13 +117,14 @@ object TtsRoleSplitter {
         }
     }
 
-    private fun mergeShortSegments(input: List<TtsSegment>): List<TtsSegment> {
+    private fun cleanTinyFragments(input: List<TtsSegment>): List<TtsSegment> {
         if (input.isEmpty()) return emptyList()
         val out = ArrayList<TtsSegment>(input.size)
         for (seg in input) {
             val prev = out.lastOrNull()
-            if (prev != null && prev.gender == seg.gender && prev.text.length + seg.text.length <= 160) {
-                out[out.lastIndex] = prev.copy(text = "${prev.text}。${seg.text}")
+            // 仅把极短的语气/标点碎屑（<=2字且非独立成句）并入前一句同角色文本，避免按段合并
+            if (prev != null && prev.gender == seg.gender && seg.text.length <= 2 && !seg.text.any { it in sentenceEndChars }) {
+                out[out.lastIndex] = prev.copy(text = "${prev.text}${seg.text}")
             } else {
                 out.add(seg)
             }
