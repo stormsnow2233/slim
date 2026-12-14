@@ -1,17 +1,18 @@
 package com.storm.shijuan.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,45 +24,69 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.storm.shijuan.data.Book
 import com.storm.shijuan.data.CacheManager
 import com.storm.shijuan.data.Comic
 import com.storm.shijuan.data.ComicCacheEntry
 import com.storm.shijuan.data.ComicDownloader
 import com.storm.shijuan.data.NovelCacheEntry
+import com.storm.shijuan.data.NovelDownloader
 import com.storm.shijuan.data.STATE_DONE
 import com.storm.shijuan.data.STATE_ERROR
 import com.storm.shijuan.data.STATE_PAUSED
 import com.storm.shijuan.data.STATE_RUNNING
 import com.storm.shijuan.data.Store
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class EhDownloadStatus { DONE, LOADING, FAILED }
 
-/** MD3 Expressive 锯齿花瓣徽章形状 */
-private fun StarburstShape(teeth: Int = 10, innerRatio: Float = 0.78f) = GenericShape { size, _ ->
+private data class EhFabActionItem(
+    val label: String,
+    val icon: ImageVector,
+    val isDestructive: Boolean = false,
+    val autoClose: Boolean = true,
+    val onClick: () -> Unit,
+)
+
+/** MD3 Expressive 锯齿花瓣形状 */
+private fun StarburstShape(teeth: Int = 10, innerRatio: Float = 0.80f) = GenericShape { size, _ ->
     val cx = size.width / 2f
     val cy = size.height / 2f
     val rOuter = minOf(cx, cy)
@@ -79,8 +104,11 @@ private fun StarburstShape(teeth: Int = 10, innerRatio: Float = 0.78f) = Generic
 }
 
 /**
- * 下载管理（仿 EhViewer 卡片样式 + 长按多选右下角弹出操作按钮）：
- * 本机缓存的漫画与小说、阅读进度、下载状态与批量管理。
+ * 下载管理（仿 EhViewer 下载页 + Shizuku 底层大水印状态 + 错峰弹性 FabLayout）：
+ * - 顶部栏带「▶ 全部开始」与「⋮ 更多操作」
+ * - 卡片最底层为大尺寸右下角裁切状态图形（MIUIX：圆环线框大图标；MD3：锯齿花瓣大图标）
+ * - 卡片左侧贴边竖封面，右侧书名 / 进度文案 / 速率 / 通栏进度条 / 作者 / 右下角「▶ / ⏸」按钮
+ * - 长按进入多选，右下角主 FAB `+` 旋转为 `×` 并逐个错峰弹出子按钮
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,20 +128,26 @@ fun CacheScreen(
     var confirmAll by remember { mutableStateOf(false) }
     var confirmDeleteSelected by remember { mutableStateOf(false) }
     var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var fabExpanded by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
 
     val selectionMode = selectedKeys.isNotEmpty()
+    val completedComicsCount = ComicDownloader.tasks.count { it.state == STATE_DONE }
+    val completedNovelsCount = NovelDownloader.tasks.count { it.state == STATE_DONE }
 
-    BackHandler(enabled = selectionMode) {
-        selectedKeys = emptySet()
+    BackHandler(enabled = selectionMode || fabExpanded) {
+        if (selectionMode) selectedKeys = emptySet()
+        fabExpanded = false
     }
 
     LaunchedEffect(tab) {
         selectedKeys = emptySet()
+        fabExpanded = false
     }
 
-    LaunchedEffect(tick) {
-        scanning = true
+    LaunchedEffect(tick, completedComicsCount, completedNovelsCount) {
+        scanning = comics.isEmpty() && novels.isEmpty()
         val r = withContext(Dispatchers.IO) {
             CacheManager.scanComics(store) to CacheManager.scanNovels(store)
         }
@@ -126,40 +160,75 @@ fun CacheScreen(
         selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
     }
 
+    fun startAllCurrentTab() {
+        scope.launch(Dispatchers.IO) {
+            if (tab == 0) {
+                comics.forEach { e ->
+                    val task = ComicDownloader.tasks.firstOrNull { it.key == e.key }
+                    when {
+                        task?.state == STATE_PAUSED || task?.state == STATE_ERROR -> ComicDownloader.resume(e.key)
+                        !e.ok && e.chapters.isNotEmpty() -> CacheManager.repair(e)
+                    }
+                }
+            } else {
+                novels.forEach { e ->
+                    val task = NovelDownloader.taskOf(e.book)
+                    if (task != null && (task.state == STATE_PAUSED || task.state == STATE_ERROR)) {
+                        NovelDownloader.resume(task.key)
+                    }
+                }
+            }
+        }
+    }
+
+    fun pauseAllCurrentTab() {
+        scope.launch(Dispatchers.IO) {
+            if (tab == 0) {
+                ComicDownloader.tasks.filter { it.state == STATE_RUNNING }.forEach { ComicDownloader.pause(it.key) }
+            } else {
+                NovelDownloader.tasks.filter { it.state == STATE_RUNNING }.forEach { NovelDownloader.pause(it.key) }
+            }
+        }
+    }
+
     val comicBytes = comics.sumOf { it.bytes }
     val novelBytes = novels.sumOf { it.bytes }
+    val activeCount = if (tab == 0) comics.size else novels.size
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
-            // 顶部栏：< 下载 + 统计（多选时显示已选数量）+ 刷新/清空
+            // 顶部栏（仿 EhViewer）：←  下载(N)          [▶] [⋮]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(start = 8.dp, end = 10.dp, top = 6.dp, bottom = 4.dp),
+                    .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilledTonalIconButton(
+                IconButton(
                     onClick = {
-                        if (selectionMode) selectedKeys = emptySet() else onBack()
+                        if (selectionMode) {
+                            selectedKeys = emptySet()
+                        } else {
+                            onBack()
+                        }
                     },
-                    shape = CircleShape,
                 ) {
                     Icon(
                         if (selectionMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
                         if (selectionMode) "退出多选" else "返回",
                     )
                 }
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(4.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (selectionMode) "已选 ${selectedKeys.size} 项" else "下载",
-                        style = MaterialTheme.typography.headlineSmall,
+                        text = if (selectionMode) "已选 ${selectedKeys.size} 项" else "下载($activeCount)",
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        if (selectionMode) "点击继续多选，或用右下角按钮批量操作"
-                        else "漫画 ${comics.size} 本 · 小说 ${novels.size} 本 · ${fmtBytes(comicBytes + novelBytes)}",
+                        text = if (selectionMode) "点击勾选更多项目，右下角可批量操作"
+                        else "漫画 ${comics.size} · 小说 ${novels.size} · ${fmtBytes(comicBytes + novelBytes)}",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -169,13 +238,53 @@ fun CacheScreen(
                         Modifier.padding(end = 8.dp).size(18.dp),
                         strokeWidth = 2.dp,
                     )
-                } else if (!selectionMode) {
-                    TextButton(onClick = { confirmAll = true }) {
-                        Text("清空", fontSize = 12.sp)
-                    }
                 }
-                IconButton(onClick = { tick++ }, enabled = !scanning) {
-                    Icon(Icons.Rounded.Refresh, "重新检查", Modifier.size(20.dp))
+                if (!selectionMode) {
+                    IconButton(onClick = { startAllCurrentTab() }) {
+                        Icon(Icons.Rounded.PlayArrow, "全部开始下载")
+                    }
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, "更多选项")
+                        }
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp)) },
+                                text = { Text("全部开始") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    startAllCurrentTab()
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.Pause, null, Modifier.size(20.dp)) },
+                                text = { Text("全部暂停") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    pauseAllCurrentTab()
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.Refresh, null, Modifier.size(20.dp)) },
+                                text = { Text("重新检查磁盘") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    tick++
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null, Modifier.size(20.dp)) },
+                                text = { Text("清空当前列表") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    confirmAll = true
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -187,7 +296,7 @@ fun CacheScreen(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
             ) {
                 Row(
                     Modifier
@@ -206,7 +315,7 @@ fun CacheScreen(
                             modifier = Modifier.weight(1f),
                         ) {
                             Box(
-                                Modifier.padding(vertical = 9.dp),
+                                Modifier.padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -231,18 +340,19 @@ fun CacheScreen(
                 } else {
                     LazyColumn(
                         contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 8.dp,
-                            bottom = if (selectionMode) 260.dp else 24.dp,
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 6.dp,
+                            bottom = 96.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(comics, key = { it.key }) { e ->
                             val task = ComicDownloader.tasks.firstOrNull { it.key == e.key }
+                            val isRunning = task?.state == STATE_RUNNING
                             val status = when {
-                                task?.state == STATE_RUNNING -> EhDownloadStatus.LOADING
+                                isRunning -> EhDownloadStatus.LOADING
                                 task?.state == STATE_PAUSED || task?.state == STATE_ERROR -> EhDownloadStatus.FAILED
                                 e.ok || task?.state == STATE_DONE -> EhDownloadStatus.DONE
                                 else -> EhDownloadStatus.FAILED
@@ -251,19 +361,28 @@ fun CacheScreen(
                             val readProgress = if (rec != null && e.total > 0) {
                                 ((rec.chapterIndex + 1).toFloat() / e.total).coerceIn(0f, 1f)
                             } else 0f
-                            val subInfo = if (task?.state == STATE_RUNNING) {
-                                "下载中 ${task.doneChapters}/${task.total} 话 · ${fmtBytes(e.bytes)}"
+                            val leftMeta = if (isRunning && task != null) {
+                                "${task.doneChapters}/${task.total} 话 · 阅读 ${(readProgress * 100).toInt()}%"
                             } else {
-                                "${e.cachedCount}/${e.total} 话 · ${fmtBytes(e.bytes)}"
+                                "${e.cachedCount}/${e.total} 话 · 阅读 ${(readProgress * 100).toInt()}%"
+                            }
+                            val rightMeta = when {
+                                isRunning && task != null -> task.speedFormatted.ifBlank { "下载中…" }
+                                task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
+                                task?.state == STATE_ERROR -> "失败 · ${fmtBytes(e.bytes)}"
+                                e.ok -> "已完成 · ${fmtBytes(e.bytes)}"
+                                else -> "未下全 · ${fmtBytes(e.bytes)}"
                             }
 
                             EhDownloadCard(
                                 cover = e.comic.cover,
                                 title = e.comic.name.ifBlank { "本地漫画" },
                                 author = e.comic.author.ifBlank { e.comic.sourceName.ifBlank { "未知作者" } },
-                                subInfo = subInfo,
+                                leftMeta = leftMeta,
+                                rightMeta = rightMeta,
                                 readProgress = readProgress,
                                 status = status,
+                                isDownloading = isRunning,
                                 selected = e.key in selectedKeys,
                                 isMiuix = isMiuix,
                                 onCardClick = {
@@ -273,27 +392,19 @@ fun CacheScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     toggleSelect(e.key)
                                 },
-                                onStatusClick = {
+                                onActionClick = {
                                     if (selectionMode) {
                                         toggleSelect(e.key)
                                         return@EhDownloadCard
                                     }
-                                    when (status) {
-                                        EhDownloadStatus.DONE -> onOpenComic(e.comic)
-                                        EhDownloadStatus.LOADING -> {
-                                            scope.launch(Dispatchers.IO) { ComicDownloader.pause(e.key) }
-                                            tick++
-                                        }
-                                        EhDownloadStatus.FAILED -> {
-                                            if (task?.state == STATE_PAUSED) {
-                                                scope.launch(Dispatchers.IO) { ComicDownloader.resume(e.key) }
-                                            } else if (e.chapters.isNotEmpty()) {
-                                                scope.launch(Dispatchers.IO) { CacheManager.repair(e) }
-                                            } else {
-                                                onOpenComic(e.comic)
-                                            }
-                                            tick++
-                                        }
+                                    if (isRunning) {
+                                        scope.launch(Dispatchers.IO) { ComicDownloader.pause(e.key) }
+                                    } else if (task?.state == STATE_PAUSED || task?.state == STATE_ERROR) {
+                                        scope.launch(Dispatchers.IO) { ComicDownloader.resume(e.key) }
+                                    } else if (e.chapters.isNotEmpty()) {
+                                        scope.launch(Dispatchers.IO) { CacheManager.repair(e) }
+                                    } else {
+                                        onOpenComic(e.comic)
                                     }
                                 },
                             )
@@ -309,30 +420,47 @@ fun CacheScreen(
                 } else {
                     LazyColumn(
                         contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 8.dp,
-                            bottom = if (selectionMode) 220.dp else 24.dp,
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 6.dp,
+                            bottom = 96.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(novels, key = { it.book.url }) { e ->
+                            val task = NovelDownloader.taskOf(e.book)
+                            val isRunning = task?.state == STATE_RUNNING
+                            val status = when {
+                                isRunning -> EhDownloadStatus.LOADING
+                                task?.state == STATE_PAUSED || task?.state == STATE_ERROR -> EhDownloadStatus.FAILED
+                                e.ok -> EhDownloadStatus.DONE
+                                else -> EhDownloadStatus.FAILED
+                            }
                             val rec = store.recordOf(e.book)
                             val readProgress = when {
                                 rec != null -> rec.progress.coerceIn(0f, 1f)
                                 e.total > 0 -> (store.loadBookProgress(e.book.url).chapterIndex.toFloat() / e.total).coerceIn(0f, 1f)
                                 else -> 0f
                             }
-                            val status = if (e.ok) EhDownloadStatus.DONE else EhDownloadStatus.FAILED
+                            val leftMeta = "${e.cached}/${e.total} 章 · 阅读 ${(readProgress * 100).toInt()}%"
+                            val rightMeta = when {
+                                isRunning && task != null -> task.speedFormatted.ifBlank { "缓存中…" }
+                                task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
+                                task?.state == STATE_ERROR -> "失败 · ${fmtBytes(e.bytes)}"
+                                e.ok -> "已完成 · ${fmtBytes(e.bytes)}"
+                                else -> "部分缓存 · ${fmtBytes(e.bytes)}"
+                            }
 
                             EhDownloadCard(
                                 cover = e.book.cover,
                                 title = e.title,
                                 author = e.book.author.ifBlank { e.book.sourceName.ifBlank { "未知作者" } },
-                                subInfo = "${e.cached}/${e.total} 章 · ${fmtBytes(e.bytes)}",
+                                leftMeta = leftMeta,
+                                rightMeta = rightMeta,
                                 readProgress = readProgress,
                                 status = status,
+                                isDownloading = isRunning,
                                 selected = e.book.url in selectedKeys,
                                 isMiuix = isMiuix,
                                 onCardClick = {
@@ -342,8 +470,18 @@ fun CacheScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     toggleSelect(e.book.url)
                                 },
-                                onStatusClick = {
-                                    if (selectionMode) toggleSelect(e.book.url) else onOpenNovel(e.book)
+                                onActionClick = {
+                                    if (selectionMode) {
+                                        toggleSelect(e.book.url)
+                                        return@EhDownloadCard
+                                    }
+                                    if (isRunning && task != null) {
+                                        scope.launch(Dispatchers.IO) { NovelDownloader.pause(task.key) }
+                                    } else if (task != null && (task.state == STATE_PAUSED || task.state == STATE_ERROR)) {
+                                        scope.launch(Dispatchers.IO) { NovelDownloader.resume(task.key) }
+                                    } else {
+                                        onOpenNovel(e.book)
+                                    }
                                 },
                             )
                         }
@@ -352,84 +490,118 @@ fun CacheScreen(
             }
         }
 
-        // 仿 EhViewer 长按多选后右下角弹出的操作按钮组
-        AnimatedVisibility(
-            visible = selectionMode,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + scaleIn(initialScale = 0.85f) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + scaleOut(targetScale = 0.85f) + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 18.dp, bottom = 20.dp),
-        ) {
-            val allKeys = if (tab == 0) comics.map { it.key }.toSet() else novels.map { it.book.url }.toSet()
-            val allSelected = allKeys.isNotEmpty() && selectedKeys.containsAll(allKeys)
+        // 仿 EhViewer FabLayout：常驻右下角主 FAB（`+` 旋转为 `×`），展开或长按多选时错峰弹出次级 FAB
+        val allKeys = if (tab == 0) comics.map { it.key }.toSet() else novels.map { it.book.url }.toSet()
+        val allSelected = allKeys.isNotEmpty() && selectedKeys.containsAll(allKeys)
 
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                EhFabAction(
-                    label = if (allSelected) "取消全选" else "全选",
-                    icon = Icons.Rounded.SelectAll,
-                    onClick = {
-                        selectedKeys = if (allSelected) emptySet() else allKeys
-                    },
+        val fabActions = if (selectionMode) {
+            buildList {
+                add(
+                    EhFabActionItem(
+                        label = if (allSelected) "取消全选" else "全选",
+                        icon = Icons.Rounded.DoneAll,
+                        autoClose = false,
+                        onClick = {
+                            selectedKeys = if (allSelected) emptySet() else allKeys
+                        },
+                    )
                 )
-
-                if (tab == 0) {
-                    EhFabAction(
-                        label = "开始",
+                add(
+                    EhFabActionItem(
+                        label = "开始下载",
                         icon = Icons.Rounded.PlayArrow,
                         onClick = {
-                            val targets = comics.filter { it.key in selectedKeys }
+                            val keys = selectedKeys
                             selectedKeys = emptySet()
                             scope.launch(Dispatchers.IO) {
-                                targets.forEach { e ->
-                                    val task = ComicDownloader.tasks.firstOrNull { it.key == e.key }
-                                    if (task?.state == STATE_PAUSED) {
-                                        ComicDownloader.resume(e.key)
-                                    } else if (!e.ok && e.chapters.isNotEmpty()) {
-                                        CacheManager.repair(e)
+                                if (tab == 0) {
+                                    comics.filter { it.key in keys }.forEach { e ->
+                                        val task = ComicDownloader.tasks.firstOrNull { it.key == e.key }
+                                        if (task?.state == STATE_PAUSED || task?.state == STATE_ERROR) {
+                                            ComicDownloader.resume(e.key)
+                                        } else if (e.chapters.isNotEmpty()) {
+                                            CacheManager.repair(e)
+                                        }
+                                    }
+                                } else {
+                                    novels.filter { it.book.url in keys }.forEach { e ->
+                                        val task = NovelDownloader.taskOf(e.book)
+                                        if (task != null && (task.state == STATE_PAUSED || task.state == STATE_ERROR)) {
+                                            NovelDownloader.resume(task.key)
+                                        }
                                     }
                                 }
                             }
-                            tick++
                         },
                     )
-
-                    EhFabAction(
+                )
+                add(
+                    EhFabActionItem(
                         label = "暂停",
                         icon = Icons.Rounded.Pause,
                         onClick = {
                             val keys = selectedKeys
                             selectedKeys = emptySet()
                             scope.launch(Dispatchers.IO) {
-                                keys.forEach { k -> ComicDownloader.pause(k) }
+                                if (tab == 0) {
+                                    keys.forEach { ComicDownloader.pause(it) }
+                                } else {
+                                    novels.filter { it.book.url in keys }.forEach { e ->
+                                        NovelDownloader.pause(e.book)
+                                    }
+                                }
                             }
-                            tick++
                         },
                     )
-                }
-
-                EhFabAction(
-                    label = "删除",
-                    icon = Icons.Rounded.Delete,
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    onClick = { confirmDeleteSelected = true },
                 )
-
-                FloatingActionButton(
-                    onClick = { selectedKeys = emptySet() },
-                    shape = if (isMiuix) RoundedCornerShape(18.dp) else FloatingActionButtonDefaults.shape,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Icon(Icons.Rounded.Close, "退出多选")
-                }
+                add(
+                    EhFabActionItem(
+                        label = "删除",
+                        icon = Icons.Rounded.Delete,
+                        isDestructive = true,
+                        autoClose = false,
+                        onClick = { confirmDeleteSelected = true },
+                    )
+                )
             }
+        } else {
+            listOf(
+                EhFabActionItem(
+                    label = "全部开始",
+                    icon = Icons.Rounded.PlayArrow,
+                    onClick = { startAllCurrentTab() },
+                ),
+                EhFabActionItem(
+                    label = "全部暂停",
+                    icon = Icons.Rounded.Pause,
+                    onClick = { pauseAllCurrentTab() },
+                ),
+                EhFabActionItem(
+                    label = "清空列表",
+                    icon = Icons.Rounded.DeleteSweep,
+                    isDestructive = true,
+                    onClick = { confirmAll = true },
+                ),
+            )
         }
+
+        EhFabLayout(
+            expanded = selectionMode || fabExpanded,
+            isMiuix = isMiuix,
+            actions = fabActions,
+            autoCancel = !selectionMode,
+            onMainClick = {
+                if (selectionMode) {
+                    selectedKeys = emptySet()
+                    fabExpanded = false
+                } else {
+                    fabExpanded = !fabExpanded
+                }
+            },
+            onDismiss = {
+                if (!selectionMode) fabExpanded = false
+            },
+        )
     }
 
     if (confirmDeleteSelected) {
@@ -476,6 +648,7 @@ fun CacheScreen(
                 TextButton(onClick = {
                     confirmAll = false
                     selectedKeys = emptySet()
+                    fabExpanded = false
                     val currentTab = tab
                     if (currentTab == 0) {
                         comics = emptyList()
@@ -500,39 +673,150 @@ fun CacheScreen(
     }
 }
 
+/**
+ * 仿 EhViewer `FabLayout.kt`：
+ * - 主 FAB 旋转 `-135° <-> 0°`（`+` 与 `×` 无缝变形）
+ * - 次级 Mini FAB 初始藏于主 FAB 正下方中心，展开时错峰带弹簧阻尼向上扇出
+ */
 @Composable
-private fun EhFabAction(
-    label: String,
-    icon: ImageVector,
-    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
-    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
-    onClick: () -> Unit,
+private fun EhFabLayout(
+    expanded: Boolean,
+    isMiuix: Boolean,
+    actions: List<EhFabActionItem>,
+    autoCancel: Boolean,
+    onMainClick: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Surface(
-            onClick = onClick,
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 3.dp,
-        ) {
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+    val density = LocalDensity.current
+    val intervalPx = remember(density) { with(density) { 56.dp.roundToPx() } }
+    val primaryOffsetPx = remember(density) { with(density) { 10.dp.roundToPx() } }
+
+    val mainRotation by animateFloatAsState(
+        targetValue = if (expanded) 0f else -135f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "mainFabRot",
+    )
+
+    // 为每个次级按钮分配错峰弹簧进度，靠近主 FAB 的先启动，上方的随后错峰跟进
+    val itemProgressList = actions.indices.map { idx ->
+        val anim = remember(idx) { Animatable(0f) }
+        val reverseIndex = actions.lastIndex - idx
+        LaunchedEffect(expanded, idx) {
+            if (expanded) {
+                delay(reverseIndex * 42L)
+                anim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.65f,
+                        stiffness = 380f,
+                    ),
+                )
+            } else {
+                delay(idx * 25L)
+                anim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing),
+                )
+            }
         }
-        SmallFloatingActionButton(
-            onClick = onClick,
-            containerColor = containerColor,
-            contentColor = contentColor,
+        anim.value
+    }
+
+    if (expanded && autoCancel) {
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures { onDismiss() }
+                },
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(end = 18.dp, bottom = 18.dp),
+        contentAlignment = Alignment.BottomEnd,
+    ) {
+        // 次级 Mini FAB 在主 FAB 之前绘制（Z 轴更低），起步时隐藏在主 FAB 正后方，再逐个错峰向上弹出
+        actions.forEachIndexed { idx, action ->
+            val p = itemProgressList[idx].coerceIn(0f, 1.18f)
+            val clampedAlpha = p.coerceIn(0f, 1f)
+            if (clampedAlpha > 0.01f) {
+                val slotFromBottom = actions.size - idx
+                val distancePx = lerp(0, intervalPx * slotFromBottom + primaryOffsetPx, p)
+                val fabScale = lerp(0.5f, 1f, clampedAlpha)
+                val labelAlpha = ((clampedAlpha - 0.35f) / 0.65f).coerceIn(0f, 1f)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .padding(end = 4.dp, bottom = 4.dp)
+                        .offset { IntOffset(0, -distancePx) },
+                ) {
+                    if (labelAlpha > 0.02f) {
+                        Surface(
+                            onClick = {
+                                action.onClick()
+                                if (action.autoClose) onDismiss()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 3.dp,
+                            shadowElevation = 3.dp,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = labelAlpha
+                                translationX = lerp(16f, 0f, labelAlpha)
+                            },
+                        ) {
+                            Text(
+                                text = action.label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+
+                    SmallFloatingActionButton(
+                        onClick = {
+                            action.onClick()
+                            if (action.autoClose) onDismiss()
+                        },
+                        shape = if (isMiuix) RoundedCornerShape(14.dp) else FloatingActionButtonDefaults.smallShape,
+                        containerColor = if (action.isDestructive) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = if (action.isDestructive) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = clampedAlpha
+                            scaleX = fabScale
+                            scaleY = fabScale
+                        },
+                    ) {
+                        Icon(action.icon, contentDescription = action.label)
+                    }
+                }
+            }
+        }
+
+        // 主 FAB（最顶层）：+ 旋转到 ×
+        FloatingActionButton(
+            onClick = onMainClick,
+            shape = if (isMiuix) RoundedCornerShape(18.dp) else FloatingActionButtonDefaults.shape,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
         ) {
-            Icon(icon, contentDescription = label)
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = if (expanded) "收起或退出" else "下载操作",
+                modifier = Modifier.graphicsLayer {
+                    rotationZ = mainRotation
+                },
+            )
         }
     }
 }
@@ -543,35 +827,22 @@ private fun EhDownloadCard(
     cover: String,
     title: String,
     author: String,
-    subInfo: String,
+    leftMeta: String,
+    rightMeta: String,
     readProgress: Float,
     status: EhDownloadStatus,
+    isDownloading: Boolean,
     selected: Boolean,
     isMiuix: Boolean,
     onCardClick: () -> Unit,
     onCardLongClick: () -> Unit,
-    onStatusClick: () -> Unit,
+    onActionClick: () -> Unit,
 ) {
     val cardShape = RoundedCornerShape(if (isMiuix) 18.dp else 14.dp)
-    val badgeBg = when (status) {
-        EhDownloadStatus.DONE -> MaterialTheme.colorScheme.primaryContainer
-        EhDownloadStatus.LOADING -> MaterialTheme.colorScheme.secondaryContainer
-        EhDownloadStatus.FAILED -> MaterialTheme.colorScheme.errorContainer
-    }
-    val badgeFg = when (status) {
-        EhDownloadStatus.DONE -> MaterialTheme.colorScheme.onPrimaryContainer
-        EhDownloadStatus.LOADING -> MaterialTheme.colorScheme.onSecondaryContainer
-        EhDownloadStatus.FAILED -> MaterialTheme.colorScheme.onErrorContainer
-    }
-    val statusIcon = when (status) {
-        EhDownloadStatus.DONE -> Icons.Rounded.Check
-        EhDownloadStatus.LOADING -> Icons.Rounded.MoreHoriz
-        EhDownloadStatus.FAILED -> Icons.Rounded.Close
-    }
-    val statusDesc = when (status) {
-        EhDownloadStatus.DONE -> "已完成"
-        EhDownloadStatus.LOADING -> "下载中"
-        EhDownloadStatus.FAILED -> "未完成或已暂停"
+    val watermarkColor = when (status) {
+        EhDownloadStatus.DONE -> Color(0xFF22C55E)
+        EhDownloadStatus.LOADING -> MaterialTheme.colorScheme.primary
+        EhDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
     }
 
     Card(
@@ -579,140 +850,212 @@ private fun EhDownloadCard(
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         colors = if (selected) {
             CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
             )
         } else {
             CardDefaults.cardColors()
         },
         modifier = Modifier
             .fillMaxWidth()
-            .height(122.dp)
+            .height(118.dp)
             .clip(cardShape)
             .combinedClickable(
                 onClick = onCardClick,
                 onLongClick = onCardLongClick,
             ),
     ) {
-        Row(Modifier.fillMaxSize()) {
-            // 左侧书封面
-            Box(
-                modifier = Modifier
-                    .width(86.dp)
-                    .fillMaxHeight()
-                    .padding(8.dp),
-            ) {
-                BookCover(
-                    cover = cover,
-                    name = title,
-                    modifier = Modifier.fillMaxSize(),
-                    corner = 10.dp,
-                )
-                if (selected) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(4.dp)
-                            .size(22.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.Check,
-                                contentDescription = "已选中",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(14.dp),
+        // Card 内使用 Box：第 1 层是背景右下角超大裁切状态水印，第 2 层才是前景内容
+        Box(Modifier.fillMaxSize()) {
+            // ── 最底层（Z 轴最底端）：大尺寸右下角裁切状态水印（参考 Shizuku 图一） ──
+            if (isMiuix) {
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 12.dp, y = 14.dp)
+                        .size(96.dp)
+                        .alpha(0.24f),
+                ) {
+                    val strokePx = 7.dp.toPx()
+                    val r = size.minDimension / 2f - strokePx / 2f
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(
+                        color = watermarkColor,
+                        radius = r,
+                        center = center,
+                        style = Stroke(width = strokePx),
+                    )
+                    when (status) {
+                        EhDownloadStatus.DONE -> {
+                            val path = Path().apply {
+                                moveTo(size.width * 0.28f, size.height * 0.52f)
+                                lineTo(size.width * 0.44f, size.height * 0.68f)
+                                lineTo(size.width * 0.74f, size.height * 0.35f)
+                            }
+                            drawPath(
+                                path = path,
+                                color = watermarkColor,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                        }
+                        EhDownloadStatus.LOADING -> {
+                            val dotR = 4.dp.toPx()
+                            listOf(0.32f, 0.50f, 0.68f).forEach { fx ->
+                                drawCircle(
+                                    color = watermarkColor,
+                                    radius = dotR,
+                                    center = Offset(size.width * fx, size.height * 0.50f),
+                                )
+                            }
+                        }
+                        EhDownloadStatus.FAILED -> {
+                            val d = size.minDimension * 0.22f
+                            drawLine(
+                                color = watermarkColor,
+                                start = Offset(center.x - d, center.y - d),
+                                end = Offset(center.x + d, center.y + d),
+                                strokeWidth = strokePx,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = watermarkColor,
+                                start = Offset(center.x + d, center.y - d),
+                                end = Offset(center.x - d, center.y + d),
+                                strokeWidth = strokePx,
+                                cap = StrokeCap.Round,
                             )
                         }
                     }
+                }
+            } else {
+                // MD3 主题：Expressive 锯齿花瓣超大底层水印
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 14.dp, y = 14.dp)
+                        .size(100.dp)
+                        .alpha(0.22f)
+                        .clip(StarburstShape(teeth = 10, innerRatio = 0.80f))
+                        .background(watermarkColor.copy(alpha = 0.28f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = when (status) {
+                            EhDownloadStatus.DONE -> Icons.Rounded.Check
+                            EhDownloadStatus.LOADING -> Icons.Rounded.MoreHoriz
+                            EhDownloadStatus.FAILED -> Icons.Rounded.Close
+                        },
+                        contentDescription = null,
+                        tint = watermarkColor,
+                        modifier = Modifier.size(44.dp),
+                    )
                 }
             }
 
-            // 右侧信息与贴边/锯齿状态徽标
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                Column(
+            // ── 前景内容层（覆盖在状态水印之上，参考 EhViewer 图二） ──
+            Row(Modifier.fillMaxSize()) {
+                // 左侧全高贴边封面
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 4.dp, top = 10.dp, bottom = 10.dp, end = 66.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                        .width(84.dp)
+                        .fillMaxHeight(),
                 ) {
-                    Column {
-                        Text(
-                            text = title,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    BookCover(
+                        cover = cover,
+                        name = title,
+                        modifier = Modifier.fillMaxSize(),
+                        corner = 0.dp,
+                    )
+                    if (selected) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = author,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = subInfo,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    // 阅读进度条 + 百分比
-                    Column {
-                        AdaptiveLinearProgressIndicator(
-                            progress = { readProgress },
-                            modifier = Modifier.fillMaxWidth().height(5.dp),
+                        Surface(
+                            shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = "${(readProgress * 100).toInt()}%",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                                .size(22.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = "已选中",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                     }
                 }
 
-                // 右下角大状态徽标：MIUIX 用贴边大圆角块，MD3 用 Expressive 锯齿花瓣徽章
-                if (isMiuix) {
-                    Surface(
-                        onClick = onStatusClick,
-                        shape = RoundedCornerShape(topStart = 28.dp),
-                        color = badgeBg,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(width = 58.dp, height = 50.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = statusIcon,
-                                contentDescription = statusDesc,
-                                tint = badgeFg,
-                                modifier = Modifier.size(24.dp),
+                // 右侧内容列：标题 + (左进度/右速率状态) + 通栏进度条 + (作者标签 / 右下角 ▶ 暂停按钮)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = leftMeta,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = rightMeta,
+                                fontSize = 11.sp,
+                                color = if (isDownloading) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                             )
                         }
+                        Spacer(Modifier.height(4.dp))
+                        AdaptiveLinearProgressIndicator(
+                            progress = { readProgress },
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
-                } else {
-                    Surface(
-                        onClick = onStatusClick,
-                        shape = StarburstShape(teeth = 10, innerRatio = 0.78f),
-                        color = badgeBg,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 8.dp, bottom = 8.dp)
-                            .size(46.dp),
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = author,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onActionClick,
+                            modifier = Modifier.size(36.dp),
+                        ) {
                             Icon(
-                                imageVector = statusIcon,
-                                contentDescription = statusDesc,
-                                tint = badgeFg,
+                                imageVector = if (isDownloading) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isDownloading) "暂停下载" else "开始下载",
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(22.dp),
                             )
                         }
