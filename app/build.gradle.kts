@@ -16,8 +16,8 @@ android {
         applicationId = "com.storm.shijuan"
         minSdk = 24
         targetSdk = 35
-        versionCode = 111
-        versionName = "4.16"
+        versionCode = 112
+        versionName = "4.17"
         resourceConfigurations += listOf("zh", "zh-rCN")
     }
 
