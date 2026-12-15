@@ -1959,7 +1959,15 @@ private fun AppleStoreCheckmark(
     val circleSweep = remember { Animatable(0f) }
     val checkProgress = remember { Animatable(0f) }
     val popScale = remember { Animatable(0.88f) }
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val ctx = LocalContext.current
+    val vibrator = remember(ctx) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            (ctx.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        }
+    }
 
     LaunchedEffect(Unit) {
         // 1. 圆环顺时针绘制 + 轻缩放就位
@@ -1967,10 +1975,21 @@ private fun AppleStoreCheckmark(
             popScale.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
         }
         circleSweep.animateTo(360f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
-        // 2. 中心对勾一笔划出
+        // 2. 中心对勾划出（↘️ 轻触 -> ↗️ 清脆上扬，苹果成功双段震动，无声音）
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            vibrator?.vibrate(
+                android.os.VibrationEffect.createWaveform(
+                    longArrayOf(0L, 14L, 90L, 22L),
+                    intArrayOf(0, 135, 0, 235),
+                    -1,
+                )
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator?.vibrate(longArrayOf(0L, 14L, 90L, 22L), -1)
+        }
         checkProgress.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
-        // 3. 苹果商店购买成功“叮咚！”回弹 + 轻震反馈
-        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        // 3. 苹果商店购买成功“叮咚！”回弹
         popScale.animateTo(1.12f, tween(durationMillis = 90, easing = FastOutSlowInEasing))
         popScale.animateTo(1.0f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
         // 4. 播放完过 0.2 秒窗口消失
