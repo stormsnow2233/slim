@@ -34,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -572,40 +573,69 @@ private fun SectionDrawer(
     onOpenSettings: () -> Unit = {},
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val isMd2 = LocalMd2Mode.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val sections = if (showJm) Section.entries else Section.entries.filter { it != Section.JM }
     ModalDrawerSheet(
-        drawerShape = RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp),
+        drawerShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp),
         modifier = Modifier.width(312.dp),
     ) {
-        Spacer(Modifier.statusBarsPadding())
-        Spacer(Modifier.height(16.dp))
-        Column(Modifier.padding(start = 28.dp, end = 20.dp)) {
-            Text(
-                "拾卷",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "看小说，也看漫画",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (isMd2) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isDark) Color(0xFF212121) else MaterialTheme.colorScheme.primary)
+                    .statusBarsPadding()
+                    .padding(start = 24.dp, end = 20.dp, top = 24.dp, bottom = 20.dp)
+            ) {
+                Text(
+                    "拾卷",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "看小说，也看漫画",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        } else {
+            Spacer(Modifier.statusBarsPadding())
+            Spacer(Modifier.height(16.dp))
+            Column(Modifier.padding(start = 28.dp, end = 20.dp)) {
+                Text(
+                    "拾卷",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "看小说，也看漫画",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(20.dp))
         }
-        Spacer(Modifier.height(20.dp))
 
         sections.forEach { s ->
             val on = s == current
+            val itemShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
+            val itemBg = when {
+                !on -> Color.Transparent
+                isMd2 -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            }
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                        else androidx.compose.ui.graphics.Color.Transparent
-                    )
+                    .clip(itemShape)
+                    .background(itemBg)
                     .clickable { onPick(s) }
-                    .padding(horizontal = 16.dp, vertical = 22.dp),
+                    .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -623,7 +653,7 @@ private fun SectionDrawer(
                     color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                if (on) {
+                if (on && !isMd2) {
                     if (isMiuix) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
@@ -639,17 +669,17 @@ private fun SectionDrawer(
         }
 
         Spacer(Modifier.height(10.dp))
-        HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+        HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
         Spacer(Modifier.height(10.dp))
 
         // 下载入口
         Row(
             modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
                 .clickable { onOpenCache() }
-                .padding(horizontal = 16.dp, vertical = 22.dp),
+                .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -668,17 +698,17 @@ private fun SectionDrawer(
         }
 
         Spacer(Modifier.weight(1f))
-        HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+        HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
         Spacer(Modifier.height(8.dp))
 
         // 设置入口
         Row(
             modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
                 .clickable { onOpenSettings() }
-                .padding(horizontal = 16.dp, vertical = 22.dp),
+                .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(

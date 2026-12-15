@@ -120,6 +120,54 @@ fun AdaptiveSwitch(
             modifier = modifier,
             enabled = enabled
         )
+    } else if (LocalMd2Mode.current) {
+        val trackColor by animateColorAsState(
+            targetValue = if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+            label = "md2-switch-track",
+        )
+        val thumbColor by animateColorAsState(
+            targetValue = if (checked) MaterialTheme.colorScheme.primary
+            else Color(0xFFFAFAFA),
+            label = "md2-switch-thumb",
+        )
+        val thumbOffset by animateDpAsState(
+            targetValue = if (checked) 16.dp else 0.dp,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 580f),
+            label = "md2-switch-offset",
+        )
+        Box(
+            modifier = modifier
+                .size(width = 36.dp, height = 24.dp)
+                .then(
+                    if (onCheckedChange != null && enabled) {
+                        Modifier.toggleable(
+                            value = checked,
+                            role = Role.Switch,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onValueChange = onCheckedChange,
+                        )
+                    } else Modifier
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .clip(CircleShape)
+                    .background(trackColor),
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(20.dp)
+                    .shadow(2.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(thumbColor),
+            )
+        }
     } else {
         Switch(
             checked = checked,

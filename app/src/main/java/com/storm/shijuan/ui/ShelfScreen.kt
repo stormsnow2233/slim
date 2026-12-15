@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsNone
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -224,48 +226,76 @@ fun ShelfScreen(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             // 顶部总标题与抽屉按钮
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val isMd2 = LocalMd2Mode.current
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            Surface(
+                color = if (isMd2) (if (isDark) Color(0xFF212121) else MaterialTheme.colorScheme.primary) else Color.Transparent,
+                contentColor = if (isMd2) Color.White else MaterialTheme.colorScheme.onBackground,
+                shadowElevation = if (isMd2) 4.dp else 0.dp,
             ) {
-                DrawerButton(onClick = onOpenDrawer)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("书架", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                    if (offline) {
-                        Text(
-                            "离线模式（本地书架）",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (store.isNoticeEnabled) {
-                    val hasUnread = notices.firstOrNull()?.let { it.id != readNoticeId } == true
-                    IconButton(onClick = {
-                        notices.firstOrNull()?.let {
-                            readNoticeId = it.id
-                            store.setReadNoticeId(it.id)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(
+                            start = if (isMd2) 12.dp else 20.dp,
+                            end = if (isMd2) 12.dp else 20.dp,
+                            top = if (isMd2) 10.dp else 14.dp,
+                            bottom = if (isMd2) 10.dp else 4.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isMd2) {
+                        IconButton(onClick = onOpenDrawer) {
+                            Icon(Icons.Rounded.Menu, contentDescription = "菜单", tint = Color.White)
                         }
-                        showNoticeDialog = true
-                    }) {
-                        Box {
-                            Icon(
-                                if (hasUnread) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone,
-                                contentDescription = "公告",
-                                tint = if (hasUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    } else {
+                        DrawerButton(onClick = onOpenDrawer)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "书架",
+                            style = if (isMd2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isMd2) Color.White else MaterialTheme.colorScheme.onBackground,
+                        )
+                        if (offline) {
+                            Text(
+                                "离线模式（本地书架）",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isMd2) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (hasUnread) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .align(Alignment.TopEnd)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    if (store.isNoticeEnabled) {
+                        val hasUnread = notices.firstOrNull()?.let { it.id != readNoticeId } == true
+                        IconButton(onClick = {
+                            notices.firstOrNull()?.let {
+                                readNoticeId = it.id
+                                store.setReadNoticeId(it.id)
+                            }
+                            showNoticeDialog = true
+                        }) {
+                            Box {
+                                Icon(
+                                    if (hasUnread) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone,
+                                    contentDescription = "公告",
+                                    tint = when {
+                                        isMd2 -> Color.White
+                                        hasUnread -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
+                                if (hasUnread) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .align(Alignment.TopEnd)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.error)
+                                    )
+                                }
                             }
                         }
                     }

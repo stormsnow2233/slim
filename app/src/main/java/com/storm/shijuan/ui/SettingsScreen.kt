@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.core.graphics.drawable.toBitmap
@@ -151,23 +152,34 @@ fun SettingsScreen(
                             }
                         },
                     )
-                } else TopAppBar(
-                    title = {
-                        Text(
-                            "设置",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge,
+                } else {
+                    val isMd2 = LocalMd2Mode.current
+                    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    Surface(
+                        color = if (isMd2) (if (isDark) Color(0xFF212121) else MaterialTheme.colorScheme.primary) else Color.Transparent,
+                        shadowElevation = if (isMd2) 4.dp else 0.dp,
+                    ) {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    "设置",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(onClick = onBack) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                titleContentColor = if (isMd2) Color.White else MaterialTheme.colorScheme.onSurface,
+                                navigationIconContentColor = if (isMd2) Color.White else MaterialTheme.colorScheme.onSurface,
+                            )
                         )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                    )
-                )
+                    }
+                }
             }
         ) { innerPadding ->
         Column(
@@ -206,14 +218,18 @@ fun SettingsScreen(
                             selected = store.currentThemeStyle == AppThemeStyle.Classic.id,
                             onClick = {
                                 store.setAppThemeStyle(AppThemeStyle.Classic.id)
-                                val now = System.currentTimeMillis()
-                                classicTapCount = if (now - classicLastTapTime <= 1800L) classicTapCount + 1 else 1
-                                classicLastTapTime = now
-                                if (classicTapCount >= 3) {
+                                if (!store.isMd2Enabled) {
+                                    val now = System.currentTimeMillis()
+                                    classicTapCount = if (now - classicLastTapTime <= 1800L) classicTapCount + 1 else 1
+                                    classicLastTapTime = now
+                                    if (classicTapCount >= 3) {
+                                        classicTapCount = 0
+                                        store.saveMd2Unlocked(true)
+                                        store.saveMd2Enabled(true)
+                                        showMd2Dialog = true
+                                    }
+                                } else {
                                     classicTapCount = 0
-                                    store.saveMd2Unlocked(true)
-                                    store.saveMd2Enabled(true)
-                                    showMd2Dialog = true
                                 }
                             },
                         )
@@ -1764,16 +1780,19 @@ private fun ThemeStyleCard(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val isMd2 = LocalMd2Mode.current
+    val cardShape = RoundedCornerShape(if (isMd2) 4.dp else 14.dp)
     val borderColor by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, label = "styleBorder")
     val containerBg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), label = "styleBackground")
 
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(cardShape)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = cardShape,
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
-        color = containerBg
+        color = containerBg,
+        shadowElevation = if (isMd2) 2.dp else 0.dp,
     ) {
         Column(
             modifier = Modifier
