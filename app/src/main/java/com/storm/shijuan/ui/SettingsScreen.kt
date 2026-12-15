@@ -350,7 +350,7 @@ fun SettingsScreen(
                 val currentVoice = com.storm.shijuan.data.NeuralTtsEngine.NeuralVoice.fromId(ttsVoiceId)
                 MiuixPreferenceItem(
                     title = "听书音色",
-                    subtitle = if (ttsEngineMode == "neural") "情感神经语音 · ${currentVoice.displayName}" else "系统本地语音",
+                    subtitle = if (ttsEngineMode == "neural") "漠北引擎 · ${currentVoice.displayName}" else "系统本地语音",
                     icon = Icons.Rounded.RecordVoiceOver,
                     onClick = { showTtsVoiceDialog = true },
                 )
@@ -366,7 +366,7 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    "情感神经语音（推荐，自然有感情）",
+                                    "漠北引擎（推荐，自然有感情）",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(bottom = 4.dp),
