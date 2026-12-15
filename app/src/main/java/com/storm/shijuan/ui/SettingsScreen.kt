@@ -55,6 +55,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.pow
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.storm.shijuan.BuildConfig
 import com.storm.shijuan.data.Net
 import com.storm.shijuan.data.PAGE_MODE_CURL
@@ -62,7 +64,11 @@ import com.storm.shijuan.data.PAGE_MODE_MANGA
 import com.storm.shijuan.data.PAGE_MODE_SCROLL
 import com.storm.shijuan.data.PAGE_MODE_SLIDE
 import com.storm.shijuan.data.ReleaseInfo
+import com.storm.shijuan.data.ShijuanBackup
 import com.storm.shijuan.data.Store
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.storm.shijuan.data.UpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -426,6 +432,108 @@ fun SettingsScreen(
                         },
                     )
                 }
+            }
+
+            // ── 备份与恢复 ──
+            MiuixSectionHeader("备份与恢复")
+            var pendingBackup by remember { mutableStateOf<ShijuanBackup.BackupData?>(null) }
+            val exportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                runCatching {
+                    val data = ShijuanBackup.exportToBytes(store)
+                    ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(data)
+                        out.flush()
+                    } ?: error("无法写入目标文件")
+                    val novels = store.shelf().size
+                    val comics = store.comicShelf().size
+                    Toast.makeText(ctx, "已导出书架（$novels 本小说，$comics 部漫画）", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(ctx, "导出失败：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val importLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                runCatching {
+                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("无法读取文件")
+                    ShijuanBackup.parseFromBytes(bytes)
+                }.onSuccess { parsed ->
+                    pendingBackup = parsed
+                }.onFailure {
+                    Toast.makeText(ctx, "导入失败：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            MiuixCardGroup {
+                MiuixPreferenceItem(
+                    title = "导出书架",
+                    subtitle = "导出小说与漫画书架为 .shijuan 私有二进制格式",
+                    icon = Icons.Rounded.Upload,
+                    onClick = {
+                        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+                        exportLauncher.launch("shijuan_shelf_$stamp.shijuan")
+                    },
+                )
+                MiuixDivider(hasIcon = true)
+                MiuixPreferenceItem(
+                    title = "导入书架",
+                    subtitle = "从 .shijuan 备份文件合并或恢复书架数据",
+                    icon = Icons.Rounded.Download,
+                    onClick = {
+                        importLauncher.launch(arrayOf("*/*"))
+                    },
+                )
+            }
+            pendingBackup?.let { backup ->
+                val dateText = remember(backup.exportedAt) {
+                    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(backup.exportedAt))
+                }
+                AlertDialog(
+                    onDismissRequest = { pendingBackup = null },
+                    title = { Text("恢复 .shijuan 书架备份") },
+                    text = {
+                        Text(
+                            "备份时间：$dateText\n" +
+                                "包含 ${backup.novels.size} 本小说、${backup.comics.size} 部漫画。\n\n" +
+                                "请选择导入方式："
+                        )
+                    },
+                    confirmButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                val res = ShijuanBackup.applyBackup(store, backup, overwrite = true)
+                                pendingBackup = null
+                                Toast.makeText(
+                                    ctx,
+                                    "已覆盖恢复：${res.totalNovels} 本小说，${res.totalComics} 部漫画",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }) {
+                                Text("覆盖恢复", color = MaterialTheme.colorScheme.error)
+                            }
+                            TextButton(onClick = {
+                                val res = ShijuanBackup.applyBackup(store, backup, overwrite = false)
+                                pendingBackup = null
+                                Toast.makeText(
+                                    ctx,
+                                    "已合并导入：新增 ${res.addedNovels} 本小说、${res.addedComics} 部漫画",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }) {
+                                Text("合并导入")
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingBackup = null }) {
+                            Text("取消")
+                        }
+                    },
+                )
             }
 
             // ── 软件更新 ──
