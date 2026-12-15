@@ -51,9 +51,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.pow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -437,35 +448,61 @@ fun SettingsScreen(
             // ── 备份与恢复 ──
             MiuixSectionHeader("备份与恢复")
             var pendingBackup by remember { mutableStateOf<ShijuanBackup.BackupData?>(null) }
+            var transferState by remember { mutableStateOf<BackupTransferState?>(null) }
             val exportLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.CreateDocument("application/octet-stream")
             ) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
-                runCatching {
-                    val data = ShijuanBackup.exportToBytes(store)
-                    ctx.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(data)
-                        out.flush()
-                    } ?: error("无法写入目标文件")
-                    val novels = store.shelf().size
-                    val comics = store.comicShelf().size
-                    Toast.makeText(ctx, "已导出书架（$novels 本小说，$comics 部漫画）", Toast.LENGTH_SHORT).show()
-                }.onFailure {
-                    Toast.makeText(ctx, "导出失败：${it.message}", Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    transferState = BackupTransferState(BackupTransferMode.EXPORT, progress = 0.2f)
+                    val res = runCatching {
+                        val bytes = withContext(Dispatchers.IO) {
+                            ShijuanBackup.exportToBytes(store)
+                        }
+                        transferState = BackupTransferState(BackupTransferMode.EXPORT, progress = 0.65f)
+                        withContext(Dispatchers.IO) {
+                            ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(bytes)
+                                out.flush()
+                            } ?: error("无法写入目标文件")
+                        }
+                        store.shelf().size to store.comicShelf().size
+                    }
+                    res.onSuccess { (novels, comics) ->
+                        transferState = BackupTransferState(BackupTransferMode.EXPORT, progress = 1f)
+                        delay(260L)
+                        transferState = BackupTransferState(
+                            mode = BackupTransferMode.EXPORT,
+                            progress = 1f,
+                            done = true,
+                            toastMessage = "已导出书架（$novels 本小说，$comics 部漫画）",
+                        )
+                    }.onFailure {
+                        transferState = null
+                        Toast.makeText(ctx, "导出失败：${it.message}", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             val importLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
-                runCatching {
-                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: error("无法读取文件")
-                    ShijuanBackup.parseFromBytes(bytes)
-                }.onSuccess { parsed ->
-                    pendingBackup = parsed
-                }.onFailure {
-                    Toast.makeText(ctx, "导入失败：${it.message}", Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    transferState = BackupTransferState(BackupTransferMode.IMPORT, progress = 0.35f)
+                    val res = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                ?: error("无法读取文件")
+                            ShijuanBackup.parseFromBytes(bytes)
+                        }
+                    }
+                    res.onSuccess { parsed ->
+                        transferState = null
+                        pendingBackup = parsed
+                    }.onFailure {
+                        transferState = null
+                        Toast.makeText(ctx, "导入失败：${it.message}", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             MiuixCardGroup {
@@ -505,24 +542,38 @@ fun SettingsScreen(
                     confirmButton = {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = {
-                                val res = ShijuanBackup.applyBackup(store, backup, overwrite = true)
                                 pendingBackup = null
-                                Toast.makeText(
-                                    ctx,
-                                    "已覆盖恢复：${res.totalNovels} 本小说，${res.totalComics} 部漫画",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                                scope.launch {
+                                    transferState = BackupTransferState(BackupTransferMode.IMPORT, progress = 0.35f)
+                                    delay(160L)
+                                    val res = ShijuanBackup.applyBackup(store, backup, overwrite = true)
+                                    transferState = BackupTransferState(BackupTransferMode.IMPORT, progress = 1f)
+                                    delay(260L)
+                                    transferState = BackupTransferState(
+                                        mode = BackupTransferMode.IMPORT,
+                                        progress = 1f,
+                                        done = true,
+                                        toastMessage = "已覆盖恢复：${res.totalNovels} 本小说，${res.totalComics} 部漫画",
+                                    )
+                                }
                             }) {
                                 Text("覆盖恢复", color = MaterialTheme.colorScheme.error)
                             }
                             TextButton(onClick = {
-                                val res = ShijuanBackup.applyBackup(store, backup, overwrite = false)
                                 pendingBackup = null
-                                Toast.makeText(
-                                    ctx,
-                                    "已合并导入：新增 ${res.addedNovels} 本小说、${res.addedComics} 部漫画",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                                scope.launch {
+                                    transferState = BackupTransferState(BackupTransferMode.IMPORT, progress = 0.35f)
+                                    delay(160L)
+                                    val res = ShijuanBackup.applyBackup(store, backup, overwrite = false)
+                                    transferState = BackupTransferState(BackupTransferMode.IMPORT, progress = 1f)
+                                    delay(260L)
+                                    transferState = BackupTransferState(
+                                        mode = BackupTransferMode.IMPORT,
+                                        progress = 1f,
+                                        done = true,
+                                        toastMessage = "已合并导入：新增 ${res.addedNovels} 本小说、${res.addedComics} 部漫画",
+                                    )
+                                }
                             }) {
                                 Text("合并导入")
                             }
@@ -531,6 +582,18 @@ fun SettingsScreen(
                     dismissButton = {
                         TextButton(onClick = { pendingBackup = null }) {
                             Text("取消")
+                        }
+                    },
+                )
+            }
+            transferState?.let { state ->
+                BackupProgressDialog(
+                    state = state,
+                    onFinished = {
+                        val msg = state.toastMessage
+                        transferState = null
+                        if (!msg.isNullOrBlank()) {
+                            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                         }
                     },
                 )
@@ -1800,3 +1863,170 @@ fun UpdateDialog(
         }
     )
 }
+
+private enum class BackupTransferMode { EXPORT, IMPORT }
+
+private data class BackupTransferState(
+    val mode: BackupTransferMode,
+    val progress: Float = 0f,
+    val done: Boolean = false,
+    val toastMessage: String? = null,
+)
+
+@Composable
+private fun BackupProgressDialog(
+    state: BackupTransferState,
+    onFinished: () -> Unit,
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = state.progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "backup-progress",
+    )
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.90f)
+                .widthIn(max = 420.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
+            ) {
+                Text(
+                    text = when {
+                        state.done && state.mode == BackupTransferMode.EXPORT -> "导出完成"
+                        state.done && state.mode == BackupTransferMode.IMPORT -> "导入完成"
+                        state.mode == BackupTransferMode.EXPORT -> "导出中……"
+                        else -> "导入中……"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(22.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(72.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = state.done,
+                        label = "backup-done-switch",
+                    ) { isDone ->
+                        if (!isDone) {
+                            LinearProgressIndicator(
+                                progress = { animatedProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(CircleShape),
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            AppleStoreCheckmark(
+                                color = MaterialTheme.colorScheme.primary,
+                                onFinished = onFinished,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleStoreCheckmark(
+    color: Color,
+    onFinished: () -> Unit,
+) {
+    val circleSweep = remember { Animatable(0f) }
+    val checkProgress = remember { Animatable(0f) }
+    val popScale = remember { Animatable(0.88f) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+
+    LaunchedEffect(Unit) {
+        // 1. 圆环顺时针绘制 + 轻缩放就位
+        launch {
+            popScale.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+        }
+        circleSweep.animateTo(360f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
+        // 2. 中心对勾一笔划出
+        checkProgress.animateTo(1f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+        // 3. 苹果商店购买成功“叮咚！”回弹 + 轻震反馈
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        popScale.animateTo(1.12f, tween(durationMillis = 90, easing = FastOutSlowInEasing))
+        popScale.animateTo(1.0f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
+        // 4. 播放完过 0.2 秒窗口消失
+        delay(200L)
+        onFinished()
+    }
+
+    Canvas(
+        modifier = Modifier
+            .size(58.dp)
+            .graphicsLayer {
+                scaleX = popScale.value
+                scaleY = popScale.value
+            },
+    ) {
+        val strokePx = 4.dp.toPx()
+        val inset = strokePx / 2f
+        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+        drawArc(
+            color = color,
+            startAngle = -90f,
+            sweepAngle = circleSweep.value,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        )
+
+        val p = checkProgress.value
+        if (p > 0f) {
+            val w = size.width
+            val h = size.height
+            val p1 = Offset(w * 0.28f, h * 0.52f)
+            val p2 = Offset(w * 0.44f, h * 0.68f)
+            val p3 = Offset(w * 0.74f, h * 0.35f)
+            val path = Path().apply {
+                moveTo(p1.x, p1.y)
+                if (p <= 0.42f) {
+                    val t = p / 0.42f
+                    lineTo(p1.x + (p2.x - p1.x) * t, p1.y + (p2.y - p1.y) * t)
+                } else {
+                    lineTo(p2.x, p2.y)
+                    val t = (p - 0.42f) / 0.58f
+                    lineTo(p2.x + (p3.x - p2.x) * t, p2.y + (p3.y - p2.y) * t)
+                }
+            }
+            drawPath(
+                path = path,
+                color = color,
+                style = Stroke(
+                    width = strokePx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        }
+    }
+}
+
