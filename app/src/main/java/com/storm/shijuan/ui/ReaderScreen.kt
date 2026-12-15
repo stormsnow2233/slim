@@ -943,7 +943,16 @@ fun ReaderScreen(
                             IconButton(onClick = { TtsPlayer.prevSegment() }) {
                                 Icon(Icons.Rounded.SkipPrevious, "上一句", tint = theme.text)
                             }
-                            IconButton(onClick = { TtsPlayer.togglePause() }) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { TtsPlayer.togglePause() },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 MorphPlayPauseIcon(
                                     isPlaying = TtsPlayer.isPlaying,
                                     tint = theme.text,
@@ -1313,9 +1322,15 @@ fun ReaderScreen(
                                     modifier = Modifier.size(34.dp),
                                 )
                             }
-                            IconButton(
-                                onClick = { TtsPlayer.togglePause() },
-                                modifier = Modifier.size(64.dp),
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { TtsPlayer.togglePause() },
+                                    ),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 MorphPlayPauseIcon(
                                     isPlaying = TtsPlayer.isPlaying,

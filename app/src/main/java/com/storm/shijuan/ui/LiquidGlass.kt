@@ -618,31 +618,14 @@ fun DrawerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 780f),
         label = "drawer-press",
     )
-    val shape = RoundedCornerShape(14.dp)
-    val baseMod = if (isLiquidGlass) {
-        modifier
-            .size(42.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .liquidGlass(
-                enabled = true,
-                shape = shape,
-                isDark = isDark,
-                tintColor = accent,
-                borderWidth = 1.2.dp,
-                elevation = 8.dp
-            )
-    } else {
-        modifier
-            .size(42.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(shape)
-            .background(ink.copy(alpha = 0.07f))
-            .border(1.dp, ink.copy(alpha = 0.08f), shape)
-    }
+    val baseMod = modifier
+        .size(42.dp)
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .clip(RoundedCornerShape(14.dp))
     Box(
         modifier = baseMod.clickable(
             interactionSource = interaction,
-            indication = ripple(bounded = true, color = accent),
+            indication = ripple(bounded = false, radius = 22.dp, color = accent),
             onClick = onClick,
         ),
         contentAlignment = Alignment.Center,
@@ -650,7 +633,7 @@ fun DrawerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         Icon(
             imageVector = Icons.Rounded.Menu,
             contentDescription = "切换小说 / 漫画",
-            tint = if (isLiquidGlass) (if (isDark) Color.White else ink) else ink.copy(alpha = 0.72f),
+            tint = if (isLiquidGlass) (if (isDark) Color.White else ink) else ink.copy(alpha = 0.80f),
             modifier = Modifier.size(22.dp),
         )
     }

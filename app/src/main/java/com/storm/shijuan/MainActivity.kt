@@ -416,7 +416,15 @@ fun ShijuanApp(store: Store) {
 
                         is Route.Theme -> ThemeSettingsScreen(store = store, onBack = { route = Route.Settings })
 
-                        is Route.About -> AboutScreen(onBack = { route = Route.Settings })
+                        is Route.About -> AboutScreen(
+                            jmEnabled = isJmEnabled,
+                            onJmEnabledChanged = { enabled ->
+                                store.setJmEnabled(enabled)
+                                isJmEnabled = enabled
+                                if (!enabled && section == Section.JM) section = Section.Shelf
+                            },
+                            onBack = { route = Route.Settings },
+                        )
 
                         is Route.ExperimentalSettings -> ExperimentalSettingsScreen(
                             store = store,

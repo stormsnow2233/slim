@@ -237,7 +237,7 @@ fun SearchScreen(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, end = 8.dp).size(20.dp),
+                            modifier = Modifier.padding(start = 14.dp, end = 8.dp).size(20.dp),
                         )
                     },
                     trailingIcon = {

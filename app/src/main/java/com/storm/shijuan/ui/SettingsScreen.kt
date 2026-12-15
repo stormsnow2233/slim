@@ -40,6 +40,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -47,6 +51,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.pow
 import com.storm.shijuan.BuildConfig
 import com.storm.shijuan.data.Net
 import com.storm.shijuan.data.PAGE_MODE_CURL
@@ -191,7 +199,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "书源管理",
-                    subtitle = "已启用 $enabledCount 个书源，包含内置与自定义书源",
+                    subtitle = "已启用 $enabledCount 个书源",
                     icon = Icons.Rounded.Layers,
                     onClick = onOpenSources,
                 )
@@ -363,7 +371,7 @@ fun SettingsScreen(
                 MiuixDivider(hasIcon = true)
                 MiuixSwitchPreference(
                     title = "手势缩放支持",
-                    subtitle = "阅读漫画与轻小说插图时允许双指捏合缩放与双击放大",
+                    subtitle = "允许放大缩小手势",
                     icon = Icons.Rounded.ZoomIn,
                     checked = comicZoom,
                     onCheckedChange = { zoom ->
@@ -378,7 +386,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "网络设置",
-                    subtitle = if (Net.proxy().usable && Net.proxy().enabled) "已开启自定义代理 (${Net.proxy().host}:${Net.proxy().port})" else "直连模式，支持配置自定义代理与站点反代",
+                    subtitle = "配置自定义代理",
                     icon = Icons.Rounded.Wifi,
                     onClick = onOpenNetwork
                 )
@@ -425,7 +433,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixSwitchPreference(
                     title = "自动获取更新",
-                    subtitle = "App 启动时在后台静默检查 GitHub 最新发布版本并提醒",
+                    subtitle = "在App启动时自动获取更新",
                     icon = Icons.Rounded.Sync,
                     checked = autoCheck,
                     onCheckedChange = { checked ->
@@ -497,27 +505,6 @@ fun SettingsScreen(
             // ── 关于 ──
             MiuixSectionHeader("关于")
             MiuixCardGroup {
-                MiuixPreferenceItem(
-                    title = "拾卷 Shijuan",
-                    subtitle = "纯原生轻小说与漫画阅读器，找书快，排版舒服，完全开源无广告。",
-                    icon = Icons.Rounded.AutoStories,
-                    onClick = {
-                        if (jmEnabled) return@MiuixPreferenceItem
-                        val now = System.currentTimeMillis()
-                        jmClickCount = if (now - jmLastClickTime < 2500L) jmClickCount + 1 else 1
-                        jmLastClickTime = now
-                        jmUnlockMessage = when {
-                            jmClickCount >= 10 -> {
-                                jmClickCount = 0
-                                onJmEnabledChanged(true)
-                                "JM入口已开启"
-                            }
-                            jmClickCount >= 5 -> "再点 ${10 - jmClickCount} 次开启神秘入口"
-                            else -> null
-                        }
-                    },
-                )
-                MiuixDivider(hasIcon = true)
                 MiuixPreferenceItem(
                     title = "查看 GitHub 开源仓库",
                     subtitle = "获取最新源码、提交 Issue 反馈与参与共建",
@@ -712,14 +699,33 @@ fun ExperimentalSettingsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(
+    jmEnabled: Boolean = false,
+    onJmEnabledChanged: (Boolean) -> Unit = {},
+    onBack: () -> Unit,
+) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
     val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
     val appIcon = remember(ctx) {
         runCatching {
             ctx.packageManager.getApplicationIcon(ctx.applicationInfo).toBitmap(192, 192).asImageBitmap()
         }.getOrNull()
+    }
+    var iconPressing by remember { mutableStateOf(false) }
+    val iconScale by animateFloatAsState(
+        targetValue = if (iconPressing) 0.92f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 500f),
+        label = "about-icon-press",
+    )
+    val vibrator = remember(ctx) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            (ctx.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        }
     }
     val maintainers = remember {
         listOf(
@@ -765,27 +771,84 @@ fun AboutScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (appIcon != null) {
-                Image(
-                    bitmap = appIcon,
-                    contentDescription = "拾卷",
-                    modifier = Modifier
-                        .size(88.dp)
-                        .clip(RoundedCornerShape(22.dp)),
-                )
-            } else {
-                Surface(
-                    modifier = Modifier.size(88.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.AutoStories,
-                            contentDescription = "拾卷",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(44.dp),
-                        )
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .graphicsLayer { scaleX = iconScale; scaleY = iconScale }
+                    .clip(RoundedCornerShape(22.dp))
+                    .pointerInput(jmEnabled) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            iconPressing = true
+                            val vibJob = scope.launch {
+                                val startMs = System.currentTimeMillis()
+                                val totalMs = 10_000L
+                                while (true) {
+                                    val elapsed = System.currentTimeMillis() - startMs
+                                    if (elapsed >= totalMs) {
+                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                            vibrator?.vibrate(
+                                                android.os.VibrationEffect.createOneShot(
+                                                    120L,
+                                                    android.os.VibrationEffect.DEFAULT_AMPLITUDE,
+                                                )
+                                            )
+                                        } else {
+                                            @Suppress("DEPRECATION")
+                                            vibrator?.vibrate(120L)
+                                        }
+                                        if (!jmEnabled) {
+                                            onJmEnabledChanged(true)
+                                            Toast.makeText(ctx, "JM 源已解锁", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(ctx, "JM 源已处于开启状态", Toast.LENGTH_SHORT).show()
+                                        }
+                                        break
+                                    }
+                                    val p = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                                    val pulseMs = (16f + p * 16f).toLong()
+                                    val amp = (65f + p * 190f).toInt().coerceIn(1, 255)
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                        vibrator?.vibrate(android.os.VibrationEffect.createOneShot(pulseMs, amp))
+                                    } else {
+                                        @Suppress("DEPRECATION")
+                                        vibrator?.vibrate(pulseMs)
+                                    }
+                                    // 类似 Android 16 彩蛋的“慢 -> 快”渐进加速节奏
+                                    val intervalMs = (620.0 * (1.0 - p).pow(1.6) + 55.0).toLong()
+                                    delay(intervalMs)
+                                }
+                            }
+                            try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                vibJob.cancel()
+                                iconPressing = false
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (appIcon != null) {
+                    Image(
+                        bitmap = appIcon,
+                        contentDescription = "拾卷",
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.AutoStories,
+                                contentDescription = "拾卷",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(44.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -889,30 +952,44 @@ fun AboutScreen(onBack: () -> Unit) {
             MiuixSectionHeader("致谢")
             MiuixCardGroup {
                 val thanksList = listOf(
-                    "Miuix" to "澎湃风格 Compose Multiplatform UI 组件库",
-                    "OkHttp" to "高性能 HTTP 网络请求库",
-                    "Jsoup" to "HTML 解析与网页抓取库",
-                    "Coil" to "现代 Android / Compose 异步图片加载库",
-                    "Jetpack Compose" to "Google 声明式 Android UI 框架",
-                    "EhViewer" to "下载页面交互与多选悬浮操作参考灵感",
+                    Triple("Miuix", "澎湃风格 Compose Multiplatform UI 组件库", "https://github.com/compose-miuix/miuix"),
+                    Triple("OkHttp", "高性能 HTTP 网络请求库", "https://github.com/square/okhttp"),
+                    Triple("Jsoup", "HTML 解析与网页抓取库", "https://github.com/jhy/jsoup"),
+                    Triple("Coil", "现代 Android / Compose 异步图片加载库", "https://github.com/coil-kt/coil"),
+                    Triple("Jetpack Compose", "Google 声明式 Android UI 框架", "https://github.com/androidx/androidx"),
+                    Triple("EhViewer", "下载页面交互与多选悬浮操作参考灵感", "https://github.com/FooIbar/EhViewer"),
                 )
-                thanksList.forEachIndexed { index, (name, desc) ->
+                thanksList.forEachIndexed { index, (name, desc, url) ->
                     if (index > 0) MiuixDivider(hasIcon = false)
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable {
+                                runCatching {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = desc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = desc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.KeyboardArrowRight,
+                            contentDescription = "打开仓库",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
