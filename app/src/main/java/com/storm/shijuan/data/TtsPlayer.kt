@@ -1,8 +1,14 @@
 package com.storm.shijuan.data
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -27,6 +33,7 @@ import java.util.UUID
  * 听书播放器：
  * - 默认使用自研情感神经语音引擎（Edge Neural TTS + 情感韵律 SSML + 后台预缓存），支持多角色音色与自然断句
  * - 网络异常或手动切换时自动回退至本地 Android TextToSpeech
+ * - 接入系统级 AudioFocus、耳机拔出暂停与 MediaSession 锁屏/通知栏控制
  * - 支持语速调节、音色切换、上/下一句、定时关闭与读完自动切章
  */
 object TtsPlayer {
@@ -46,6 +53,10 @@ object TtsPlayer {
     var currentGender by mutableStateOf("N")
         private set
     var currentText by mutableStateOf("")
+        private set
+    var bookTitle by mutableStateOf("")
+        private set
+    var chapterTitle by mutableStateOf("")
         private set
     var speed by mutableFloatStateOf(1.0f)
         private set
@@ -88,11 +99,99 @@ object TtsPlayer {
     private var maleVoice: Voice? = null
     private var femaleVoice: Voice? = null
 
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var pausedByAudioFocus = false
+    private var noisyReceiverRegistered = false
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        mainHandler.post {
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    pausedByAudioFocus = false
+                    if (isPlaying) pauseFromMediaSession()
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    if (isPlaying) {
+                        pausedByAudioFocus = true
+                        pauseFromMediaSession()
+                    }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    if (pausedByAudioFocus && isActive && !isPlaying) {
+                        pausedByAudioFocus = false
+                        resumeFromMediaSession()
+                    }
+                }
+            }
+        }
+    }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying) {
+                pauseFromMediaSession()
+            }
+        }
+    }
+
+    private fun requestSystemAudioFocus() {
+        val ctx = appContext ?: return
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                .build()
+                .also { audioFocusRequest = it }
+            am.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(
+                audioFocusListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN,
+            )
+        }
+        if (!noisyReceiverRegistered) {
+            runCatching {
+                ctx.registerReceiver(becomingNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+                noisyReceiverRegistered = true
+            }
+        }
+    }
+
+    private fun abandonSystemAudioFocus() {
+        val ctx = appContext ?: return
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (am != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { runCatching { am.abandonAudioFocusRequest(it) } }
+            } else {
+                @Suppress("DEPRECATION")
+                runCatching { am.abandonAudioFocus(audioFocusListener) }
+            }
+        }
+        if (noisyReceiverRegistered) {
+            runCatching { ctx.unregisterReceiver(becomingNoisyReceiver) }
+            noisyReceiverRegistered = false
+        }
+        pausedByAudioFocus = false
+    }
+
     fun startChapter(
         context: Context,
         chapterKey: String,
         paragraphs: List<String>,
         store: Store,
+        bookTitle: String = "",
+        chapterTitle: String = "",
         onFinished: () -> Unit,
     ) {
         val appCtx = context.applicationContext
@@ -104,6 +203,8 @@ object TtsPlayer {
         isBuffering = false
         isPlaying = false
         errorMsg = ""
+        this.bookTitle = bookTitle
+        this.chapterTitle = chapterTitle
         speed = store.ttsSpeed()
         engineMode = store.ttsEngineMode()
         voiceId = store.ttsVoiceId()
@@ -279,6 +380,8 @@ object TtsPlayer {
         currentText = seg.text
         errorMsg = ""
         activeStore?.saveTtsProgress(activeChapterKey, currentIndex)
+        requestSystemAudioFocus()
+        TtsMediaService.sync(appContext)
         val gen = ++speakGeneration
         neuralJob?.cancel()
         prefetchJob?.cancel()
@@ -480,9 +583,25 @@ object TtsPlayer {
     fun togglePause() {
         if (!isActive || segments.isEmpty()) return
         if (isPlaying) {
+            pauseFromMediaSession()
+        } else {
+            resumeFromMediaSession()
+        }
+    }
+
+    fun pauseFromMediaSession() {
+        if (!isActive) return
+        if (isPlaying) {
             isPlaying = false
             stopSpeakingOnly()
-        } else {
+            TtsMediaService.sync(appContext)
+        }
+    }
+
+    fun resumeFromMediaSession() {
+        if (!isActive || segments.isEmpty()) return
+        if (!isPlaying) {
+            pausedByAudioFocus = false
             isPlaying = true
             speakCurrent()
         }
@@ -494,6 +613,7 @@ object TtsPlayer {
         if (isPlaying) speakCurrent() else {
             currentGender = segments[currentIndex].gender
             currentText = segments[currentIndex].text
+            TtsMediaService.sync(appContext)
         }
     }
 
@@ -504,9 +624,11 @@ object TtsPlayer {
             if (isPlaying) speakCurrent() else {
                 currentGender = segments[currentIndex].gender
                 currentText = segments[currentIndex].text
+                TtsMediaService.sync(appContext)
             }
         } else {
             isPlaying = false
+            TtsMediaService.sync(appContext)
             onChapterFinished?.invoke()
         }
     }
@@ -610,6 +732,8 @@ object TtsPlayer {
         sleepJob?.cancel()
         sleepRemainingMin = 0
         stopSpeakingOnly()
+        abandonSystemAudioFocus()
+        TtsMediaService.stopService(appContext)
         isPlaying = false
         isLoading = false
         isActive = false
@@ -618,6 +742,8 @@ object TtsPlayer {
         currentIndex = 0
         totalCount = 0
         currentText = ""
+        bookTitle = ""
+        chapterTitle = ""
         errorMsg = ""
         onChapterFinished = null
     }

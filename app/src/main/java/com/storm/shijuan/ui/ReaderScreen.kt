@@ -367,7 +367,14 @@ fun ReaderScreen(
         val ch = currentChapters.getOrNull(index)
         val key = "${currentBook.url}|${ch?.url ?: index}"
         val paras = Rules.htmlToParagraphs(rawText).lines().filter { it.isNotBlank() }
-        TtsPlayer.startChapter(ctx, key, paras, store) {
+        TtsPlayer.startChapter(
+            context = ctx,
+            chapterKey = key,
+            paragraphs = paras,
+            store = store,
+            bookTitle = currentBook.name,
+            chapterTitle = ch?.name.orEmpty(),
+        ) {
             if (index < currentChapters.lastIndex) {
                 ttsAutoContinue = true
                 switchChapter(index + 1)
