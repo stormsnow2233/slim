@@ -53,6 +53,7 @@ val LocalAppThemeSeedColor = compositionLocalOf<Color?> { null }
 val LocalEinkMode = compositionLocalOf { false }
 val LocalEinkDark = compositionLocalOf { false }
 val LocalM3ExpressiveEnabled = compositionLocalOf { false }
+val LocalMd2Mode = compositionLocalOf { false }
 
 // ── 经典书卷色：暖米白 + 赭石 ──
 val Paper = Color(0xFFF8F3EA)
@@ -62,6 +63,49 @@ val InkSoft = Color(0xFF6B5D4C)
 val Cinnabar = Color(0xFF9C4A2F)
 val CinnabarLight = Color(0xFFC46B45)
 val Bamboo = Color(0xFF5C7A5A)
+
+// ── 经典 Material Design 2 (Android 6/7) 配色 ──
+private val Md2LightColors = lightColorScheme(
+    primary = Color(0xFF009688),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFB2DFDB),
+    onPrimaryContainer = Color(0xFF004D40),
+    secondary = Color(0xFFFF5722),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFFCCBC),
+    onSecondaryContainer = Color(0xFFBF360C),
+    background = Color(0xFFFAFAFA),
+    onBackground = Color(0xFF212121),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF212121),
+    surfaceVariant = Color(0xFFEEEEEE),
+    onSurfaceVariant = Color(0xFF757575),
+    surfaceContainerHigh = Color(0xFFFFFFFF),
+    outline = Color(0xFFBDBDBD),
+    outlineVariant = Color(0xFFE0E0E0),
+    error = Color(0xFFD32F2F),
+)
+
+private val Md2DarkColors = darkColorScheme(
+    primary = Color(0xFF80CBC4),
+    onPrimary = Color(0xFF003731),
+    primaryContainer = Color(0xFF00695C),
+    onPrimaryContainer = Color(0xFFE0F2F1),
+    secondary = Color(0xFFFF8A65),
+    onSecondary = Color(0xFF4E1500),
+    secondaryContainer = Color(0xFFD84315),
+    onSecondaryContainer = Color(0xFFFFCCBC),
+    background = Color(0xFF212121),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF303030),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF424242),
+    onSurfaceVariant = Color(0xFFB0B0B0),
+    surfaceContainerHigh = Color(0xFF383838),
+    outline = Color(0xFF616161),
+    outlineVariant = Color(0xFF424242),
+    error = Color(0xFFEF5350),
+)
 
 private val ClassicLightColors = lightColorScheme(
     primary = Cinnabar,
@@ -340,11 +384,13 @@ fun ShijuanTheme(
     isEinkMode: Boolean = false,
     isEinkDark: Boolean = false,
     isM3Expressive: Boolean = false,
+    isMd2Mode: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val themeStyle = AppThemeStyle.fromId(style)
     val effectiveDark = if (isEinkMode) isEinkDark else dark
-    val (colors, miuixColors) = remember(themeStyle, effectiveDark, customSeedColor, isEinkMode, isEinkDark) {
+    val md2Active = themeStyle == AppThemeStyle.Classic && isMd2Mode && !isEinkMode
+    val (colors, miuixColors) = remember(themeStyle, effectiveDark, customSeedColor, isEinkMode, isEinkDark, md2Active) {
         if (isEinkMode) {
             if (isEinkDark) {
                 val mColors = top.yukonga.miuix.kmp.theme.darkColorScheme().copy(
@@ -398,7 +444,11 @@ fun ShijuanTheme(
             }
         } else {
             val m3Scheme = when (themeStyle) {
-                AppThemeStyle.Classic -> if (effectiveDark) ClassicDarkColors else ClassicLightColors
+                AppThemeStyle.Classic -> when {
+                    md2Active -> if (effectiveDark) Md2DarkColors else Md2LightColors
+                    effectiveDark -> ClassicDarkColors
+                    else -> ClassicLightColors
+                }
                 AppThemeStyle.MiuiX -> if (effectiveDark) MiuixDarkColors else MiuixLightColors
             }
             val mColors = if (effectiveDark) top.yukonga.miuix.kmp.theme.darkColorScheme()
@@ -431,9 +481,19 @@ fun ShijuanTheme(
             }
         }
     }
-    val expressiveActive = themeStyle == AppThemeStyle.Classic && isM3Expressive && !isEinkMode
+    val expressiveActive = themeStyle == AppThemeStyle.Classic && isM3Expressive && !isEinkMode && !md2Active
+    val md2Shapes = remember {
+        Shapes(
+            extraSmall = RoundedCornerShape(2.dp),
+            small = RoundedCornerShape(4.dp),
+            medium = RoundedCornerShape(4.dp),
+            large = RoundedCornerShape(4.dp),
+            extraLarge = RoundedCornerShape(6.dp),
+        )
+    }
     val activeShapes = when {
         themeStyle == AppThemeStyle.MiuiX -> MiuixShapes
+        md2Active -> md2Shapes
         expressiveActive -> ExpressiveShapes
         else -> Shapes()
     }
@@ -444,6 +504,7 @@ fun ShijuanTheme(
         LocalEinkMode provides isEinkMode,
         LocalEinkDark provides isEinkDark,
         LocalM3ExpressiveEnabled provides expressiveActive,
+        LocalMd2Mode provides md2Active,
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = currentFontFamily),
     ) {
         MaterialTheme(

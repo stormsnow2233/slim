@@ -188,25 +188,68 @@ fun SettingsScreen(
                     onClick = onOpenTheme,
                 )
                 MiuixDivider(hasIcon = true)
+                var classicTapCount by remember { mutableIntStateOf(0) }
+                var classicLastTapTime by remember { mutableLongStateOf(0L) }
+                var showMd2Dialog by remember { mutableStateOf(false) }
                 Column(Modifier.padding(16.dp)) {
                     Text("主题风格", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ThemeStyleCard(
                             modifier = Modifier.weight(1f),
-                            title = "经典书卷",
-                            paletteColors = listOf(Color(0xFFF8F3EA), Color(0xFF9C4A2F), Color(0xFF5C7A5A)),
+                            title = if (store.isMd2Enabled) "经典 MD2" else "经典书卷",
+                            paletteColors = if (store.isMd2Enabled) {
+                                listOf(Color(0xFFFAFAFA), Color(0xFF009688), Color(0xFFFF5722))
+                            } else {
+                                listOf(Color(0xFFF8F3EA), Color(0xFF9C4A2F), Color(0xFF5C7A5A))
+                            },
                             selected = store.currentThemeStyle == AppThemeStyle.Classic.id,
-                            onClick = { store.setAppThemeStyle(AppThemeStyle.Classic.id) },
+                            onClick = {
+                                store.setAppThemeStyle(AppThemeStyle.Classic.id)
+                                val now = System.currentTimeMillis()
+                                classicTapCount = if (now - classicLastTapTime <= 1800L) classicTapCount + 1 else 1
+                                classicLastTapTime = now
+                                if (classicTapCount >= 3) {
+                                    classicTapCount = 0
+                                    store.saveMd2Unlocked(true)
+                                    store.saveMd2Enabled(true)
+                                    showMd2Dialog = true
+                                }
+                            },
                         )
                         ThemeStyleCard(
                             modifier = Modifier.weight(1f),
                             title = "MiuiX 极简",
                             paletteColors = listOf(Color(0xFFF7F7F7), Color(0xFF3482FF), Color(0xFF00C4B4)),
                             selected = store.currentThemeStyle != AppThemeStyle.Classic.id,
-                            onClick = { store.setAppThemeStyle(AppThemeStyle.MiuiX.id) },
+                            onClick = {
+                                classicTapCount = 0
+                                store.setAppThemeStyle(AppThemeStyle.MiuiX.id)
+                            },
                         )
                     }
+                }
+                if (store.isMd2Unlocked) {
+                    MiuixDivider(hasIcon = true)
+                    MiuixSwitchPreference(
+                        title = "经典 Material Design 2",
+                        subtitle = "切换至经典主题时保持安卓 6/7 复古锐利风格",
+                        icon = Icons.Rounded.History,
+                        checked = store.isMd2Enabled,
+                        onCheckedChange = { store.saveMd2Enabled(it) },
+                    )
+                }
+                if (showMd2Dialog) {
+                    AlertDialog(
+                        onDismissRequest = { showMd2Dialog = false },
+                        title = { Text("经典永不过时！", fontWeight = FontWeight.Bold) },
+                        text = { Text("已切换为更加经典的 Material Design 2 风格（Android 6/7 复古质感），并已在设置中开启对应开关。") },
+                        confirmButton = {
+                            TextButton(onClick = { showMd2Dialog = false }) {
+                                Text("确定")
+                            }
+                        },
+                    )
                 }
             }
 
