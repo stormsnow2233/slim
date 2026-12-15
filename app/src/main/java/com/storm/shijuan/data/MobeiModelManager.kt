@@ -7,8 +7,15 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
@@ -49,6 +56,8 @@ object MobeiModelManager {
 
     var isDownloading by mutableStateOf(false)
         private set
+    var activeDownloadKind by mutableStateOf("")
+        private set
     var downloadProgress by mutableFloatStateOf(0f)
         private set
     var statusText by mutableStateOf("")
@@ -57,6 +66,11 @@ object MobeiModelManager {
         private set
 
     private val engineLock = Any()
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var activeDownloadJob: Job? = null
+    @Volatile
+    private var activeDownloadCall: Call? = null
     @Volatile
     private var cachedEngine: MobeiLocalOnnxEngine? = null
 
@@ -131,11 +145,87 @@ object MobeiModelManager {
     }
 
     fun deleteModel(context: Context) {
+        if (isDownloading) cancelDownload()
         unloadEngine()
         runCatching { modelDir(context).deleteRecursively() }
         statusText = ""
         downloadProgress = 0f
         modelRevision++
+    }
+
+    fun cancelDownload() {
+        runCatching { activeDownloadCall?.cancel() }
+        activeDownloadCall = null
+        activeDownloadJob?.cancel()
+        activeDownloadJob = null
+        isDownloading = false
+        activeDownloadKind = ""
+        downloadProgress = 0f
+        statusText = "已取消下载"
+    }
+
+    fun startDownloadDefaultModel(
+        context: Context,
+        store: Store? = null,
+        onComplete: ((Result<Unit>) -> Unit)? = null,
+    ) {
+        if (isDownloading) return
+        val appCtx = context.applicationContext
+        activeDownloadKind = "female"
+        activeDownloadJob = bgScope.launch {
+            val res = downloadDefaultModel(appCtx)
+            if (res.isSuccess && store != null) {
+                withContext(Dispatchers.Main.immediate) {
+                    store.setTtsLocalSpeakerSid(-1)
+                    store.setTtsEngineMode("local_onnx")
+                    TtsPlayer.setLocalSpeakerSid(-1, store)
+                    TtsPlayer.setEngineMode("local_onnx", store)
+                }
+            }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main.immediate) { onComplete(res) }
+            }
+        }
+    }
+
+    fun startDownloadMaleAddon(
+        context: Context,
+        onComplete: ((Result<Unit>) -> Unit)? = null,
+    ) {
+        if (isDownloading) return
+        val appCtx = context.applicationContext
+        activeDownloadKind = "male"
+        activeDownloadJob = bgScope.launch {
+            val res = downloadMaleAddon(appCtx)
+            if (onComplete != null) {
+                withContext(Dispatchers.Main.immediate) { onComplete(res) }
+            }
+        }
+    }
+
+    fun startImportLocalArchive(
+        context: Context,
+        uri: Uri,
+        store: Store? = null,
+        onComplete: ((Result<Unit>) -> Unit)? = null,
+    ) {
+        if (isDownloading) return
+        val appCtx = context.applicationContext
+        activeDownloadKind = "import"
+        activeDownloadJob = bgScope.launch {
+            val res = importLocalArchive(appCtx, uri)
+            if (res.isSuccess && store != null) {
+                withContext(Dispatchers.Main.immediate) {
+                    store.setTtsLocalSpeakerSid(-1)
+                    store.setTtsEngineMode("local_onnx")
+                    TtsPlayer.setLocalSpeakerSid(-1, store)
+                    TtsPlayer.setEngineMode("local_onnx", store)
+                }
+            }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main.immediate) { onComplete(res) }
+            }
+        }
     }
 
     suspend fun downloadDefaultModel(context: Context, customUrl: String = MODEL_DOWNLOAD_URL): Result<Unit> =
@@ -179,6 +269,7 @@ object MobeiModelManager {
                 var lastErr: Throwable? = null
 
                 for ((idx, url) in candidates.withIndex()) {
+                    coroutineContext.ensureActive()
                     try {
                         statusText = if (idx == 0) {
                             "正在连接下载 $label…"
@@ -191,7 +282,9 @@ object MobeiModelManager {
                             .header("User-Agent", "Shijuan/${com.storm.shijuan.BuildConfig.VERSION_NAME}")
                             .build()
 
-                        client.newCall(req).execute().use { resp ->
+                        val call = client.newCall(req)
+                        activeDownloadCall = call
+                        call.execute().use { resp ->
                             if (!resp.isSuccessful) {
                                 error("HTTP ${resp.code}")
                             }
@@ -202,6 +295,7 @@ object MobeiModelManager {
                                     val buf = ByteArray(64 * 1024)
                                     var downloaded = 0L
                                     while (true) {
+                                        coroutineContext.ensureActive()
                                         val read = inp.read(buf)
                                         if (read < 0) break
                                         out.write(buf, 0, read)
@@ -224,8 +318,12 @@ object MobeiModelManager {
                             }
                             downloadedOk = true
                         }
+                        activeDownloadCall = null
                         if (downloadedOk) break
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (t: Throwable) {
+                        activeDownloadCall = null
                         lastErr = t
                         DevLog.d("MobeiOnnx", "节点[$idx] 下载失败($url): ${t.message}")
                     }
@@ -235,6 +333,7 @@ object MobeiModelManager {
                     throw (lastErr ?: IllegalStateException("所有下载节点均不可用"))
                 }
 
+                coroutineContext.ensureActive()
                 downloadProgress = 0.88f
                 statusText = "正在解压并初始化语音模型…"
                 FileInputStream(tmpArchive).use { fis ->
@@ -244,13 +343,18 @@ object MobeiModelManager {
                 statusText = "已就绪 · ${installedSummary(appCtx)}"
                 modelRevision++
                 Result.success(Unit)
+            } catch (_: CancellationException) {
+                statusText = "已取消下载"
+                Result.failure(CancellationException("已取消下载"))
             } catch (t: Throwable) {
                 DevLog.e("MobeiOnnx", "下载/解压模型失败: ${t.message}")
                 statusText = "失败：${t.message}"
                 Result.failure(t)
             } finally {
+                activeDownloadCall = null
                 runCatching { tmpArchive.delete() }
                 isDownloading = false
+                activeDownloadKind = ""
             }
         }
     }
@@ -279,6 +383,7 @@ object MobeiModelManager {
                 Result.failure(t)
             } finally {
                 isDownloading = false
+                activeDownloadKind = ""
             }
         }
     }

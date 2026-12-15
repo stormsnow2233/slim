@@ -103,6 +103,7 @@ sealed class Route {
     data object Theme : Route()
     data object About : Route()
     data object ExperimentalSettings : Route()
+    data object LocalTtsModels : Route()
     data class Cache(val fromSettings: Boolean = false) : Route()
     data class Network(val fromSettings: Boolean = true) : Route()
     /** 自定义书源编辑；id 为 null 表示新建 */
@@ -126,6 +127,7 @@ private fun routeDepth(r: Route): Int = when (r) {
     is Route.Theme -> 2
     is Route.About -> 2
     is Route.ExperimentalSettings -> 2
+    is Route.LocalTtsModels -> 2
     is Route.Detail -> 1
     is Route.ComicDetail -> if (r.fromCache) 3 else 1
     is Route.Cache -> if (r.fromSettings) 2 else 1
@@ -207,6 +209,7 @@ fun ShijuanApp(store: Store) {
                 is Route.About -> Route.Settings
                 is Route.Theme -> Route.Settings
                 is Route.ExperimentalSettings -> Route.Settings
+                is Route.LocalTtsModels -> Route.Settings
                 is Route.Settings -> Route.Main
                 else -> Route.Main
             }
@@ -434,6 +437,11 @@ fun ShijuanApp(store: Store) {
                             onBack = { route = Route.Settings },
                         )
 
+                        is Route.LocalTtsModels -> LocalTtsModelsScreen(
+                            store = store,
+                            onBack = { route = Route.Settings },
+                        )
+
                         is Route.Settings -> SettingsScreen(
                             store = store,
                             onBack = {
@@ -445,6 +453,7 @@ fun ShijuanApp(store: Store) {
                             onOpenTheme = { route = Route.Theme },
                             onOpenAbout = { route = Route.About },
                             onOpenExperimentalSettings = { route = Route.ExperimentalSettings },
+                            onOpenLocalTtsModels = { route = Route.LocalTtsModels },
                             jmEnabled = isJmEnabled,
                             onJmEnabledChanged = { enabled ->
                                 store.setJmEnabled(enabled)

@@ -16,6 +16,7 @@ class NavigationRouteBackstackTest {
             is Route.Sources -> if (current.fromSettings) Route.Settings else Route.Main
             is Route.Network -> if (current.fromSettings) Route.Settings else Route.Main
             is Route.Cache -> if (current.fromSettings) Route.Settings else Route.Main
+            is Route.LocalTtsModels -> Route.Settings
             is Route.Settings -> Route.Main
             else -> Route.Main
         }
@@ -38,14 +39,17 @@ class NavigationRouteBackstackTest {
         val srcBack = resolveBackRoute(srcFromSettings)
         assertEquals("书源管理应返回到设置页面", Route.Settings, srcBack)
 
-        // 4. 自定义书源从设置的书源管理打开，保存/返回应回到书源管理，再返回应回到设置
+        // 4. 本地语音包二级菜单返回应回到设置
+        assertEquals("本地语音包页面应返回到设置页面", Route.Settings, resolveBackRoute(Route.LocalTtsModels))
+
+        // 5. 自定义书源从设置的书源管理打开，保存/返回应回到书源管理，再返回应回到设置
         val customEdit = Route.CustomSourceEdit(id = "test", fromSettings = true)
         val editBack = resolveBackRoute(customEdit)
         assertEquals("自定义书源编辑应返回到书源管理", Route.Sources(fromSettings = true), editBack)
         val srcBackFromEdit = resolveBackRoute(editBack)
         assertEquals("书源管理再返回应回到设置页面", Route.Settings, srcBackFromEdit)
 
-        // 5. 设置页面返回回到主页
+        // 6. 设置页面返回回到主页
         val settingsBack = resolveBackRoute(Route.Settings)
         assertEquals("设置页面返回应回到主页", Route.Main, settingsBack)
     }
