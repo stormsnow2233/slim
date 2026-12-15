@@ -603,7 +603,7 @@ private fun SectionDrawer(
                         else androidx.compose.ui.graphics.Color.Transparent
                     )
                     .clickable { onPick(s) }
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -647,7 +647,7 @@ private fun SectionDrawer(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .clickable { onOpenCache() }
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -676,7 +676,7 @@ private fun SectionDrawer(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .clickable { onOpenSettings() }
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
