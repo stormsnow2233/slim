@@ -63,7 +63,7 @@ object NeuralTtsEngine {
         return when (gender) {
             "M" -> if (narrator.isMale) narrator.id else NeuralVoice.YUNXI.id
             "F" -> when {
-                narrator == NeuralVoice.XIAOXIAO -> NeuralVoice.XIAOYI.id
+                narrator == NeuralVoice.XIAOXIAO -> NeuralVoice.XIAOMO.id
                 narrator.isMale -> NeuralVoice.XIAOXIAO.id
                 else -> narrator.id
             }
@@ -217,16 +217,16 @@ object NeuralTtsEngine {
         }
         when {
             trimmed.endsWith("！") || trimmed.endsWith("!") -> {
-                pitchHz += 3
-                ratePct += 5
+                pitchHz += 1
+                ratePct += 4
             }
             trimmed.endsWith("？") || trimmed.endsWith("?") -> {
-                pitchHz += 4
+                pitchHz += 2
                 ratePct -= 2
             }
             trimmed.endsWith("…") || trimmed.endsWith("...") -> {
-                pitchHz -= 2
-                ratePct -= 8
+                pitchHz -= 1
+                ratePct -= 6
             }
         }
 

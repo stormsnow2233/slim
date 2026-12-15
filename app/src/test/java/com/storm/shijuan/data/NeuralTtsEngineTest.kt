@@ -25,14 +25,30 @@ class NeuralTtsEngineTest {
     fun selectsDistinctRoleVoicesAndExpressiveProsody() {
         assertEquals("zh-CN-XiaoxiaoNeural", NeuralTtsEngine.pickVoiceForGender("zh-CN-XiaoxiaoNeural", "N"))
         assertEquals("zh-CN-YunxiNeural", NeuralTtsEngine.pickVoiceForGender("zh-CN-XiaoxiaoNeural", "M"))
-        assertEquals("zh-CN-XiaoyiNeural", NeuralTtsEngine.pickVoiceForGender("zh-CN-XiaoxiaoNeural", "F"))
+        assertEquals("zh-CN-XiaomoNeural", NeuralTtsEngine.pickVoiceForGender("zh-CN-XiaoxiaoNeural", "F"))
 
         val (rateExcl, pitchExcl) = NeuralTtsEngine.computeExpressiveProsody("不可能！", "M", 1.0f)
-        assertEquals("+7%", rateExcl)
-        assertEquals("+3Hz", pitchExcl)
+        assertEquals("+6%", rateExcl)
+        assertEquals("+1Hz", pitchExcl)
 
         val (rateEllipsis, pitchEllipsis) = NeuralTtsEngine.computeExpressiveProsody("算了……", "N", 1.0f)
-        assertEquals("-8%", rateEllipsis)
-        assertEquals("-2Hz", pitchEllipsis)
+        assertEquals("-6%", rateEllipsis)
+        assertEquals("-1Hz", pitchEllipsis)
+    }
+
+    @Test
+    fun splitsAlternatingDialoguesAccurately() {
+        val paras = listOf(
+            "但要是让她知道我慌了，她肯定会拿我开涮的。为了守护住我的尊严，我必须展现出我的从容。",
+            "「话、话说回来，你想好之后去哪儿了吗？」",
+            "「呃……先去看一看衣服吧」",
+            "「原来你什么都没想啊」",
+            "「才、才没这回事！？今天要全听我的！」",
+            "「好好好……还请手下留情」",
+        )
+        val segs = TtsRoleSplitter.splitByRules(paras)
+        val dialogueGenders = segs.filter { it.gender != "N" }.map { it.gender }
+        // 第1句男声 -> 第2句两段女声 -> 第3句男声 -> 第4句两段女声 -> 第5句两段男声
+        assertEquals(listOf("M", "F", "F", "M", "F", "F", "M", "M"), dialogueGenders)
     }
 }

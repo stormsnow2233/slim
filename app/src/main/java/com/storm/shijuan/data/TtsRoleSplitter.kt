@@ -12,7 +12,7 @@ object TtsRoleSplitter {
 
     private val quoteRegex = Regex("""[“「"]([^”」"\n]+)[”」"]""")
     private val sentenceEndChars = setOf('。', '！', '？', '!', '?', '；', ';')
-    private val trailingPunctChars = setOf('”', '」', '"', '’', '）', ')', '》', '】', '…')
+    private val trailingPunctChars = setOf('”', '」', '"', '’', '）', ')', '》', '】', '…', '！', '？', '!', '?')
     private val maleHints = listOf(
         "他", "少年", "男子", "男人", "大汉", "老者", "老人", "青年", "公子",
         "师兄", "师弟", "师父", "师尊", "哥哥", "弟弟", "父亲", "爸爸", "爷爷",
@@ -27,21 +27,31 @@ object TtsRoleSplitter {
     fun splitByRules(paragraphs: List<String>): List<TtsSegment> {
         val out = ArrayList<TtsSegment>()
         var lastDialogueGender = "N"
+        var lastNarration = ""
+        var consecutivePureDialogues = 0
         for (rawPara in paragraphs) {
             val para = rawPara.trim()
             if (para.isBlank()) continue
             val matches = quoteRegex.findAll(para).toList()
             if (matches.isEmpty()) {
+                consecutivePureDialogues = 0
+                lastNarration = para
                 splitSentences(para).forEach { s ->
                     out.add(TtsSegment("N", s))
                 }
                 continue
             }
+            val isPureDialoguePara = matches.size == 1 &&
+                para.substring(0, matches[0].range.first).isBlank() &&
+                para.substring(matches[0].range.last + 1).isBlank()
+
             var cursor = 0
             for (m in matches) {
                 if (m.range.first > cursor) {
                     val narr = para.substring(cursor, m.range.first).trim()
                     if (narr.isNotBlank() && narr.any { it.isLetterOrDigit() }) {
+                        lastNarration = narr
+                        consecutivePureDialogues = 0
                         splitSentences(narr).forEach { s ->
                             out.add(TtsSegment("N", s))
                         }
@@ -55,8 +65,29 @@ object TtsRoleSplitter {
                         minOf(para.length, m.range.last + 18)
                     )
                     val ctx = beforeCtx + " " + afterCtx
-                    val gender = inferGenderFromContext(ctx)
-                        ?: if (lastDialogueGender != "N") lastDialogueGender else "N"
+                    val explicit = inferGenderFromContext(ctx)
+                    val gender = when {
+                        explicit != null -> {
+                            consecutivePureDialogues = 0
+                            explicit
+                        }
+                        isPureDialoguePara && consecutivePureDialogues > 0 -> {
+                            consecutivePureDialogues++
+                            when (lastDialogueGender) {
+                                "M" -> "F"
+                                "F" -> "M"
+                                else -> "N"
+                            }
+                        }
+                        isPureDialoguePara -> {
+                            consecutivePureDialogues = 1
+                            inferGenderFromNarration(lastNarration)
+                                ?: if (lastDialogueGender != "N") {
+                                    if (lastDialogueGender == "M") "F" else "M"
+                                } else "N"
+                        }
+                        else -> if (lastDialogueGender != "N") lastDialogueGender else "N"
+                    }
                     lastDialogueGender = gender
                     splitSentences(quoteText).forEach { s ->
                         out.add(TtsSegment(gender, s))
@@ -67,6 +98,8 @@ object TtsRoleSplitter {
             if (cursor < para.length) {
                 val tail = para.substring(cursor).trim()
                 if (tail.isNotBlank() && tail.any { it.isLetterOrDigit() }) {
+                    lastNarration = tail
+                    consecutivePureDialogues = 0
                     splitSentences(tail).forEach { s ->
                         out.add(TtsSegment("N", s))
                     }
@@ -74,6 +107,23 @@ object TtsRoleSplitter {
             }
         }
         return cleanTinyFragments(out)
+    }
+
+    private fun inferGenderFromNarration(narration: String): String? {
+        if (narration.isBlank()) return null
+        val tail = narration.takeLast(32)
+        val lastMaleIdx = maleHints.maxOfOrNull { tail.lastIndexOf(it) } ?: -1
+        val lastFemaleIdx = femaleHints.maxOfOrNull { tail.lastIndexOf(it) } ?: -1
+        val lastSelfIdx = tail.lastIndexOf('我')
+        // 第一人称“我”与“她”同框且最近主语是“我”时，优先判定为男声开口
+        if (lastSelfIdx > lastFemaleIdx && lastSelfIdx >= 0 && (narration.contains("她") || femaleHints.any { narration.contains(it) })) {
+            return "M"
+        }
+        return when {
+            lastFemaleIdx > lastMaleIdx && lastFemaleIdx >= 0 -> "F"
+            lastMaleIdx > lastFemaleIdx && lastMaleIdx >= 0 -> "M"
+            else -> inferGenderFromContext(tail)
+        }
     }
 
     private fun splitSentences(text: String): List<String> {
