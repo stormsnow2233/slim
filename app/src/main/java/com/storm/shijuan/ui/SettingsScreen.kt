@@ -343,6 +343,91 @@ fun SettingsScreen(
                         }
                     )
                 }
+                MiuixDivider(hasIcon = false)
+                var ttsEngineMode by remember { mutableStateOf(store.ttsEngineMode()) }
+                var ttsVoiceId by remember { mutableStateOf(store.ttsVoiceId()) }
+                var showTtsVoiceDialog by remember { mutableStateOf(false) }
+                val currentVoice = com.storm.shijuan.data.NeuralTtsEngine.NeuralVoice.fromId(ttsVoiceId)
+                MiuixPreferenceItem(
+                    title = "听书音色",
+                    subtitle = if (ttsEngineMode == "neural") "情感神经语音 · ${currentVoice.displayName}" else "系统本地语音",
+                    icon = Icons.Rounded.RecordVoiceOver,
+                    onClick = { showTtsVoiceDialog = true },
+                )
+                if (showTtsVoiceDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showTtsVoiceDialog = false },
+                        title = { Text("听书语音引擎与音色", fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    "情感神经语音（推荐，自然有感情）",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                )
+                                com.storm.shijuan.data.NeuralTtsEngine.NeuralVoice.entries.forEach { v ->
+                                    val selected = ttsEngineMode == "neural" && ttsVoiceId == v.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                ttsEngineMode = "neural"
+                                                ttsVoiceId = v.id
+                                                com.storm.shijuan.data.TtsPlayer.setEngineMode("neural", store)
+                                                com.storm.shijuan.data.TtsPlayer.setNarratorVoice(v.id, store)
+                                                showTtsVoiceDialog = false
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = selected,
+                                            onClick = null,
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(v.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                            Text(v.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            ttsEngineMode = "system"
+                                            com.storm.shijuan.data.TtsPlayer.setEngineMode("system", store)
+                                            showTtsVoiceDialog = false
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(
+                                        selected = ttsEngineMode == "system",
+                                        onClick = null,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text("系统本地语音", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text("离线可用，使用手机自带 TTS 引擎", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showTtsVoiceDialog = false }) { Text("关闭") }
+                        },
+                    )
+                }
             }
 
             // ── 漫画阅读偏好 ──

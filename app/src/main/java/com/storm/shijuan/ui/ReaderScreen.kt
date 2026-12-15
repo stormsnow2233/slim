@@ -1273,9 +1273,36 @@ fun ReaderScreen(
                             color = theme.text.copy(alpha = 0.45f),
                             fontSize = 10.sp,
                         )
+                        val activeVoiceLabel = if (TtsPlayer.engineMode == "neural") {
+                            com.storm.shijuan.data.NeuralTtsEngine.NeuralVoice.fromId(TtsPlayer.voiceId).displayName
+                        } else {
+                            "系统语音"
+                        }
                         Text(
-                            text = if (TtsPlayer.sleepRemainingMin > 0) "定时 ${TtsPlayer.sleepRemainingMin} 分钟"
-                            else if (TtsPlayer.isPlaying) "正在朗读" else "已暂停",
+                            text = activeVoiceLabel,
+                            color = theme.text.copy(alpha = 0.55f),
+                            fontSize = 10.sp,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                val entries = com.storm.shijuan.data.NeuralTtsEngine.NeuralVoice.entries
+                                if (TtsPlayer.engineMode != "neural") {
+                                    TtsPlayer.setEngineMode("neural", store)
+                                } else {
+                                    val idx = entries.indexOfFirst { it.id == TtsPlayer.voiceId }
+                                    val next = entries[(idx + 1) % entries.size]
+                                    TtsPlayer.setNarratorVoice(next.id, store)
+                                }
+                            },
+                        )
+                        Text(
+                            text = when {
+                                TtsPlayer.isBuffering -> "正在合成…"
+                                TtsPlayer.sleepRemainingMin > 0 -> "定时 ${TtsPlayer.sleepRemainingMin} 分钟"
+                                TtsPlayer.isPlaying -> "正在朗读"
+                                else -> "已暂停"
+                            },
                             color = theme.text.copy(alpha = 0.45f),
                             fontSize = 10.sp,
                             modifier = Modifier.clickable(

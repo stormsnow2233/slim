@@ -2,6 +2,7 @@ package com.storm.shijuan.data
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -23,9 +24,10 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * 本地 Android TextToSpeech 听书播放器：
- * - 支持旁白 / 男声 / 女声分角朗读（优先匹配系统多音色 Voice；单音色引擎自动微调音高区分）
- * - 支持语速调节、上/下一句、定时关闭与读完自动切章
+ * 听书播放器：
+ * - 默认使用自研情感神经语音引擎（Edge Neural TTS + 情感韵律 SSML + 后台预缓存），支持多角色音色与自然断句
+ * - 网络异常或手动切换时自动回退至本地 Android TextToSpeech
+ * - 支持语速调节、音色切换、上/下一句、定时关闭与读完自动切章
  */
 object TtsPlayer {
 
@@ -34,6 +36,8 @@ object TtsPlayer {
     var isPlaying by mutableStateOf(false)
         private set
     var isLoading by mutableStateOf(false)
+        private set
+    var isBuffering by mutableStateOf(false)
         private set
     var currentIndex by mutableIntStateOf(0)
         private set
@@ -53,20 +57,29 @@ object TtsPlayer {
         private set
     var autoNextChapter by mutableStateOf(true)
         private set
+    var engineMode by mutableStateOf("neural")
+        private set
+    var voiceId by mutableStateOf(NeuralTtsEngine.NeuralVoice.XIAOXIAO.id)
+        private set
     var segmentList by mutableStateOf<List<TtsSegment>>(emptyList())
         private set
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private var appContext: Context? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var mediaPlayer: MediaPlayer? = null
     private var segments: List<TtsSegment> = emptyList()
     private var activeChapterKey: String = ""
     private var activeStore: Store? = null
     private var activeUtteranceId: String = ""
+    private var speakGeneration: Long = 0L
     private var onChapterFinished: (() -> Unit)? = null
     private var loadJob: Job? = null
+    private var neuralJob: Job? = null
+    private var prefetchJob: Job? = null
     private var sleepJob: Job? = null
     private var watchdogRunnable: Runnable? = null
     @Volatile private var utteranceStarted = false
@@ -83,13 +96,17 @@ object TtsPlayer {
         onFinished: () -> Unit,
     ) {
         val appCtx = context.applicationContext
+        appContext = appCtx
         loadJob?.cancel()
         stopSpeakingOnly()
         isActive = true
         isLoading = true
+        isBuffering = false
         isPlaying = false
         errorMsg = ""
         speed = store.ttsSpeed()
+        engineMode = store.ttsEngineMode()
+        voiceId = store.ttsVoiceId()
         activeChapterKey = chapterKey
         activeStore = store
         onChapterFinished = onFinished
@@ -107,17 +124,41 @@ object TtsPlayer {
             segmentList = split
             totalCount = split.size
             currentIndex = store.loadTtsProgress(chapterKey).coerceIn(0, split.lastIndex)
-            DevLog.d("TTS", "startChapter key=$chapterKey segments=${split.size} resumeIndex=$currentIndex")
-            ensureTts(appCtx) { ok ->
+            DevLog.d("TTS", "startChapter key=$chapterKey mode=$engineMode voice=$voiceId segments=${split.size} resumeIndex=$currentIndex")
+            if (engineMode == "neural") {
                 isLoading = false
-                if (!ok) {
-                    errorMsg = "系统语音引擎初始化失败，请检查手机 TTS 设置"
-                    isPlaying = false
-                } else {
-                    isPlaying = true
-                    speakCurrent()
+                isPlaying = true
+                speakCurrent()
+            } else {
+                ensureTts(appCtx) { ok ->
+                    isLoading = false
+                    if (!ok) {
+                        errorMsg = "系统语音引擎初始化失败，请检查手机 TTS 设置"
+                        isPlaying = false
+                    } else {
+                        isPlaying = true
+                        speakCurrent()
+                    }
                 }
             }
+        }
+    }
+
+    fun setEngineMode(mode: String, store: Store) {
+        if (engineMode == mode) return
+        engineMode = mode
+        store.setTtsEngineMode(mode)
+        if (isPlaying && segments.isNotEmpty()) {
+            speakCurrent()
+        }
+    }
+
+    fun setNarratorVoice(id: String, store: Store) {
+        if (voiceId == id) return
+        voiceId = id
+        store.setTtsVoiceId(id)
+        if (isPlaying && segments.isNotEmpty() && engineMode == "neural") {
+            speakCurrent()
         }
     }
 
@@ -233,11 +274,140 @@ object TtsPlayer {
     }
 
     private fun speakCurrent() {
-        val engine = tts ?: return
         val seg = segments.getOrNull(currentIndex) ?: return
         currentGender = seg.gender
         currentText = seg.text
+        errorMsg = ""
         activeStore?.saveTtsProgress(activeChapterKey, currentIndex)
+        val gen = ++speakGeneration
+        neuralJob?.cancel()
+        prefetchJob?.cancel()
+        releaseMediaPlayer()
+        runCatching { tts?.stop() }
+
+        if (engineMode == "neural") {
+            val ctx = appContext
+            if (ctx != null) {
+                speakWithNeural(ctx, seg, gen)
+                return
+            }
+        }
+        speakWithSystemTts(seg)
+    }
+
+    private fun speakWithNeural(ctx: Context, seg: TtsSegment, gen: Long) {
+        isBuffering = true
+        neuralJob = scope.launch {
+            val fileRes = runCatching {
+                NeuralTtsEngine.synthesizeToFile(
+                    context = ctx,
+                    text = seg.text,
+                    gender = seg.gender,
+                    narratorVoiceId = voiceId,
+                    speed = speed,
+                )
+            }
+            if (!isPlaying || gen != speakGeneration) return@launch
+            isBuffering = false
+
+            fileRes.onSuccess { audioFile ->
+                playMp3File(audioFile, gen)
+                prefetchUpcoming(ctx, currentIndex + 1, gen)
+            }.onFailure { err ->
+                DevLog.e("TTS", "神经语音合成失败，自动切换本地系统语音: ${err.message}")
+                speakWithSystemTts(seg)
+            }
+        }
+    }
+
+    private fun playMp3File(file: java.io.File, gen: Long) {
+        releaseMediaPlayer()
+        val mp = MediaPlayer()
+        mediaPlayer = mp
+        runCatching {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            mp.setDataSource(file.absolutePath)
+            mp.setOnPreparedListener { player ->
+                if (isPlaying && gen == speakGeneration) {
+                    player.start()
+                }
+            }
+            mp.setOnCompletionListener {
+                if (isPlaying && gen == speakGeneration) {
+                    advanceToNextSegment()
+                }
+            }
+            mp.setOnErrorListener { _, what, extra ->
+                DevLog.e("TTS", "MediaPlayer 播放错误 what=$what extra=$extra")
+                if (isPlaying && gen == speakGeneration) {
+                    advanceToNextSegment()
+                }
+                true
+            }
+            mp.prepareAsync()
+        }.onFailure {
+            releaseMediaPlayer()
+            if (isPlaying && gen == speakGeneration) {
+                advanceToNextSegment()
+            }
+        }
+    }
+
+    private fun prefetchUpcoming(ctx: Context, startIdx: Int, gen: Long) {
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            for (offset in 0..1) {
+                val idx = startIdx + offset
+                if (!isPlaying || gen != speakGeneration) break
+                val nextSeg = segments.getOrNull(idx) ?: break
+                runCatching {
+                    NeuralTtsEngine.synthesizeToFile(
+                        context = ctx,
+                        text = nextSeg.text,
+                        gender = nextSeg.gender,
+                        narratorVoiceId = voiceId,
+                        speed = speed,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun advanceToNextSegment() {
+        if (!isPlaying) return
+        if (currentIndex + 1 < segments.size) {
+            currentIndex++
+            speakCurrent()
+        } else {
+            activeStore?.saveTtsProgress(activeChapterKey, 0)
+            isPlaying = false
+            if (autoNextChapter) {
+                onChapterFinished?.invoke()
+            }
+        }
+    }
+
+    private fun speakWithSystemTts(seg: TtsSegment) {
+        val ctx = appContext
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            if (ctx != null) {
+                ensureTts(ctx) { ok ->
+                    if (ok && isPlaying) {
+                        speakWithSystemTts(seg)
+                    } else if (!ok) {
+                        isPlaying = false
+                        errorMsg = "本地系统语音不可用，请检查手机 TTS 设置"
+                    }
+                }
+            }
+            return
+        }
         engine.setSpeechRate(speed)
 
         val targetVoice = when (seg.gender) {
@@ -379,7 +549,23 @@ object TtsPlayer {
         }
     }
 
+    private fun releaseMediaPlayer() {
+        val mp = mediaPlayer
+        mediaPlayer = null
+        if (mp != null) {
+            runCatching {
+                if (mp.isPlaying) mp.stop()
+            }
+            runCatching { mp.release() }
+        }
+    }
+
     private fun stopSpeakingOnly() {
+        speakGeneration++
+        neuralJob?.cancel()
+        prefetchJob?.cancel()
+        isBuffering = false
+        releaseMediaPlayer()
         activeUtteranceId = ""
         utteranceStarted = false
         watchdogRunnable?.let { mainHandler.removeCallbacks(it) }

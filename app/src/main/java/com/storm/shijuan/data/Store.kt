@@ -1101,6 +1101,16 @@ class Store(val context: Context) {
         sp.edit().putFloat("tts_speed", speed.coerceIn(0.5f, 2.5f)).apply()
     }
 
+    fun ttsEngineMode(): String = sp.getString("tts_engine_mode", "neural") ?: "neural"
+    fun setTtsEngineMode(mode: String) {
+        sp.edit().putString("tts_engine_mode", mode).apply()
+    }
+
+    fun ttsVoiceId(): String = sp.getString("tts_voice_id", "zh-CN-XiaoxiaoNeural") ?: "zh-CN-XiaoxiaoNeural"
+    fun setTtsVoiceId(voiceId: String) {
+        sp.edit().putString("tts_voice_id", voiceId).apply()
+    }
+
     fun saveTtsProgress(chapterKey: String, segmentIndex: Int) {
         if (chapterKey.isBlank()) return
         sp.edit().putInt("tts_seg_${chapterKey.hashCode()}", segmentIndex.coerceAtLeast(0)).apply()
