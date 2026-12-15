@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
@@ -19,20 +21,24 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
 /**
  * 听书播放器：
- * - 默认使用自研情感神经语音引擎（Edge Neural TTS + 情感韵律 SSML + 后台预缓存），支持多角色音色与自然断句
- * - 网络异常或手动切换时自动回退至本地 Android TextToSpeech
+ * - 支持三种引擎：`neural`（默认在线情感语音）、`local_onnx`（漠北自研纯本地 ONNX 离线推理 + AudioTrack 零间隙播报）、`system`（手机系统 TTS）
+ * - 本地 ONNX 引擎内置后台预推演（lookahead）缓存与单核互斥锁，避免并发抢占 CPU
  * - 接入系统级 AudioFocus、耳机拔出暂停与 MediaSession 锁屏/通知栏控制
  * - 支持语速调节、音色切换、上/下一句、定时关闭与读完自动切章
  */
@@ -72,6 +78,8 @@ object TtsPlayer {
         private set
     var voiceId by mutableStateOf(NeuralTtsEngine.NeuralVoice.XIAOXIAO.id)
         private set
+    var localSpeakerSid by mutableIntStateOf(-1)
+        private set
     var segmentList by mutableStateOf<List<TtsSegment>>(emptyList())
         private set
 
@@ -82,6 +90,14 @@ object TtsPlayer {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile
+    private var audioTrack: AudioTrack? = null
+    private var pcmPlayJob: Job? = null
+    private val onnxMutex = Mutex()
+    private val localPcmLock = Any()
+    private val localPcmCache = object : LinkedHashMap<String, MobeiLocalOnnxEngine.PcmResult>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MobeiLocalOnnxEngine.PcmResult>?): Boolean = size > 8
+    }
     private var segments: List<TtsSegment> = emptyList()
     private var activeChapterKey: String = ""
     private var activeStore: Store? = null
@@ -208,6 +224,7 @@ object TtsPlayer {
         speed = store.ttsSpeed()
         engineMode = store.ttsEngineMode()
         voiceId = store.ttsVoiceId()
+        localSpeakerSid = store.ttsLocalSpeakerSid()
         activeChapterKey = chapterKey
         activeStore = store
         onChapterFinished = onFinished
@@ -225,8 +242,8 @@ object TtsPlayer {
             segmentList = split
             totalCount = split.size
             currentIndex = store.loadTtsProgress(chapterKey).coerceIn(0, split.lastIndex)
-            DevLog.d("TTS", "startChapter key=$chapterKey mode=$engineMode voice=$voiceId segments=${split.size} resumeIndex=$currentIndex")
-            if (engineMode == "neural") {
+            DevLog.d("TTS", "startChapter key=$chapterKey mode=$engineMode voice=$voiceId localSid=$localSpeakerSid segments=${split.size} resumeIndex=$currentIndex")
+            if (engineMode == "neural" || engineMode == "local_onnx") {
                 isLoading = false
                 isPlaying = true
                 speakCurrent()
@@ -259,6 +276,16 @@ object TtsPlayer {
         voiceId = id
         store.setTtsVoiceId(id)
         if (isPlaying && segments.isNotEmpty() && engineMode == "neural") {
+            speakCurrent()
+        }
+    }
+
+    fun setLocalSpeakerSid(sid: Int, store: Store) {
+        if (localSpeakerSid == sid) return
+        localSpeakerSid = sid
+        store.setTtsLocalSpeakerSid(sid)
+        synchronized(localPcmLock) { localPcmCache.clear() }
+        if (isPlaying && segments.isNotEmpty() && engineMode == "local_onnx") {
             speakCurrent()
         }
     }
@@ -388,14 +415,211 @@ object TtsPlayer {
         releaseMediaPlayer()
         runCatching { tts?.stop() }
 
-        if (engineMode == "neural") {
-            val ctx = appContext
-            if (ctx != null) {
-                speakWithNeural(ctx, seg, gen)
-                return
+        when (engineMode) {
+            "local_onnx" -> {
+                val ctx = appContext
+                if (ctx != null) {
+                    speakWithLocalOnnx(ctx, seg, gen)
+                    return
+                }
+            }
+            "neural" -> {
+                val ctx = appContext
+                if (ctx != null) {
+                    speakWithNeural(ctx, seg, gen)
+                    return
+                }
             }
         }
         speakWithSystemTts(seg)
+    }
+
+    private fun speakWithLocalOnnx(ctx: Context, seg: TtsSegment, gen: Long) {
+        isBuffering = true
+        neuralJob = scope.launch {
+            val engine = withContext(Dispatchers.IO) {
+                MobeiModelManager.getOrLoadEngine(ctx)
+            }
+            if (!isPlaying || gen != speakGeneration) return@launch
+            if (engine == null) {
+                isBuffering = false
+                errorMsg = "本地 ONNX 语音模型未就绪，已自动回退系统语音"
+                speakWithSystemTts(seg)
+                return@launch
+            }
+
+            val baseSid = if (localSpeakerSid >= 0) localSpeakerSid else engine.defaultFemaleSid()
+            val targetSid = engine.pickSpeakerForGender(baseSid, seg.gender)
+            val cacheKey = localPcmCacheKey(seg.text, targetSid, speed)
+            val cached = synchronized(localPcmLock) { localPcmCache[cacheKey] }
+
+            val res = if (cached != null) {
+                Result.success(cached)
+            } else {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        onnxMutex.withLock {
+                            if (!isPlaying || gen != speakGeneration) {
+                                throw CancellationException("playback cancelled")
+                            }
+                            synthesizeLocalSegmentCached(seg.text, targetSid, speed, engine)
+                        }
+                    }
+                }
+            }
+            if (!isPlaying || gen != speakGeneration) return@launch
+            isBuffering = false
+
+            res.onSuccess { pcm ->
+                if (pcm.samples.isEmpty()) {
+                    advanceToNextSegment()
+                } else {
+                    playPcm16(pcm, gen)
+                    prefetchLocalUpcoming(ctx, currentIndex + 1, gen)
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                DevLog.e("MobeiOnnx", "本地 ONNX 合成失败，回退系统语音: ${err.message}")
+                errorMsg = "本地推理异常，已切回系统语音"
+                speakWithSystemTts(seg)
+            }
+        }
+    }
+
+    private fun localPcmCacheKey(text: String, sid: Int, speedVal: Float): String =
+        "$sid|${"%.2f".format(Locale.US, speedVal)}|${text.hashCode()}|${text.length}"
+
+    private fun synthesizeLocalSegmentCached(
+        text: String,
+        sid: Int,
+        speedVal: Float,
+        engine: MobeiLocalOnnxEngine,
+    ): MobeiLocalOnnxEngine.PcmResult {
+        val key = localPcmCacheKey(text, sid, speedVal)
+        synchronized(localPcmLock) {
+            localPcmCache[key]?.let { return it }
+        }
+        val out = engine.synthesizePcm16(text, sid = sid, speed = speedVal)
+        synchronized(localPcmLock) {
+            localPcmCache[key] = out
+        }
+        return out
+    }
+
+    private fun playPcm16(pcm: MobeiLocalOnnxEngine.PcmResult, gen: Long) {
+        releaseMediaPlayer()
+        pcmPlayJob = scope.launch(Dispatchers.IO) {
+            var track: AudioTrack? = null
+            try {
+                val minBuf = AudioTrack.getMinBufferSize(
+                    pcm.sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                ).coerceAtLeast(pcm.sampleRate / 2)
+                val built = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(pcm.sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+
+                synchronized(localPcmLock) {
+                    if (!isPlaying || gen != speakGeneration) {
+                        runCatching { built.release() }
+                        return@launch
+                    }
+                    audioTrack = built
+                    track = built
+                }
+
+                built.play()
+                val total = pcm.samples.size
+                var offset = 0
+                val chunkSize = 2048
+                while (offset < total && isActive && isPlaying && gen == speakGeneration) {
+                    val count = minOf(chunkSize, total - offset)
+                    val written = built.write(pcm.samples, offset, count, AudioTrack.WRITE_BLOCKING)
+                    if (written <= 0) break
+                    offset += written
+                }
+
+                // 补写微量尾部静音并等待播放指针走完总帧数，避免截断尾音
+                if (offset >= total && isActive && isPlaying && gen == speakGeneration) {
+                    val tailZero = ShortArray((pcm.sampleRate * 0.05f).toInt().coerceAtLeast(256))
+                    runCatching { built.write(tailZero, 0, tailZero.size, AudioTrack.WRITE_BLOCKING) }
+                    val deadlineMs = System.currentTimeMillis() + 650L
+                    while (isActive && isPlaying && gen == speakGeneration &&
+                        runCatching { built.playbackHeadPosition }.getOrDefault(total) < total &&
+                        System.currentTimeMillis() < deadlineMs
+                    ) {
+                        delay(20L)
+                    }
+                }
+
+                val finishedNormally = offset >= total && isActive && isPlaying && gen == speakGeneration
+                if (finishedNormally) {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (isPlaying && gen == speakGeneration) {
+                            advanceToNextSegment()
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
+                // 正常取消不推进章节
+            } catch (t: Throwable) {
+                DevLog.e("MobeiOnnx", "AudioTrack 播放异常: ${t.message}")
+                withContext(Dispatchers.Main.immediate) {
+                    if (isPlaying && gen == speakGeneration) {
+                        advanceToNextSegment()
+                    }
+                }
+            } finally {
+                val toRelease = track
+                if (toRelease != null) {
+                    synchronized(localPcmLock) {
+                        if (audioTrack === toRelease) audioTrack = null
+                    }
+                    runCatching { toRelease.pause() }
+                    runCatching { toRelease.flush() }
+                    runCatching { toRelease.release() }
+                }
+            }
+        }
+    }
+
+    private fun prefetchLocalUpcoming(ctx: Context, startIdx: Int, gen: Long) {
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            val engine = MobeiModelManager.getOrLoadEngine(ctx) ?: return@launch
+            val baseSid = if (localSpeakerSid >= 0) localSpeakerSid else engine.defaultFemaleSid()
+            for (offset in 0..1) {
+                if (!isActive || !isPlaying || gen != speakGeneration) break
+                val nextSeg = segments.getOrNull(startIdx + offset) ?: break
+                val targetSid = engine.pickSpeakerForGender(baseSid, nextSeg.gender)
+                val key = localPcmCacheKey(nextSeg.text, targetSid, speed)
+                val hit = synchronized(localPcmLock) { localPcmCache.containsKey(key) }
+                if (!hit) {
+                    runCatching {
+                        onnxMutex.withLock {
+                            if (isActive && isPlaying && gen == speakGeneration) {
+                                synthesizeLocalSegmentCached(nextSeg.text, targetSid, speed, engine)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun speakWithNeural(ctx: Context, seg: TtsSegment, gen: Long) {
@@ -671,7 +895,37 @@ object TtsPlayer {
         }
     }
 
+    fun activeVoiceLabel(context: Context): String = when (engineMode) {
+        "local_onnx" -> {
+            if (localSpeakerSid >= 0) {
+                MobeiLocalOnnxEngine.speakerDisplayName(localSpeakerSid).substringBefore(" ·")
+            } else {
+                val dir = MobeiModelManager.modelDir(context)
+                when {
+                    MobeiModelManager.isKokoroDir(dir) -> "清荷女声"
+                    MobeiModelManager.hasMaleVoice(context) && !MobeiModelManager.hasFemaleVoice(context) -> "超文男声"
+                    MobeiModelManager.isModelReady(context) -> "小雅女声"
+                    else -> "离线模型"
+                }
+            }
+        }
+        "neural" -> NeuralTtsEngine.NeuralVoice.fromId(voiceId).displayName
+        else -> "系统语音"
+    }
+
     private fun releaseMediaPlayer() {
+        pcmPlayJob?.cancel()
+        pcmPlayJob = null
+        val at = synchronized(localPcmLock) {
+            val prev = audioTrack
+            audioTrack = null
+            prev
+        }
+        if (at != null) {
+            runCatching { at.pause() }
+            runCatching { at.flush() }
+            runCatching { at.release() }
+        }
         val mp = mediaPlayer
         mediaPlayer = null
         if (mp != null) {
@@ -732,6 +986,7 @@ object TtsPlayer {
         sleepJob?.cancel()
         sleepRemainingMin = 0
         stopSpeakingOnly()
+        synchronized(localPcmLock) { localPcmCache.clear() }
         abandonSystemAudioFocus()
         TtsMediaService.stopService(appContext)
         isPlaying = false

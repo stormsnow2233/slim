@@ -1127,6 +1127,11 @@ class Store(val context: Context) {
         sp.edit().putString("tts_voice_id", voiceId).apply()
     }
 
+    fun ttsLocalSpeakerSid(): Int = sp.getInt("tts_local_speaker_sid", -1)
+    fun setTtsLocalSpeakerSid(sid: Int) {
+        sp.edit().putInt("tts_local_speaker_sid", sid).apply()
+    }
+
     fun saveTtsProgress(chapterKey: String, segmentIndex: Int) {
         if (chapterKey.isBlank()) return
         sp.edit().putInt("tts_seg_${chapterKey.hashCode()}", segmentIndex.coerceAtLeast(0)).apply()

@@ -19,6 +19,9 @@ android {
         versionCode = 112
         versionName = "4.17"
         resourceConfigurations += listOf("zh", "zh-rCN")
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
@@ -112,8 +115,11 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")
+    implementation("org.apache.commons:commons-compress:1.26.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.23.0")
     // 单元测试跑在 JVM 上，Android 自带的 org.json 是空壳，这里补一份真实现
     testImplementation("org.json:json:20240303")
 }

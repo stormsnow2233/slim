@@ -1280,11 +1280,8 @@ fun ReaderScreen(
                             color = theme.text.copy(alpha = 0.45f),
                             fontSize = 10.sp,
                         )
-                        val activeVoiceLabel = if (TtsPlayer.engineMode == "neural") {
-                            com.storm.shijuan.data.NeuralTtsEngine.NeuralVoice.fromId(TtsPlayer.voiceId).displayName
-                        } else {
-                            "系统语音"
-                        }
+                        val readerCtx = androidx.compose.ui.platform.LocalContext.current
+                        val activeVoiceLabel = TtsPlayer.activeVoiceLabel(readerCtx)
                         Text(
                             text = activeVoiceLabel,
                             color = theme.text.copy(alpha = 0.55f),
@@ -1293,13 +1290,46 @@ fun ReaderScreen(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                             ) {
-                                val entries = com.storm.shijuan.data.NeuralTtsEngine.NeuralVoice.entries
-                                if (TtsPlayer.engineMode != "neural") {
-                                    TtsPlayer.setEngineMode("neural", store)
-                                } else {
-                                    val idx = entries.indexOfFirst { it.id == TtsPlayer.voiceId }
-                                    val next = entries[(idx + 1) % entries.size]
-                                    TtsPlayer.setNarratorVoice(next.id, store)
+                                when (TtsPlayer.engineMode) {
+                                    "local_onnx" -> {
+                                        val isKokoro = MobeiModelManager.isKokoroDir(MobeiModelManager.modelDir(readerCtx))
+                                        val speakers = if (isKokoro) {
+                                            MobeiLocalOnnxEngine.CURATED_SPEAKERS
+                                        } else {
+                                            buildList {
+                                                val hasF = MobeiModelManager.hasFemaleVoice(readerCtx)
+                                                val hasM = MobeiModelManager.hasMaleVoice(readerCtx)
+                                                if (hasF) add(MobeiLocalOnnxEngine.PIPER_DUAL_SPEAKERS[0])
+                                                if (hasM) {
+                                                    add(
+                                                        if (hasF) MobeiLocalOnnxEngine.PIPER_DUAL_SPEAKERS[1]
+                                                        else MobeiLocalOnnxEngine.PIPER_DUAL_SPEAKERS[1].copy(sid = 0)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (speakers.size > 1) {
+                                            val curSid = if (TtsPlayer.localSpeakerSid >= 0) TtsPlayer.localSpeakerSid else speakers.first().sid
+                                            val idx = speakers.indexOfFirst { it.sid == curSid }
+                                            val next = speakers[(idx + 1) % speakers.size]
+                                            TtsPlayer.setLocalSpeakerSid(next.sid, store)
+                                        } else {
+                                            TtsPlayer.setEngineMode("neural", store)
+                                        }
+                                    }
+                                    "neural" -> {
+                                        val entries = NeuralTtsEngine.NeuralVoice.entries
+                                        val idx = entries.indexOfFirst { it.id == TtsPlayer.voiceId }
+                                        val next = entries[(idx + 1) % entries.size]
+                                        TtsPlayer.setNarratorVoice(next.id, store)
+                                    }
+                                    else -> {
+                                        if (MobeiModelManager.isModelReady(readerCtx)) {
+                                            TtsPlayer.setEngineMode("local_onnx", store)
+                                        } else {
+                                            TtsPlayer.setEngineMode("neural", store)
+                                        }
+                                    }
                                 }
                             },
                         )

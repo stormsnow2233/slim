@@ -405,20 +405,67 @@ fun SettingsScreen(
                 MiuixDivider(hasIcon = false)
                 var ttsEngineMode by remember { mutableStateOf(store.ttsEngineMode()) }
                 var ttsVoiceId by remember { mutableStateOf(store.ttsVoiceId()) }
+                var ttsLocalSid by remember { mutableIntStateOf(store.ttsLocalSpeakerSid()) }
                 var showTtsEngineDialog by remember { mutableStateOf(false) }
+
+                val onnxRevision = com.storm.shijuan.data.MobeiModelManager.modelRevision
+                val localModelReady = remember(onnxRevision) {
+                    com.storm.shijuan.data.MobeiModelManager.isModelReady(ctx)
+                }
+                val localHasMale = remember(onnxRevision) {
+                    com.storm.shijuan.data.MobeiModelManager.hasMaleVoice(ctx)
+                }
+                val localHasFemale = remember(onnxRevision) {
+                    com.storm.shijuan.data.MobeiModelManager.hasFemaleVoice(ctx)
+                }
+                val localSummary = remember(onnxRevision) {
+                    com.storm.shijuan.data.MobeiModelManager.installedSummary(ctx)
+                }
+                val localIsKokoro = remember(onnxRevision) {
+                    com.storm.shijuan.data.MobeiModelManager.isKokoroDir(
+                        com.storm.shijuan.data.MobeiModelManager.modelDir(ctx)
+                    )
+                }
+
+                val importOnnxLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        scope.launch {
+                            val r = com.storm.shijuan.data.MobeiModelManager.importLocalArchive(ctx, uri)
+                            if (r.isSuccess) {
+                                ttsEngineMode = "local_onnx"
+                                ttsLocalSid = -1
+                                store.setTtsLocalSpeakerSid(-1)
+                                store.setTtsEngineMode("local_onnx")
+                                com.storm.shijuan.data.TtsPlayer.setLocalSpeakerSid(-1, store)
+                                com.storm.shijuan.data.TtsPlayer.setEngineMode("local_onnx", store)
+                                Toast.makeText(ctx, "离线 ONNX 语音包导入成功", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(ctx, r.exceptionOrNull()?.message ?: "导入失败", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+
                 MiuixPreferenceItem(
                     title = "转文字引擎",
-                    subtitle = "使用内置漠北引擎或是切换系统 TTS",
+                    subtitle = "使用内置漠北引擎、本地 ONNX 或系统 TTS",
                     icon = Icons.Rounded.RecordVoiceOver,
                     onClick = {
                         ttsEngineMode = store.ttsEngineMode()
                         ttsVoiceId = store.ttsVoiceId()
+                        ttsLocalSid = store.ttsLocalSpeakerSid()
                         showTtsEngineDialog = true
                     },
                 )
                 if (showTtsEngineDialog) {
+                    val isOnnxDownloading = com.storm.shijuan.data.MobeiModelManager.isDownloading
+                    val onnxProgress = com.storm.shijuan.data.MobeiModelManager.downloadProgress
+                    val onnxStatus = com.storm.shijuan.data.MobeiModelManager.statusText
+
                     AlertDialog(
-                        onDismissRequest = { showTtsEngineDialog = false },
+                        onDismissRequest = { if (!isOnnxDownloading) showTtsEngineDialog = false },
                         title = { Text("转文字引擎", fontWeight = FontWeight.Bold) },
                         text = {
                             Column(
@@ -427,6 +474,39 @@ fun SettingsScreen(
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                // 1. 漠北本地 ONNX 引擎（纯离线自研推理）
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            ttsEngineMode = "local_onnx"
+                                            if (localModelReady) {
+                                                store.setTtsEngineMode("local_onnx")
+                                                com.storm.shijuan.data.TtsPlayer.setEngineMode("local_onnx", store)
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(selected = ttsEngineMode == "local_onnx", onClick = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "漠北本地 ONNX 引擎（离线）",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            if (localModelReady) "已就绪 · $localSummary"
+                                            else "纯本地 Kotlin + ONNX 推理，断网可用（首包约 57 MB）",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                // 2. 漠北云端引擎（在线神经语音）
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -442,10 +522,12 @@ fun SettingsScreen(
                                     RadioButton(selected = ttsEngineMode == "neural", onClick = null)
                                     Spacer(Modifier.width(8.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text("内置漠北引擎（推荐）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text("漠北云端引擎（推荐）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                         Text("拟真中文神经语音，支持情感韵律与多角色分角", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
+
+                                // 3. 系统 TTS
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -454,7 +536,7 @@ fun SettingsScreen(
                                             ttsEngineMode = "system"
                                             store.setTtsEngineMode("system")
                                             com.storm.shijuan.data.TtsPlayer.setEngineMode("system", store)
-                                            showTtsEngineDialog = false
+                                            if (!isOnnxDownloading) showTtsEngineDialog = false
                                         }
                                         .padding(horizontal = 8.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -466,7 +548,175 @@ fun SettingsScreen(
                                         Text("使用手机系统自带文字转语音引擎，纯离线可用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
-                                if (ttsEngineMode == "neural") {
+
+                                if (ttsEngineMode == "local_onnx") {
+                                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                                    Text(
+                                        "本地语音包管理",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                    if (isOnnxDownloading) {
+                                        Column(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            LinearProgressIndicator(
+                                                progress = { onnxProgress },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                            Text(
+                                                onnxStatus.ifBlank { "准备中…" },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    } else {
+                                        if (onnxStatus.isNotBlank()) {
+                                            Text(
+                                                onnxStatus,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp),
+                                            )
+                                        }
+                                        if (!localModelReady) {
+                                            Button(
+                                                onClick = {
+                                                    scope.launch {
+                                                        val r = com.storm.shijuan.data.MobeiModelManager.downloadDefaultModel(ctx)
+                                                        if (r.isSuccess) {
+                                                            ttsEngineMode = "local_onnx"
+                                                            ttsLocalSid = -1
+                                                            store.setTtsLocalSpeakerSid(-1)
+                                                            store.setTtsEngineMode("local_onnx")
+                                                            com.storm.shijuan.data.TtsPlayer.setLocalSpeakerSid(-1, store)
+                                                            com.storm.shijuan.data.TtsPlayer.setEngineMode("local_onnx", store)
+                                                        }
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp),
+                                            ) {
+                                                Text("下载小雅女声包（高速 · ~57 MB）", fontSize = 13.sp)
+                                            }
+                                        } else if (!localHasMale && !localIsKokoro) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        com.storm.shijuan.data.MobeiModelManager.downloadMaleAddon(ctx)
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp),
+                                            ) {
+                                                Text("增补超文男声（男女对白 · +57 MB）", fontSize = 13.sp)
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { importOnnxLauncher.launch(arrayOf("*/*")) },
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            ) {
+                                                Text("导入本地包", fontSize = 12.sp)
+                                            }
+                                            if (localModelReady) {
+                                                TextButton(
+                                                    onClick = {
+                                                        com.storm.shijuan.data.MobeiModelManager.deleteModel(ctx)
+                                                        if (store.ttsEngineMode() == "local_onnx") {
+                                                            ttsEngineMode = "neural"
+                                                            store.setTtsEngineMode("neural")
+                                                            com.storm.shijuan.data.TtsPlayer.setEngineMode("neural", store)
+                                                        }
+                                                    },
+                                                ) {
+                                                    Text("删除模型", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (localModelReady) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            "本地默认旁白音色",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                        val localSpeakers = if (localIsKokoro) {
+                                            com.storm.shijuan.data.MobeiLocalOnnxEngine.CURATED_SPEAKERS
+                                        } else {
+                                            buildList {
+                                                if (localHasFemale) {
+                                                    add(
+                                                        com.storm.shijuan.data.MobeiLocalOnnxEngine.LocalSpeaker(
+                                                            0,
+                                                            "zh_CN-xiao_ya",
+                                                            "小雅女声 · 轻亮",
+                                                            "VITS 本地高响应女声，适合小说旁白与女生对白",
+                                                            isMale = false,
+                                                        )
+                                                    )
+                                                }
+                                                if (localHasMale) {
+                                                    add(
+                                                        com.storm.shijuan.data.MobeiLocalOnnxEngine.LocalSpeaker(
+                                                            if (localHasFemale) 1 else 0,
+                                                            "zh_CN-chaowen",
+                                                            "超文男声 · 朗润",
+                                                            "VITS 本地高响应男声，适合男生对白与沉稳叙事",
+                                                            isMale = true,
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val effectiveSid = if (ttsLocalSid >= 0 && localSpeakers.any { it.sid == ttsLocalSid }) {
+                                            ttsLocalSid
+                                        } else {
+                                            localSpeakers.firstOrNull()?.sid ?: 0
+                                        }
+                                        localSpeakers.forEach { sp ->
+                                            val selected = effectiveSid == sp.sid
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        ttsLocalSid = sp.sid
+                                                        store.setTtsLocalSpeakerSid(sp.sid)
+                                                        com.storm.shijuan.data.TtsPlayer.setLocalSpeakerSid(sp.sid, store)
+                                                        if (store.ttsEngineMode() != "local_onnx") {
+                                                            store.setTtsEngineMode("local_onnx")
+                                                            com.storm.shijuan.data.TtsPlayer.setEngineMode("local_onnx", store)
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                RadioButton(selected = selected, onClick = null)
+                                                Spacer(Modifier.width(8.dp))
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(sp.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                                    Text(sp.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else if (ttsEngineMode == "neural") {
                                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
                                     Text(
                                         "旁白默认音色",
@@ -501,7 +751,10 @@ fun SettingsScreen(
                             }
                         },
                         confirmButton = {
-                            TextButton(onClick = { showTtsEngineDialog = false }) { Text("确定") }
+                            TextButton(
+                                enabled = !isOnnxDownloading,
+                                onClick = { showTtsEngineDialog = false },
+                            ) { Text("确定") }
                         },
                     )
                 }
