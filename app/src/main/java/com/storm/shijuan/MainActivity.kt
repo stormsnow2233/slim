@@ -89,10 +89,10 @@ class MainActivity : ComponentActivity() {
 
 /** 侧边栏导航：书架（综合默认首页） / 小说 / 漫画 */
 enum class Section(val label: String, val desc: String, val icon: ImageVector) {
-    Shelf("书架", "综合书架 · 本地导入 · 畅读", Icons.Rounded.CollectionsBookmark),
-    Novel("小说", "多源搜索 · 极速聚合 · 18+ 源", Icons.Rounded.Book),
-    Comic("漫画", "动漫屋 · 漫画人 · 极速聚合", Icons.Rounded.PhotoLibrary),
-    JM("JM源", "JMcomic 禁漫 · 单源独享", Icons.Rounded.AutoAwesome),
+    Shelf("书架", "综合书架 本地导入 畅读", Icons.Rounded.CollectionsBookmark),
+    Novel("小说", "多源搜索 极速聚合", Icons.Rounded.Book),
+    Comic("漫画", "动漫屋 漫画人 极速聚合", Icons.Rounded.PhotoLibrary),
+    JM("JM源", "JMcomic 禁漫 单源独享", Icons.Rounded.AutoAwesome),
 }
 
 sealed class Route {
@@ -556,7 +556,7 @@ private fun OfflineBar(onRetry: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "📴 离线模式 · 只显示本机存过的内容",
+                "📴 离线模式，只显示本机已存内容",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 maxLines = 1,

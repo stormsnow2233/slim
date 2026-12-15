@@ -33,12 +33,12 @@ object NeuralTtsEngine {
         val desc: String,
         val isMale: Boolean,
     ) {
-        XIAOXIAO("zh-CN-XiaoxiaoNeural", "晓晓 · 温柔女声", "细腻自然、情感丰富，最适合小说旁白", false),
-        YUNXI("zh-CN-YunxiNeural", "云希 · 阳光男声", "清朗有感情，适合青年男主与都市/轻小说", true),
-        YUNJIAN("zh-CN-YunjianNeural", "云健 · 沉稳男声", "磁性厚重，适合玄幻、历史与悬疑叙事", true),
-        XIAOYI("zh-CN-XiaoyiNeural", "晓伊 · 灵动少女", "甜美活泼，适合少女角色对白", false),
-        XIAOMO("zh-CN-XiaomoNeural", "晓墨 · 知性情感", "声线温柔知性，适合细腻情感描写", false),
-        YUNYANG("zh-CN-YunyangNeural", "云扬 · 专业播音", "吐字清晰稳健，适合长篇连听", true);
+        XIAOXIAO("zh-CN-XiaoxiaoNeural", "晓晓 温柔女声", "细腻自然有感情，适合小说旁白", false),
+        YUNXI("zh-CN-YunxiNeural", "云希 阳光男声", "清朗有感情，适合青年男主对白", true),
+        YUNJIAN("zh-CN-YunjianNeural", "云健 沉稳男声", "磁性厚重，适合玄幻悬疑叙事", true),
+        XIAOYI("zh-CN-XiaoyiNeural", "晓伊 灵动少女", "甜美活泼，适合少女角色对白", false),
+        XIAOMO("zh-CN-XiaomoNeural", "晓墨 知性情感", "温柔知性，适合细腻情感描写", false),
+        YUNYANG("zh-CN-YunyangNeural", "云扬 专业播音", "吐字清晰稳健，适合长篇连听", true);
 
         companion object {
             fun fromId(id: String): NeuralVoice = entries.firstOrNull { it.id == id } ?: XIAOXIAO

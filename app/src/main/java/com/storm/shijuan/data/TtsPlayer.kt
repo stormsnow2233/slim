@@ -898,7 +898,7 @@ object TtsPlayer {
     fun activeVoiceLabel(context: Context): String = when (engineMode) {
         "local_onnx" -> {
             if (localSpeakerSid >= 0) {
-                MobeiLocalOnnxEngine.speakerDisplayName(localSpeakerSid).substringBefore(" ·")
+                MobeiLocalOnnxEngine.speakerDisplayName(localSpeakerSid).substringBefore(" ")
             } else {
                 val dir = MobeiModelManager.modelDir(context)
                 when {

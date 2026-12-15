@@ -336,7 +336,7 @@ object CustomSources {
             mirrors = mirrors,
             charset = charset,
             status = o.optString("status").ifBlank { "custom" },
-            note = o.optString("note").ifBlank { "自己添加的源 · 点进详情可编辑规则" },
+            note = o.optString("note").ifBlank { "自建书源，点详情可编辑" },
             search = search,
             detail = detail,
             toc = toc,

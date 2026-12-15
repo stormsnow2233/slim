@@ -102,7 +102,7 @@ class TtsMediaService : Service() {
         val metadata = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, chapter)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, "拾卷 · 漠北引擎")
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, "拾卷 漠北引擎")
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
             .build()
         session.setMetadata(metadata)

@@ -235,8 +235,8 @@ fun CacheScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = if (selectionMode) "点击勾选更多项目，右下角可批量操作"
-                        else "漫画 ${comics.size} · 小说 ${novels.size} · ${fmtBytes(comicBytes + novelBytes)}",
+                        text = if (selectionMode) "点击勾选更多，右下角批量操作"
+                        else "漫画 ${comics.size}  小说 ${novels.size}  ${fmtBytes(comicBytes + novelBytes)}",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -390,16 +390,16 @@ fun CacheScreen(
                                     else -> 0f
                                 }
                                 val leftMeta = if (isRunning) {
-                                    "${task.doneChapters}/${task.total} 话 · ${(downloadProgress * 100).toInt()}%"
+                                    "${task.doneChapters}/${task.total} 话  ${(downloadProgress * 100).toInt()}%"
                                 } else {
-                                    "${e.cachedCount}/${e.total} 话 · ${(downloadProgress * 100).toInt()}%"
+                                    "${e.cachedCount}/${e.total} 话  ${(downloadProgress * 100).toInt()}%"
                                 }
                                 val rightMeta = when {
                                     isRunning -> task.speedFormatted.ifBlank { "下载中…" }
-                                    task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
-                                    task?.state == STATE_ERROR -> "失败 · ${fmtBytes(e.bytes)}"
-                                    e.ok -> "已完成 · ${fmtBytes(e.bytes)}"
-                                    else -> "未下全 · ${fmtBytes(e.bytes)}"
+                                    task?.state == STATE_PAUSED -> "已暂停 ${fmtBytes(e.bytes)}"
+                                    task?.state == STATE_ERROR -> "失败 ${fmtBytes(e.bytes)}"
+                                    e.ok -> "已完成 ${fmtBytes(e.bytes)}"
+                                    else -> "未下全 ${fmtBytes(e.bytes)}"
                                 }
 
                                 EhDownloadCard(
@@ -443,7 +443,7 @@ fun CacheScreen(
                     if (novels.isEmpty() && !scanning) {
                         EmptyState(
                             "没有小说下载",
-                            "在书里读过或缓存的章节会存到本机，断网也能接着看。",
+                            "在书里读过或缓存的章节会存到本机。",
                         )
                     } else {
                         LazyColumn(
@@ -472,16 +472,16 @@ fun CacheScreen(
                                     else -> 0f
                                 }
                                 val leftMeta = if (isRunning) {
-                                    "${task.doneChapters}/${task.total} 章 · ${(downloadProgress * 100).toInt()}%"
+                                    "${task.doneChapters}/${task.total} 章  ${(downloadProgress * 100).toInt()}%"
                                 } else {
-                                    "${e.cached}/${e.total} 章 · ${(downloadProgress * 100).toInt()}%"
+                                    "${e.cached}/${e.total} 章  ${(downloadProgress * 100).toInt()}%"
                                 }
                                 val rightMeta = when {
                                     isRunning -> task.speedFormatted.ifBlank { "缓存中…" }
-                                    task?.state == STATE_PAUSED -> "已暂停 · ${fmtBytes(e.bytes)}"
-                                    task?.state == STATE_ERROR -> "失败 · ${fmtBytes(e.bytes)}"
-                                    e.ok -> "已完成 · ${fmtBytes(e.bytes)}"
-                                    else -> "部分缓存 · ${fmtBytes(e.bytes)}"
+                                    task?.state == STATE_PAUSED -> "已暂停 ${fmtBytes(e.bytes)}"
+                                    task?.state == STATE_ERROR -> "失败 ${fmtBytes(e.bytes)}"
+                                    e.ok -> "已完成 ${fmtBytes(e.bytes)}"
+                                    else -> "部分缓存 ${fmtBytes(e.bytes)}"
                                 }
 
                                 EhDownloadCard(

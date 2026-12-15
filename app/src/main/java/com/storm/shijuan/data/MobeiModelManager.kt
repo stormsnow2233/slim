@@ -36,8 +36,8 @@ import java.util.concurrent.TimeUnit
 object MobeiModelManager {
 
     const val MODEL_NAME = "漠北离线语音（Piper VITS 中文）"
-    const val FEMALE_PACK_LABEL = "小雅女声（高速清晰版 · ~57 MB）"
-    const val MALE_PACK_LABEL = "超文男声（男女对白双声道 · +57 MB）"
+    const val FEMALE_PACK_LABEL = "小雅女声（高速版 ~57 MB）"
+    const val MALE_PACK_LABEL = "超文男声（男女对白 +57 MB）"
 
     const val MODEL_DOWNLOAD_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-zh_CN-xiao_ya-medium.tar.bz2"
@@ -340,7 +340,7 @@ object MobeiModelManager {
                     extractArchiveSelectively(fis, finalDir)
                 }
                 downloadProgress = 1.0f
-                statusText = "已就绪 · ${installedSummary(appCtx)}"
+                statusText = "已就绪 ${installedSummary(appCtx)}"
                 modelRevision++
                 Result.success(Unit)
             } catch (_: CancellationException) {
@@ -374,7 +374,7 @@ object MobeiModelManager {
                     extractArchiveSelectively(stream, modelDir(appCtx))
                 }
                 downloadProgress = 1.0f
-                statusText = "导入成功 · ${installedSummary(appCtx)}"
+                statusText = "导入成功 ${installedSummary(appCtx)}"
                 modelRevision++
                 Result.success(Unit)
             } catch (t: Throwable) {

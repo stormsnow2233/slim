@@ -250,7 +250,7 @@ fun SettingsScreen(
                     MiuixDivider(hasIcon = true)
                     MiuixSwitchPreference(
                         title = "经典 Material Design 2",
-                        subtitle = "切换至经典主题时保持安卓 6/7 复古锐利风格",
+                        subtitle = "经典主题保持安卓 6/7 复古风格",
                         icon = Icons.Rounded.History,
                         checked = store.isMd2Enabled,
                         onCheckedChange = { store.saveMd2Enabled(it) },
@@ -421,7 +421,7 @@ fun SettingsScreen(
                 MiuixPreferenceItem(
                     title = "转文字引擎",
                     subtitle = if (isOnnxDownloading) {
-                        "正在后台下载本地语音包 ${(onnxProgress * 100).toInt()}%"
+                        "正在后台下载 ${(onnxProgress * 100).toInt()}%"
                     } else {
                         "使用内置漠北引擎或是切换系统 TTS"
                     },
@@ -471,9 +471,9 @@ fun SettingsScreen(
                                         )
                                         Text(
                                             when {
-                                                isOnnxDownloading -> "正在后台下载 ${(onnxProgress * 100).toInt()}%，点击进入二级菜单查看进度"
-                                                localModelReady -> "已就绪 · $localSummary"
-                                                else -> "纯本地 ONNX 推理，需前往二级菜单下载语音包（~57 MB）"
+                                                isOnnxDownloading -> "下载中 ${(onnxProgress * 100).toInt()}%，点下方查看"
+                                                localModelReady -> "已就绪 $localSummary"
+                                                else -> "纯本地推理，需下载语音包"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -529,7 +529,7 @@ fun SettingsScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text("漠北云端引擎（推荐）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        Text("拟真中文神经语音，支持情感韵律与多角色分角", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("中文神经语音，支持多角色分角", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
 
@@ -551,7 +551,7 @@ fun SettingsScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text("系统 TTS", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        Text("使用手机系统自带文字转语音引擎，纯离线可用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("手机系统自带语音，纯离线可用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
 
@@ -661,7 +661,7 @@ fun SettingsScreen(
                 MiuixDivider(hasIcon = true)
                 MiuixPreferenceItem(
                     title = "下载",
-                    subtitle = "查看已离线的小说与漫画、阅读进度及本地清理",
+                    subtitle = "查看已离线内容与清理缓存",
                     icon = Icons.Rounded.CleaningServices,
                     onClick = onOpenCache
                 )
@@ -669,7 +669,7 @@ fun SettingsScreen(
                 var showClearHistoryConfirm by remember { mutableStateOf(false) }
                 MiuixPreferenceItem(
                     title = "清空搜索历史",
-                    subtitle = "清除小说和漫画搜索框的历史关键词记录",
+                    subtitle = "清除搜索框历史关键词",
                     icon = Icons.Rounded.History,
                     onClick = { showClearHistoryConfirm = true }
                 )
@@ -759,7 +759,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "导出书架",
-                    subtitle = "导出小说与漫画书架为 .shijuan 私有二进制格式",
+                    subtitle = "导出书架为 .shijuan 格式",
                     icon = Icons.Rounded.Upload,
                     onClick = {
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
@@ -769,7 +769,7 @@ fun SettingsScreen(
                 MiuixDivider(hasIcon = true)
                 MiuixPreferenceItem(
                     title = "导入书架",
-                    subtitle = "从 .shijuan 备份文件合并或恢复书架数据",
+                    subtitle = "从 .shijuan 备份恢复书架",
                     icon = Icons.Rounded.Download,
                     onClick = {
                         importLauncher.launch(arrayOf("*/*"))
@@ -918,7 +918,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "实验性功能",
-                    subtitle = "液态玻璃、E-Ink、AI 听书、公告铃铛、开发者模式",
+                    subtitle = "液态玻璃、墨水屏与开发模式",
                     icon = Icons.Rounded.AutoAwesome,
                     onClick = onOpenExperimentalSettings,
                 )
@@ -929,7 +929,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "查看 GitHub 开源仓库",
-                    subtitle = "获取最新源码、提交 Issue 反馈与参与共建",
+                    subtitle = "获取源码或提交 Issue 反馈",
                     icon = Icons.Rounded.Code,
                     onClick = {
                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/stormsnow2233/slim"))
@@ -987,7 +987,7 @@ fun ExperimentalSettingsScreen(
                 if (store.currentThemeStyle == AppThemeStyle.Classic.id) {
                     MiuixSwitchPreference(
                         title = "Material 3 Expressive",
-                        subtitle = "启用新版 MD3 弹性动效、更大几何圆角与表现力字体层级",
+                        subtitle = "开启新版 MD3 动效与大圆角",
                         icon = Icons.Rounded.Palette,
                         checked = store.isM3ExpressiveEnabled,
                         onCheckedChange = { store.saveM3ExpressiveEnabled(it) },
@@ -996,7 +996,7 @@ fun ExperimentalSettingsScreen(
                 }
                 MiuixSwitchPreference(
                     title = "公告通知铃铛",
-                    subtitle = "在书架右上角显示铃铛图标，查看书源维护与反代状态公告",
+                    subtitle = "在书架右上角显示公告铃铛",
                     icon = Icons.Rounded.Notifications,
                     checked = store.isNoticeEnabled,
                     onCheckedChange = { store.saveNoticeEnabled(it) },
@@ -1004,7 +1004,7 @@ fun ExperimentalSettingsScreen(
                 MiuixDivider(hasIcon = true)
                 MiuixSwitchPreference(
                     title = "液态玻璃质感 (Liquid Glass)",
-                    subtitle = "Shu Ding 边缘物理透镜折射与高光（兼容 Android 8+）",
+                    subtitle = "边缘物理透镜折射与高光效果",
                     icon = Icons.Rounded.AutoAwesome,
                     checked = store.isLiquidGlassEnabled,
                     onCheckedChange = { store.saveLiquidGlassEnabled(it) },
@@ -1012,7 +1012,7 @@ fun ExperimentalSettingsScreen(
                 MiuixDivider(hasIcon = true)
                 MiuixSwitchPreference(
                     title = "电子书模式 (Kindle 墨水屏)",
-                    subtitle = "Kindle 极简黑白墨水屏样式，完全关闭动画以极致省电",
+                    subtitle = "极简黑白墨水屏，关闭动画省电",
                     icon = Icons.Rounded.MenuBook,
                     checked = store.isEinkModeEnabled,
                     onCheckedChange = { store.saveEinkModeEnabled(it) },
@@ -1031,8 +1031,8 @@ fun ExperimentalSettingsScreen(
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            if (store.einkScreenType == "oled") "OLED：纯黑背景，像素级极致省电"
-                            else "LCD：墨水屏高对比配色",
+                            if (store.einkScreenType == "oled") "OLED 纯黑背景，极致省电"
+                            else "LCD 墨水屏高对比配色",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1064,7 +1064,7 @@ fun ExperimentalSettingsScreen(
             MiuixCardGroup {
                 MiuixSwitchPreference(
                     title = "开发者模式（完整日志）",
-                    subtitle = "在小说/漫画搜索框下方展示全源耗时与报错，并记录全链路运行日志",
+                    subtitle = "搜索页下方展示耗时与运行日志",
                     icon = Icons.Rounded.Build,
                     checked = store.isDevModeEnabled,
                     onCheckedChange = { store.saveDevModeEnabled(it) },
@@ -1073,7 +1073,7 @@ fun ExperimentalSettingsScreen(
                     MiuixDivider(hasIcon = true)
                     MiuixPreferenceItem(
                         title = "查看完整运行日志",
-                        subtitle = "当前已记录 ${com.storm.shijuan.data.DevLog.entries().size} 条日志，支持一键复制与清空",
+                        subtitle = "已记录 ${com.storm.shijuan.data.DevLog.entries().size} 条日志",
                         icon = Icons.Rounded.Info,
                         onClick = { showLogDialog = true },
                     )
@@ -1374,12 +1374,12 @@ fun AboutScreen(
             MiuixSectionHeader("致谢")
             MiuixCardGroup {
                 val thanksList = listOf(
-                    Triple("Miuix", "澎湃风格 Compose Multiplatform UI 组件库", "https://github.com/compose-miuix/miuix"),
+                    Triple("Miuix", "澎湃风格 Compose UI 组件库", "https://github.com/compose-miuix/miuix"),
                     Triple("OkHttp", "高性能 HTTP 网络请求库", "https://github.com/square/okhttp"),
                     Triple("Jsoup", "HTML 解析与网页抓取库", "https://github.com/jhy/jsoup"),
-                    Triple("Coil", "现代 Android / Compose 异步图片加载库", "https://github.com/coil-kt/coil"),
-                    Triple("Jetpack Compose", "Google 声明式 Android UI 框架", "https://github.com/androidx/androidx"),
-                    Triple("EhViewer", "下载页面交互与多选悬浮操作参考灵感", "https://github.com/FooIbar/EhViewer"),
+                    Triple("Coil", "Compose 异步图片加载库", "https://github.com/coil-kt/coil"),
+                    Triple("Jetpack Compose", "Google 声明式 UI 框架", "https://github.com/androidx/androidx"),
+                    Triple("EhViewer", "下载页交互与悬浮操作参考", "https://github.com/FooIbar/EhViewer"),
                 )
                 thanksList.forEachIndexed { index, (name, desc, url) ->
                     if (index > 0) MiuixDivider(hasIcon = false)
@@ -1648,7 +1648,7 @@ private fun ThemeSettingsCard(
                                 Text(effectiveHex, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 selectedPreset?.let {
                                     Spacer(Modifier.width(8.dp))
-                                    Text("· ${it.name}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(it.name, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }

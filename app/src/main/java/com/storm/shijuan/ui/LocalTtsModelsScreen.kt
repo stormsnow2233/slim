@@ -153,7 +153,7 @@ fun LocalTtsModelsScreen(
                             Column {
                                 Text(
                                     text = when {
-                                        isDownloading -> "后台下载 / 处理中"
+                                        isDownloading -> "后台下载或处理中"
                                         localReady -> "本地 ONNX 引擎已就绪"
                                         else -> "尚未安装离线模型"
                                     },
@@ -162,8 +162,8 @@ fun LocalTtsModelsScreen(
                                 )
                                 Text(
                                     text = when {
-                                        localReady -> "$summary · ${if (isKokoro) "Kokoro 24kHz" else "Piper VITS FP32 22kHz"}"
-                                        else -> "纯本地 Kotlin + ONNX Runtime 推理，无网络也能听书"
+                                        localReady -> "$summary (${if (isKokoro) "Kokoro" else "Piper FP32"})"
+                                        else -> "纯本地离线推理，断网可听书"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -213,7 +213,7 @@ fun LocalTtsModelsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "可随时返回继续看书，后台自动完成安装",
+                                    text = "可返回继续看书，后台自动安装",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -257,9 +257,9 @@ fun LocalTtsModelsScreen(
                 MiuixPreferenceItem(
                     title = if (hasFemale && !isKokoro) "小雅女声包（已安装）" else "下载小雅女声包（主包）",
                     subtitle = when {
-                        isDownloading && activeKind == "female" -> "正在下载中 ${(progress * 100).toInt()}%…"
-                        hasFemale && !isKokoro -> "FP32 高速版（22.05kHz）· 点此可重新校验下载"
-                        else -> "推荐首选（~57 MB），支持清晰自然小说旁白与女生对白"
+                        isDownloading && activeKind == "female" -> "下载中 ${(progress * 100).toInt()}%"
+                        hasFemale && !isKokoro -> "FP32 高速版，点此重新下载"
+                        else -> "推荐主包 (~57 MB)，清晰女声"
                     },
                     icon = Icons.Rounded.CloudDownload,
                     onClick = {
@@ -279,9 +279,9 @@ fun LocalTtsModelsScreen(
                     MiuixPreferenceItem(
                         title = if (hasMale) "超文男声包（已安装）" else "增补超文男声包（对白双声道）",
                         subtitle = when {
-                            isDownloading && activeKind == "male" -> "正在下载中 ${(progress * 100).toInt()}%…"
-                            hasMale -> "已与女声共存，阅读对话时自动切换男女声线"
-                            else -> "叠加下载（+57 MB），与主包共用词库实现离线男女分角"
+                            isDownloading && activeKind == "male" -> "下载中 ${(progress * 100).toInt()}%"
+                            hasMale -> "已与女声共存，支持男女对白"
+                            else -> "叠加包 (+57 MB)，支持男声对白"
                         },
                         icon = Icons.Rounded.CloudDownload,
                         onClick = {
@@ -299,7 +299,7 @@ fun LocalTtsModelsScreen(
 
                 MiuixPreferenceItem(
                     title = "导入本地模型包 (.tar.bz2)",
-                    subtitle = "支持离线导入 Piper 中文（FP32/INT8）或 Kokoro-82M 模型归档",
+                    subtitle = "导入 Piper 或 Kokoro 包",
                     icon = Icons.Rounded.FolderOpen,
                     onClick = {
                         if (!isDownloading) {
@@ -312,7 +312,7 @@ fun LocalTtsModelsScreen(
                     MiuixDivider(hasIcon = true)
                     MiuixPreferenceItem(
                         title = "删除本地语音模型",
-                        subtitle = "释放本机 ${MobeiModelManager.installedSizeMb(ctx)} MB 存储空间",
+                        subtitle = "释放 ${MobeiModelManager.installedSizeMb(ctx)} MB 本地空间",
                         icon = Icons.Rounded.DeleteOutline,
                         onClick = { showDeleteConfirm = true },
                     )
@@ -337,8 +337,8 @@ fun LocalTtsModelsScreen(
                                         MobeiLocalOnnxEngine.LocalSpeaker(
                                             0,
                                             "zh_CN-xiao_ya",
-                                            "小雅女声 · 轻亮",
-                                            "VITS 本地高响应女声，适合小说旁白与女生对白",
+                                            "小雅女声 轻亮",
+                                            "本地高响应女声，适合小说旁白",
                                             isMale = false,
                                         )
                                     )
@@ -348,8 +348,8 @@ fun LocalTtsModelsScreen(
                                         MobeiLocalOnnxEngine.LocalSpeaker(
                                             if (hasFemale) 1 else 0,
                                             "zh_CN-chaowen",
-                                            "超文男声 · 朗润",
-                                            "VITS 本地高响应男声，适合男生对白与沉稳叙事",
+                                            "超文男声 朗润",
+                                            "本地高响应男声，适合男生对白",
                                             isMale = true,
                                         )
                                     )

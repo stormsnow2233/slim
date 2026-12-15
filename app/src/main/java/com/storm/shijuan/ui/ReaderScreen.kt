@@ -634,7 +634,7 @@ fun ReaderScreen(
                         altBooks.forEach { b ->
                             TextButton(onClick = { onSwitchBook(b) }) {
                                 Text(
-                                    "《${b.name}》· ${Sources.byId(b.sourceId)?.name ?: b.sourceId}",
+                                    "《${b.name}》 ${Sources.byId(b.sourceId)?.name ?: b.sourceId}",
                                     fontSize = 12.sp, maxLines = 1,
                                 )
                             }
@@ -1163,7 +1163,7 @@ fun ReaderScreen(
                                     Text(
                                         text = buildString {
                                             append(currentBook.author.ifBlank { currentBook.name })
-                                            append(" · 轻触切至全文歌词")
+                                            append("  轻触切至全文歌词")
                                         },
                                         color = theme.text.copy(alpha = 0.55f),
                                         fontSize = 12.sp,
@@ -1600,7 +1600,7 @@ fun ReaderScreen(
         ModalBottomSheet(onDismissRequest = { showToc = false }) {
             Column(Modifier.fillMaxHeight(0.85f)) {
                 Text(
-                    "目录 · ${currentChapters.size} 章",
+                    "目录 ${currentChapters.size} 章",
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
                 )

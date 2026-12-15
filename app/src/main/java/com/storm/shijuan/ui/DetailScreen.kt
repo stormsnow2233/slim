@@ -422,7 +422,7 @@ fun DetailScreen(
                         if (metaParts.isNotEmpty()) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                metaParts.joinToString(" · "),
+                                metaParts.joinToString("  "),
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -457,7 +457,7 @@ fun DetailScreen(
                                     when {
                                         startName.isNotBlank() -> {
                                             val pageStr = if (startPage > 0) " (第${startPage + 1}页)" else ""
-                                            "继续阅读 · ${startName.take(8)}$pageStr"
+                                            "继续阅读 ${startName.take(8)}$pageStr"
                                         }
                                         toc.isNotEmpty() -> "开始阅读"
                                         loading -> "加载中…"
@@ -1018,7 +1018,7 @@ private fun ExportSheet(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "${export.done} / ${export.total}  ·  ${export.current}",
+                        "${export.done} / ${export.total}  ${export.current}",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

@@ -321,19 +321,19 @@ class MobeiLocalOnnxEngine private constructor(
         const val DEFAULT_MALE_SID = 58   // Kokoro zm_009
 
         val CURATED_SPEAKERS = listOf(
-            LocalSpeaker(3, "zf_001", "清荷女声 · 001", "清晰自然、平衡耐听，适合小说旁白", isMale = false),
-            LocalSpeaker(14, "zf_021", "温婉女声 · 021", "温柔柔润，适合言情与女生对白", isMale = false),
-            LocalSpeaker(22, "zf_036", "明朗女声 · 036", "清脆有活力，适合轻小说与日常对话", isMale = false),
-            LocalSpeaker(37, "zf_070", "知性女声 · 070", "声线沉稳娓娓道来，适合长篇连听", isMale = false),
-            LocalSpeaker(58, "zm_009", "朗润男声 · 009", "清朗流畅，适合青年男主与现代/轻小说", isMale = true),
-            LocalSpeaker(60, "zm_011", "沉稳男声 · 011", "低沉稳健，适合玄幻、历史与悬疑叙事", isMale = true),
-            LocalSpeaker(77, "zm_050", "播音男声 · 050", "吐字饱满扎实，适合旁白与大场面", isMale = true),
-            LocalSpeaker(102, "zm_100", "磁性男声 · 100", "厚实有质感，适合深沉角色配音", isMale = true),
+            LocalSpeaker(3, "zf_001", "清荷女声 001", "清晰自然耐听，适合小说旁白", isMale = false),
+            LocalSpeaker(14, "zf_021", "温婉女声 021", "温柔柔润，适合言情女生对白", isMale = false),
+            LocalSpeaker(22, "zf_036", "明朗女声 036", "清脆有活力，适合轻小说对话", isMale = false),
+            LocalSpeaker(37, "zf_070", "知性女声 070", "声线沉稳自然，适合长篇连听", isMale = false),
+            LocalSpeaker(58, "zm_009", "朗润男声 009", "清朗流畅，适合青年男主声线", isMale = true),
+            LocalSpeaker(60, "zm_011", "沉稳男声 011", "低沉稳健，适合玄幻悬疑叙事", isMale = true),
+            LocalSpeaker(77, "zm_050", "播音男声 050", "吐字饱满扎实，适合旁白播音", isMale = true),
+            LocalSpeaker(102, "zm_100", "磁性男声 100", "厚实有质感，适合深沉角色", isMale = true),
         )
 
         val PIPER_DUAL_SPEAKERS = listOf(
-            LocalSpeaker(PIPER_FEMALE_SID, "zh_CN-xiao_ya", "小雅女声 · 轻亮", "VITS 本地高响应女声，适合小说旁白与女生对白", isMale = false),
-            LocalSpeaker(PIPER_MALE_SID, "zh_CN-chaowen", "超文男声 · 朗润", "VITS 本地高响应男声，适合男生对白与沉稳叙事", isMale = true),
+            LocalSpeaker(PIPER_FEMALE_SID, "zh_CN-xiao_ya", "小雅女声 轻亮", "本地高响应女声，适合小说旁白", isMale = false),
+            LocalSpeaker(PIPER_MALE_SID, "zh_CN-chaowen", "超文男声 朗润", "本地高响应男声，适合男生对白", isMale = true),
         )
 
         fun pickSpeakerForGender(narratorSid: Int, gender: String): Int =
@@ -445,10 +445,10 @@ class MobeiLocalOnnxEngine private constructor(
                 val speakers = when {
                     secondaryFile != null -> PIPER_DUAL_SPEAKERS
                     maleFile == primaryFile -> listOf(
-                        LocalSpeaker(0, "zh_CN-chaowen", "超文男声 · 朗润", "VITS 本地高响应男声，适合小说朗读", isMale = true)
+                        LocalSpeaker(0, "zh_CN-chaowen", "超文男声 朗润", "本地高响应男声，适合小说朗读", isMale = true)
                     )
                     else -> listOf(
-                        LocalSpeaker(0, "zh_CN-xiao_ya", "小雅女声 · 轻亮", "VITS 本地高响应女声，适合小说朗读", isMale = false)
+                        LocalSpeaker(0, "zh_CN-xiao_ya", "小雅女声 轻亮", "本地高响应女声，适合小说朗读", isMale = false)
                     )
                 }
 

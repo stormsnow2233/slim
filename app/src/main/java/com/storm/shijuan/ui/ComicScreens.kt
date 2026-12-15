@@ -353,7 +353,7 @@ fun ComicScreen(
                 Column(Modifier.padding(12.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "开发者 · 漫画源详情 (${hits.size}/${ComicRepo.sources.size})",
+                            "开发者 漫画源详情 (${hits.size}/${ComicRepo.sources.size})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
@@ -376,8 +376,8 @@ fun ComicScreen(
                             val h = hitMap[src.id]
                             val txt = when {
                                 h == null -> if (loading) "请求中…" else "未触发"
-                                h.ok -> "成功 · ${h.list.size}部 · ${h.ms}ms"
-                                else -> "失败 · ${h.ms}ms · ${h.error}"
+                                h.ok -> "成功 ${h.list.size}部 ${h.ms}ms"
+                                else -> "失败 ${h.ms}ms ${h.error}"
                             }
                             val col = when {
                                 h == null -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -679,7 +679,7 @@ private fun DownloadPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(14.dp))
-                OutlinedButton(onClick = onOpenCache) { Text("下载 · 看磁盘上存了什么", fontSize = 12.sp) }
+                OutlinedButton(onClick = onOpenCache) { Text("下载管理", fontSize = 12.sp) }
             }
         }
         return
@@ -695,7 +695,7 @@ private fun DownloadPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text("下载 · 占用 / 进度 / 删除", fontSize = 12.sp)
+                Text("下载管理 (占用 / 进度 / 删除)", fontSize = 12.sp)
             }
         }
         items(tasks, key = { it.key }) { t ->
@@ -714,11 +714,11 @@ private fun DownloadPanel(
                             Text(
                                 when (t.state) {
                                     STATE_RUNNING -> {
-                                        val spd = if (t.speedFormatted.isNotBlank()) " · ${t.speedFormatted}" else ""
+                                        val spd = if (t.speedFormatted.isNotBlank()) "  ${t.speedFormatted}" else ""
                                         "${t.currentChapter.ifBlank { "准备中…" }}$spd"
                                     }
                                     STATE_PAUSED -> "已暂停"
-                                    STATE_DONE -> "已缓存完 · ${t.pagesDone} 张"
+                                    STATE_DONE -> "已缓存完 ${t.pagesDone} 张"
                                     STATE_ERROR -> t.error.ifBlank { "出错了" }
                                     else -> "等待中"
                                 },
@@ -745,9 +745,9 @@ private fun DownloadPanel(
                     Spacer(Modifier.height(5.dp))
                     Row {
                         Text(
-                            "${t.doneChapters}/${t.total} 话 · ${t.pagesDone} 张" +
-                                (if (t.bytes > 0) " · ${fmtSize(t.bytes)}" else "") +
-                                (if (t.speedFormatted.isNotBlank()) " · ${t.speedFormatted}" else ""),
+                            "${t.doneChapters}/${t.total} 话  ${t.pagesDone} 张" +
+                                (if (t.bytes > 0) "  ${fmtSize(t.bytes)}" else "") +
+                                (if (t.speedFormatted.isNotBlank()) "  ${t.speedFormatted}" else ""),
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -806,7 +806,7 @@ fun ComicDetailScreen(
             if (local.isEmpty()) {
                 error = "离线模式：这本还没缓存过，联网后再试"
             } else {
-                offlineNote = "离线模式 · 用的是本地存下来的话数目录"
+                offlineNote = "离线模式，使用本地已存目录"
             }
             loading = false
             return@LaunchedEffect
@@ -909,7 +909,7 @@ fun ComicDetailScreen(
                                 full.author.ifBlank { null },
                                 full.status.ifBlank { null },
                                 if (chapters.isNotEmpty()) "共 ${chapters.size} 话" else null,
-                            ).joinToString(" · "),
+                            ).joinToString("  "),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -932,7 +932,7 @@ fun ComicDetailScreen(
                             Text(
                                 when {
                                     record != null && record.chapterName.isNotBlank() ->
-                                        "继续看 · ${record.chapterName.take(10)}"
+                                        "继续看 ${record.chapterName.take(10)}"
                                     chapters.isNotEmpty() -> "从第 1 话开始"
                                     loading -> "加载中…"
                                     else -> "暂无内容"
@@ -1752,11 +1752,11 @@ fun ComicReaderScreen(
                     Text(
                         buildString {
                             append(chapter?.name.orEmpty())
-                            append(" · ")
+                            append("  ")
                             append(index + 1)
                             append("/")
                             append(activeChapters.size)
-                            if (fromCache) append(" · 本地")
+                            if (fromCache) append(" 本地")
                         },
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1955,7 +1955,7 @@ fun ComicReaderScreen(
                                     Column(Modifier.padding(12.dp)) {
                                         Text(cand.sourceName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
                                         Text(
-                                            listOfNotNull(cand.name, cand.latest.ifBlank { null }).joinToString(" · "),
+                                            listOfNotNull(cand.name, cand.latest.ifBlank { null }).joinToString("  "),
                                             fontSize = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,

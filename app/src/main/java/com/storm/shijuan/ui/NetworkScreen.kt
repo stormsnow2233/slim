@@ -165,7 +165,7 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text("网络", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    "平时看书直连即可；漫画图片若加载慢可配置本地代理",
+                    "平时直连，慢时可配本地代理",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -189,7 +189,7 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                         Text("Cloudflare 优选 IP", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "自动测速并优选低延迟节点访问内置反代与 Cloudflare 站点，关闭则使用系统默认 DNS",
+                            "自动优选低延迟节点访问内置反代",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -231,8 +231,8 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                             }
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                if (cfg.usable && cfg.enabled) "已启用 · ${if (cfg.socks) "SOCKS5" else "HTTP"}://${cfg.host}:${cfg.port}"
-                                else "平时使用 Clash 或梯子时，可填入本地端口进行代理转发",
+                                if (cfg.usable && cfg.enabled) "已启用 ${if (cfg.socks) "SOCKS5" else "HTTP"}://${cfg.host}:${cfg.port}"
+                                else "填入 Clash 或本地代理端口",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

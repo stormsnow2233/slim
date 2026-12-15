@@ -28,12 +28,12 @@ data class ComicCacheEntry(
     fun summary(): String = when {
         !hasToc && total == 0 -> "没有目录信息，只能按已下到的图显示"
         total == 0 -> "没有图"
-        ok -> "完整 · $total 话都不缺"
+        ok -> "完整 $total 话都不缺"
         else -> buildList {
             if (missing.isNotEmpty()) add("缺 ${missing.size} 话")
             if (partial.isNotEmpty()) add("${partial.size} 话没下全")
             if (brokenPages > 0) add("$brokenPages 张坏图")
-        }.joinToString(" · ").ifBlank { "完整" }
+        }.joinToString("，").ifBlank { "完整" }
     }
 }
 
@@ -52,11 +52,11 @@ data class NovelCacheEntry(
     fun summary(): String = when {
         total == 0 && cached == 0 -> "没有缓存"
         cached == 0 -> "正文没存下来"
-        ok -> "完整 · $cached 章"
+        ok -> "完整 $cached 章"
         else -> buildList {
             if (missing.isNotEmpty()) add("缺 ${missing.size} 章")
             if (broken.isNotEmpty()) add("${broken.size} 章是空的")
-        }.joinToString(" · ")
+        }.joinToString("，")
     }
 }
 

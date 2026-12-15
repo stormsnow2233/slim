@@ -144,9 +144,9 @@ fun CustomSourceEditScreen(
             resultOk = got.ok
             result = if (got.ok) {
                 val first = got.books.take(3).joinToString("、") { it.name }
-                "搜到 ${got.count} 本 · ${got.ms}ms\n$first"
+                "搜到 ${got.count} 本 ${got.ms}ms\n$first"
             } else {
-                "没搜到 · ${got.error}"
+                "没搜到：${got.error}"
             }
         }
     }

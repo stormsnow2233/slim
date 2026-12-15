@@ -19,14 +19,14 @@ data class ThemeColorPreset(
 
 object ThemePresets {
     val list = listOf(
-        ThemeColorPreset("经典赭石", Color(0xFF9C4A2F), "国风书卷 · 沉稳内敛"),
-        ThemeColorPreset("澎湃蔚蓝", Color(0xFF3482FF), "科技极简 · 活力明快"),
-        ThemeColorPreset("竹青翠绿", Color(0xFF2E7D32), "自然舒缓 · 护眼温润"),
-        ThemeColorPreset("琥珀暖阳", Color(0xFFE65100), "热情温暖 · 晨曦明朗"),
-        ThemeColorPreset("紫罗兰晶", Color(0xFF673AB7), "优雅深邃 · 质感典雅"),
-        ThemeColorPreset("胭脂薄红", Color(0xFFD81B60), "明艳绮丽 · 活泼灵动"),
-        ThemeColorPreset("青碧松石", Color(0xFF00897B), "清澈通透 · 宁静平缓"),
-        ThemeColorPreset("玄墨冷灰", Color(0xFF455A64), "低调理性 · 高级灰度")
+        ThemeColorPreset("经典赭石", Color(0xFF9C4A2F), "国风书卷 沉稳内敛"),
+        ThemeColorPreset("澎湃蔚蓝", Color(0xFF3482FF), "科技极简 活力明快"),
+        ThemeColorPreset("竹青翠绿", Color(0xFF2E7D32), "自然舒缓 护眼温润"),
+        ThemeColorPreset("琥珀暖阳", Color(0xFFE65100), "热情温暖 晨曦明朗"),
+        ThemeColorPreset("紫罗兰晶", Color(0xFF673AB7), "优雅深邃 质感典雅"),
+        ThemeColorPreset("胭脂薄红", Color(0xFFD81B60), "明艳绮丽 活泼灵动"),
+        ThemeColorPreset("青碧松石", Color(0xFF00897B), "清澈通透 宁静平缓"),
+        ThemeColorPreset("玄墨冷灰", Color(0xFF455A64), "低调理性 高级灰度")
     )
 }
 

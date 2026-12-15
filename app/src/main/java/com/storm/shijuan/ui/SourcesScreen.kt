@@ -403,7 +403,7 @@ fun SourcesScreen(
                         Spacer(Modifier.width(14.dp))
                         Column {
                             Text("手动新建书源", style = MaterialTheme.typography.titleMedium)
-                            Text("从零自制单本书源，只填名称和网址即可智能识别", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("填名称和网址即可快速创建", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -427,7 +427,7 @@ fun SourcesScreen(
                         Spacer(Modifier.width(14.dp))
                         Column {
                             Text("本地 JSON 文件导入", style = MaterialTheme.typography.titleMedium)
-                            Text("从手机存储选取 .json 书源配置文件直接导入", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("选取手机里的 .json 书源导入", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -452,7 +452,7 @@ fun SourcesScreen(
                         Spacer(Modifier.width(14.dp))
                         Column {
                             Text("粘贴 JSON 文本导入", style = MaterialTheme.typography.titleMedium)
-                            Text("从剪贴板粘贴单本或批量书源 JSON 内容", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("从剪贴板粘贴书源 JSON", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -477,7 +477,7 @@ fun SourcesScreen(
                         Spacer(Modifier.width(14.dp))
                         Column {
                             Text("网络链接订阅导入", style = MaterialTheme.typography.titleMedium)
-                            Text("输入 http:// 或 https:// 网络书源地址在线拉取", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("输入在线书源 JSON 网址导入", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -502,7 +502,7 @@ fun SourcesScreen(
                             Spacer(Modifier.width(14.dp))
                             Column {
                                 Text("批量管理自定义书源", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-                                Text("多选并批量删除已导入的自定义书源（长按书源卡片亦可直接触发）", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("多选删除自定义源，支持长按卡片", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
