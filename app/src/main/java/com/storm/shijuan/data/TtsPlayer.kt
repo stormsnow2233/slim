@@ -100,6 +100,7 @@ object TtsPlayer {
     private var activeStore: Store? = null
     private var activeUtteranceId: String = ""
     private var speakGeneration: Long = 0L
+    private var consecutiveEmptyLocalSegments = 0
     private var onChapterFinished: (() -> Unit)? = null
     private var loadJob: Job? = null
     private var synthJob: Job? = null
@@ -216,6 +217,7 @@ object TtsPlayer {
         isBuffering = false
         isPlaying = false
         errorMsg = ""
+        consecutiveEmptyLocalSegments = 0
         this.bookTitle = bookTitle
         this.chapterTitle = chapterTitle
         speed = store.ttsSpeed()
@@ -435,8 +437,9 @@ object TtsPlayer {
             if (cached != null) {
                 isBuffering = false
                 if (cached.samples.isEmpty()) {
-                    advanceToNextSegment()
+                    handleEmptyLocalSegment(seg)
                 } else {
+                    consecutiveEmptyLocalSegments = 0
                     playPcm16(cached, gen)
                     prefetchLocalUpcoming(ctx, currentIndex + 1, gen)
                 }
@@ -479,14 +482,16 @@ object TtsPlayer {
                     }
                 }
             }
-            channel.close(res.exceptionOrNull())
+            val synthErr = res.exceptionOrNull()
+            channel.close(synthErr?.let { it as? CancellationException ?: CancellationException("synth failed: ${it.message}") })
             if (!isPlaying || gen != speakGeneration) return@launch
             isBuffering = false
 
             res.onSuccess {
                 if (allPieces.isEmpty()) {
-                    advanceToNextSegment()
+                    handleEmptyLocalSegment(seg)
                 } else {
+                    consecutiveEmptyLocalSegments = 0
                     val combined = if (allPieces.size == 1 && allGaps[0] == 0) {
                         allPieces[0]
                     } else {
@@ -507,10 +512,24 @@ object TtsPlayer {
                 }
             }.onFailure { err ->
                 if (err is CancellationException) return@onFailure
+                releaseAudioTrack()
                 DevLog.e("MobeiOnnx", "本地 ONNX 合成失败，回退系统语音: ${err.message}")
                 errorMsg = "本地推理异常，已切回系统语音"
                 speakWithSystemTts(seg)
             }
+        }
+    }
+
+    private fun handleEmptyLocalSegment(seg: TtsSegment) {
+        if (seg.text.any { it.isLetterOrDigit() }) {
+            consecutiveEmptyLocalSegments++
+        }
+        if (consecutiveEmptyLocalSegments >= 3) {
+            DevLog.e("MobeiOnnx", "连续 $consecutiveEmptyLocalSegments 句本地推理输出为空，回退系统语音")
+            errorMsg = "本地语音未能合成有效音频，已自动切回系统语音"
+            speakWithSystemTts(seg)
+        } else {
+            advanceToNextSegment()
         }
     }
 
@@ -550,11 +569,12 @@ object TtsPlayer {
         pcmPlayJob = scope.launch(Dispatchers.IO) {
             var track: AudioTrack? = null
             try {
-                val minBuf = AudioTrack.getMinBufferSize(
+                val rawMin = AudioTrack.getMinBufferSize(
                     sampleRate,
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                ).coerceAtLeast(sampleRate / 2)
+                )
+                val minBuf = MobeiLocalOnnxEngine.computePcm16MonoBufferBytes(sampleRate, rawMin)
                 val built = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -572,6 +592,11 @@ object TtsPlayer {
                     .setBufferSizeInBytes(minBuf)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
+
+                if (built.state != AudioTrack.STATE_INITIALIZED) {
+                    runCatching { built.release() }
+                    throw IllegalStateException("AudioTrack 未初始化 (state=${built.state}, buf=$minBuf, sr=$sampleRate)")
+                }
 
                 synchronized(localPcmLock) {
                     if (!isPlaying || gen != speakGeneration) {
@@ -595,13 +620,19 @@ object TtsPlayer {
                     if (gapBefore > 0) {
                         val silence = ShortArray(gapBefore)
                         val sw = built.write(silence, 0, silence.size, AudioTrack.WRITE_BLOCKING)
+                        if (sw < 0) {
+                            throw IllegalStateException("AudioTrack.write(gap) 失败 ($sw)")
+                        }
                         if (sw > 0) writtenFrames += sw
                     }
                     var offset = 0
                     while (offset < piece.size && isActive && isPlaying && gen == speakGeneration) {
                         val count = minOf(chunkSize, piece.size - offset)
                         val written = built.write(piece, offset, count, AudioTrack.WRITE_BLOCKING)
-                        if (written <= 0) {
+                        if (written < 0) {
+                            throw IllegalStateException("AudioTrack.write 失败 ($written)")
+                        }
+                        if (written == 0) {
                             aborted = true
                             break
                         }
@@ -638,7 +669,18 @@ object TtsPlayer {
                 DevLog.e("MobeiOnnx", "AudioTrack 播放异常: ${t.message}")
                 withContext(Dispatchers.Main.immediate) {
                     if (isPlaying && gen == speakGeneration) {
-                        advanceToNextSegment()
+                        isBuffering = false
+                        synthJob?.cancel()
+                        prefetchJob?.cancel()
+                        val failedSeg = segments.getOrNull(currentIndex)
+                        if (failedSeg != null) {
+                            errorMsg = "本地音频播放失败，已切回系统语音"
+                            speakWithSystemTts(failedSeg)
+                        } else {
+                            errorMsg = "本地音频播放异常：${t.message ?: "未知错误"}"
+                            isPlaying = false
+                            TtsMediaService.sync(appContext)
+                        }
                     }
                 }
             } finally {
@@ -807,6 +849,7 @@ object TtsPlayer {
 
     fun prevSegment() {
         if (segments.isEmpty()) return
+        consecutiveEmptyLocalSegments = 0
         currentIndex = (currentIndex - 1).coerceAtLeast(0)
         if (isPlaying) speakCurrent() else {
             currentGender = segments[currentIndex].gender
@@ -817,6 +860,7 @@ object TtsPlayer {
 
     fun nextSegment() {
         if (segments.isEmpty()) return
+        consecutiveEmptyLocalSegments = 0
         if (currentIndex + 1 < segments.size) {
             currentIndex++
             if (isPlaying) speakCurrent() else {
@@ -833,6 +877,7 @@ object TtsPlayer {
 
     fun seekTo(index: Int) {
         if (segments.isEmpty()) return
+        consecutiveEmptyLocalSegments = 0
         currentIndex = index.coerceIn(0, segments.lastIndex)
         if (!isPlaying) isPlaying = true
         speakCurrent()
@@ -964,6 +1009,7 @@ object TtsPlayer {
         segmentList = emptyList()
         currentIndex = 0
         totalCount = 0
+        consecutiveEmptyLocalSegments = 0
         currentText = ""
         bookTitle = ""
         chapterTitle = ""

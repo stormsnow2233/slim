@@ -476,4 +476,61 @@ class MobeiLocalOnnxEngineTest {
             }
         }
     }
+
+    @Test
+    fun computesAlignedPcm16AudioTrackBufferSizeAcrossAllSampleRates() {
+        val sampleRates = listOf(16000, 22050, 24000, 44100, 48000)
+        val hwMins = listOf(-2, -1, 0, 1792, 3584, 4095, 11025, 22051, 32768)
+        for (sr in sampleRates) {
+            for (hw in hwMins) {
+                val buf = MobeiLocalOnnxEngine.computePcm16MonoBufferBytes(sr, hw)
+                assertTrue("AudioTrack 缓冲区必须 > 0 (sr=$sr, hw=$hw -> $buf)", buf > 0)
+                assertTrue("AudioTrack 缓冲区必须按 PCM16 mono 帧大小(2B)及 4B 对齐 (sr=$sr, hw=$hw -> $buf)", buf % 4 == 0)
+                assertTrue("AudioTrack 缓冲区不能小于硬件最小缓冲 (sr=$sr, hw=$hw -> $buf)", hw <= 0 || buf >= hw)
+                assertTrue("AudioTrack 缓冲区至少保证 0.5 秒语音缓冲 (sr=$sr -> $buf)", buf >= sr)
+            }
+        }
+        // 重点回归验证：22050Hz 下旧逻辑 sampleRate/2 = 11025（奇数），会触发 IllegalArgumentException
+        assertEquals(22052, MobeiLocalOnnxEngine.computePcm16MonoBufferBytes(22050, 3584))
+        assertEquals(24000, MobeiLocalOnnxEngine.computePcm16MonoBufferBytes(24000, 4096))
+    }
+
+    @Test
+    fun streamsRealSuxinAudioWithFreshDownloadedG2pwLexiconLayout() {
+        val suxinProbeDir = File("/tmp/tts_probe/suxin")
+        assumeTrue(
+            "需要 /tmp/tts_probe/suxin 中的 Suxin 模型与 lexicon.txt",
+            File(suxinProbeDir, "zh_en-suxin-light.int8-excldec.onnx").exists() &&
+                File(suxinProbeDir, "zh_en-suxin-light.int8-excldec.onnx.json").exists() &&
+                File(suxinProbeDir, "lexicon.txt").exists()
+        )
+        val workDir = java.nio.file.Files.createTempDirectory("suxin_fresh_layout").toFile()
+        try {
+            File(suxinProbeDir, "zh_en-suxin-light.int8-excldec.onnx").copyTo(File(workDir, "zh_en-suxin-light.int8-excldec.onnx"))
+            File(suxinProbeDir, "zh_en-suxin-light.int8-excldec.onnx.json").copyTo(File(workDir, "zh_en-suxin-light.int8-excldec.onnx.json"))
+            File(suxinProbeDir, "lexicon.txt").copyTo(File(workDir, "lexicon.txt"))
+
+            MobeiLocalOnnxEngine.open(workDir, threads = 2).use { eng ->
+                assertEquals(22050, eng.sampleRate)
+                assertTrue(File(workDir, "tokens.txt").exists())
+                val lines = listOf(
+                    "为了守护住我的尊严，我必须展现出我的从容。",
+                    "「话、话说回来，你想好之后去哪儿了吗？」",
+                    "「呃……先去看一看衣服吧。」",
+                    "第12章 08:05，室外温度38.5℃！",
+                )
+                for (line in lines) {
+                    val chunks = ArrayList<ShortArray>()
+                    kotlinx.coroutines.runBlocking {
+                        eng.synthesizePcm16Streaming(line, sid = eng.defaultFemaleSid()) { piece, _ ->
+                            chunks.add(piece)
+                        }
+                    }
+                    assertTrue("文本应产出非空音频流: $line", chunks.isNotEmpty() && chunks.sumOf { it.size } > 2000)
+                }
+            }
+        } finally {
+            workDir.deleteRecursively()
+        }
+    }
 }

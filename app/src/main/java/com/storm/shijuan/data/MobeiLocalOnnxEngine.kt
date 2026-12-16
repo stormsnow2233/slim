@@ -705,5 +705,13 @@ class MobeiLocalOnnxEngine private constructor(
             out.write(pcmBuf.array())
             return out.toByteArray()
         }
+
+        fun computePcm16MonoBufferBytes(sampleRate: Int, hwMinBytes: Int): Int {
+            val safeRate = sampleRate.coerceAtLeast(8000)
+            // 16-bit mono PCM 每帧 2 字节，至少保证 0.5 秒缓冲（= safeRate 字节），并严格按 4 字节边界向上对齐，避免 22050/2=11025 奇数引发 Invalid audio buffer size
+            val minHalfSecBytes = safeRate
+            val base = if (hwMinBytes > 0) maxOf(hwMinBytes, minHalfSecBytes) else minHalfSecBytes
+            return (base + 3) and 3.inv()
+        }
     }
 }
