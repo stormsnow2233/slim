@@ -249,12 +249,17 @@ object NeuralTtsEngine {
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
             .replace("'", "&apos;")
+        val withStammerPauses = STAMMER_PAUSE_REGEX.replace(escaped) { m ->
+            "${m.groupValues[1]}<break time='220ms'/>"
+        }
         return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-CN'>" +
             "<voice name='$voiceName'>" +
-            "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$escaped</prosody>" +
+            "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$withStammerPauses</prosody>" +
             "</voice>" +
             "</speak>"
     }
+
+    private val STAMMER_PAUSE_REGEX = Regex("""([\u4E00-\u9FFF]{1,2})[、,，]+(?=\1)""")
 
     internal fun generateSecMsGec(nowMillis: Long = System.currentTimeMillis()): String {
         val unixSec = nowMillis / 1000L

@@ -155,6 +155,29 @@ class MobeiLocalOnnxEngineTest {
                     val rtf = t.inferenceMs / (t.durationSec * 1000f)
                     println("[MobeiPiperBenchmark] fp32(t=2) open=${openFpMs}ms, dur=${"%.2f".format(t.durationSec)}s, infer=${t.inferenceMs}ms, RTF=${"%.3f".format(rtf)}")
                     assertTrue("FP32 Piper RTF 应远小于实时阈值 0.5，实测: $rtf", rtf < 0.50f)
+
+                    fun longestQuietMs(pcm: ShortArray, sr: Int, fromSec: Float, toSec: Float): Int {
+                        val s0 = (fromSec * sr).toInt().coerceIn(0, pcm.size)
+                        val s1 = (toSec * sr).toInt().coerceIn(s0, pcm.size)
+                        var cur = 0
+                        var best = 0
+                        for (i in s0 until s1) {
+                            if (kotlin.math.abs(pcm[i].toInt()) < 350) {
+                                cur++
+                                if (cur > best) best = cur
+                            } else {
+                                cur = 0
+                            }
+                        }
+                        return (best * 1000f / sr).toInt()
+                    }
+                    val pStammer = fp32Engine.synthesizePcm16("才、才没这回事！？", sid = 0, speed = 1.0f)
+                    val pStammerFast = fp32Engine.synthesizePcm16("才、才没这回事！？", sid = 0, speed = 1.25f)
+                    val gapNormal = longestQuietMs(pStammer.samples, pStammer.sampleRate, 0.08f, 1.0f)
+                    val gapFast = longestQuietMs(pStammerFast.samples, pStammerFast.sampleRate, 0.08f, 0.9f)
+                    println("[PauseTest] stammer(1.0x): dur=${"%.2f".format(pStammer.durationSec)}s, quietGap=${gapNormal}ms | stammer(1.25x): dur=${"%.2f".format(pStammerFast.durationSec)}s, quietGap=${gapFast}ms")
+                    assertTrue("才、才停顿间隙应稳定加长 (>=200ms)，实测: ${gapNormal}ms", gapNormal >= 200)
+                    assertTrue("1.25x 倍速下 才、才仍应保留清晰停顿 (>=160ms)，实测: ${gapFast}ms", gapFast >= 160)
                 }
             }
         } finally {
@@ -192,5 +215,21 @@ class MobeiLocalOnnxEngineTest {
         } finally {
             targetDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun splitsStammerPhrasesWithoutAffectingNormalLists() {
+        assertEquals(
+            listOf("才,", "才没这回事！？"),
+            MobeiLocalOnnxEngine.splitStammerPieces("才、才没这回事！？")
+        )
+        assertEquals(
+            listOf("他停了一下，话,", "话说回来。"),
+            MobeiLocalOnnxEngine.splitStammerPieces("他停了一下，话、话说回来。")
+        )
+        assertEquals(
+            listOf("苹果、香蕉、橘子"),
+            MobeiLocalOnnxEngine.splitStammerPieces("苹果、香蕉、橘子")
+        )
     }
 }

@@ -51,4 +51,36 @@ class NeuralTtsEngineTest {
         // 第1句男声 -> 第2句两段女声 -> 第3句男声 -> 第4句两段女声 -> 第5句两段男声
         assertEquals(listOf("M", "F", "F", "M", "F", "F", "M", "M"), dialogueGenders)
     }
+
+    @Test
+    fun splitsAlternatingDialoguesAcrossSplitNarrationParagraphs() {
+        val paras = listOf(
+            "但要是让她知道我慌了，她肯定会拿我开涮的。",
+            "为了守护住我的尊严，我必须展现出我的从容。",
+            "「话、话说回来，你想好之后去哪儿了吗？」",
+            "「呃……先去看一看衣服吧」",
+            "「原来你什么都没想啊」",
+            "「才、才没这回事！？今天要全听我的！」",
+            "「好好好……还请手下留情」",
+            "就这样，我们逛起了街。",
+        )
+        val segs = TtsRoleSplitter.splitByRules(paras)
+        assertEquals(
+            listOf("N", "N", "M", "F", "F", "M", "F", "F", "M", "M", "N"),
+            segs.map { it.gender }
+        )
+    }
+
+    @Test
+    fun buildSsmlInsertsStammerBreakForDunhaoRepetition() {
+        val ssml = NeuralTtsEngine.buildSsml(
+            text = "话、话说回来，才、才没这回事！？苹果、香蕉不算。",
+            voiceName = "zh-CN-XiaoxiaoNeural",
+            rateStr = "+0%",
+            pitchStr = "+0Hz",
+        )
+        assertTrue(ssml.contains("话<break time='220ms'/>话说回来"))
+        assertTrue(ssml.contains("才<break time='220ms'/>才没这回事！？"))
+        assertTrue(ssml.contains("苹果、香蕉不算。"))
+    }
 }

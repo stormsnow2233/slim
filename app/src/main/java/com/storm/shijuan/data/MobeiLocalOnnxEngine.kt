@@ -119,37 +119,47 @@ class MobeiLocalOnnxEngine private constructor(
         } else {
             420
         }
-        val chunks = lexicon.tokenizeToChunks(text, maxInnerTokens = maxTokens)
-        if (chunks.isEmpty()) {
-            return PcmResult(ShortArray(0), sampleRate, 0L)
-        }
-
-        val gapSamples = (sampleRate * 0.055f).toInt() // 句块间 55ms 自然呼吸停顿
-        val pcmPieces = ArrayList<ShortArray>(chunks.size)
+        val stammerPieces = splitStammerPieces(text)
+        val normalGapSamples = (sampleRate * 0.055f).toInt() // 句块间 55ms 自然呼吸停顿
+        val stammerGapSamples = (sampleRate * (0.180f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt()
+        val pcmPieces = ArrayList<ShortArray>(stammerPieces.size)
+        val gapsBefore = ArrayList<Int>(stammerPieces.size)
         var totalSamples = 0
+        var pendingStammerGap = false
 
-        for ((idx, chunk) in chunks.withIndex()) {
-            val rawFloat = when (architecture) {
-                ModelArchitecture.KOKORO -> runKokoroChunk(
-                    tokens = chunk,
-                    sid = sid.coerceIn(0, (kokoroSpeakerCount - 1).coerceAtLeast(0)),
-                    speed = safeSpeed,
-                )
-                ModelArchitecture.PIPER_VITS -> runPiperChunk(
-                    tokens = chunk,
-                    logicalSid = sid,
-                    speed = safeSpeed,
-                )
-            }
-            if (rawFloat.isNotEmpty()) {
-                val processed = postProcessToPcm16(rawFloat, sampleRate)
-                if (processed.isNotEmpty()) {
-                    if (pcmPieces.isNotEmpty() && idx > 0) {
-                        totalSamples += gapSamples
-                    }
-                    pcmPieces.add(processed)
-                    totalSamples += processed.size
+        for ((pIdx, pieceText) in stammerPieces.withIndex()) {
+            val chunks = lexicon.tokenizeToChunks(pieceText, maxInnerTokens = maxTokens)
+            for (chunk in chunks) {
+                val rawFloat = when (architecture) {
+                    ModelArchitecture.KOKORO -> runKokoroChunk(
+                        tokens = chunk,
+                        sid = sid.coerceIn(0, (kokoroSpeakerCount - 1).coerceAtLeast(0)),
+                        speed = safeSpeed,
+                    )
+                    ModelArchitecture.PIPER_VITS -> runPiperChunk(
+                        tokens = chunk,
+                        logicalSid = sid,
+                        speed = safeSpeed,
+                    )
                 }
+                if (rawFloat.isNotEmpty()) {
+                    val processed = postProcessToPcm16(rawFloat, sampleRate)
+                    if (processed.isNotEmpty()) {
+                        val gap = when {
+                            pcmPieces.isEmpty() -> 0
+                            pendingStammerGap -> stammerGapSamples
+                            else -> normalGapSamples
+                        }
+                        pendingStammerGap = false
+                        totalSamples += gap
+                        gapsBefore.add(gap)
+                        pcmPieces.add(processed)
+                        totalSamples += processed.size
+                    }
+                }
+            }
+            if (pIdx < stammerPieces.lastIndex && pcmPieces.isNotEmpty()) {
+                pendingStammerGap = true
             }
         }
 
@@ -159,8 +169,9 @@ class MobeiLocalOnnxEngine private constructor(
 
         val combined = ShortArray(totalSamples)
         var offset = 0
-        for ((idx, piece) in pcmPieces.withIndex()) {
-            if (idx > 0) offset += gapSamples
+        for (i in pcmPieces.indices) {
+            offset += gapsBefore[i]
+            val piece = pcmPieces[i]
             System.arraycopy(piece, 0, combined, offset, piece.size)
             offset += piece.size
         }
@@ -319,6 +330,25 @@ class MobeiLocalOnnxEngine private constructor(
         const val DEFAULT_FEMALE_SID = 3  // Kokoro zf_001
         const val DEFAULT_FEMALE_DIALOG_SID = 14 // Kokoro zf_021
         const val DEFAULT_MALE_SID = 58   // Kokoro zm_009
+
+        private val STAMMER_SPLIT_REGEX = Regex("""([\u4E00-\u9FFF]{1,2})[、,，]+(?=\1)""")
+
+        internal fun splitStammerPieces(text: String): List<String> {
+            val matches = STAMMER_SPLIT_REGEX.findAll(text).toList()
+            if (matches.isEmpty()) return listOf(text)
+            val out = ArrayList<String>(matches.size + 1)
+            var cursor = 0
+            for (m in matches) {
+                val headWithComma = text.substring(cursor, m.range.first) + m.groupValues[1] + ","
+                if (headWithComma.any { MobeiTextNormalizer.isCjk(it) || it.isLetterOrDigit() }) {
+                    out.add(headWithComma)
+                }
+                cursor = m.range.last + 1
+            }
+            val tail = text.substring(cursor)
+            if (tail.isNotBlank()) out.add(tail)
+            return out.ifEmpty { listOf(text) }
+        }
 
         val CURATED_SPEAKERS = listOf(
             LocalSpeaker(3, "zf_001", "清荷女声 001", "清晰自然耐听，适合小说旁白", isMale = false),
