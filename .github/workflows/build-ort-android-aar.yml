@@ -150,9 +150,14 @@ jobs:
       - name: Collect AAR and generate size report
         run: |
           mkdir -p dist
+          find "${RUNNER_TEMP}/ort_build/aar_out" -maxdepth 7 || true
           AAR_DIR="${RUNNER_TEMP}/ort_build/aar_out/${BUILD_CFG}/com/microsoft/onnxruntime/onnxruntime-android/${ORT_VER}"
           AAR_FILE="${AAR_DIR}/onnxruntime-android-${ORT_VER}.aar"
-          cp "${AAR_FILE}" dist/
+          if [ ! -f "${AAR_FILE}" ]; then
+            AAR_FILE="$(find "${RUNNER_TEMP}/ort_build/aar_out" -name "onnxruntime-android-*.aar" | head -n 1)"
+            AAR_DIR="$(dirname "${AAR_FILE}")"
+          fi
+          cp "${AAR_FILE}" "dist/onnxruntime-android-${ORT_VER}.aar"
           cp "${AAR_DIR}/onnxruntime-android-${ORT_VER}-sources.jar" dist/ || true
           cp "${AAR_DIR}/onnxruntime-android-${ORT_VER}.pom" dist/ || true
           cp "${RUNNER_TEMP}/ops.config" dist/tts-relaxed-ops.config
