@@ -384,18 +384,24 @@ class MobeiLocalOnnxEngineTest {
         val dir = java.nio.file.Files.createTempDirectory("mobei_suxin_pad").toFile()
         try {
             val tokensFile = File(dir, "tokens.txt").apply {
-                writeText("^ 1\n$ 2\n_ 0\n, 72\n. 69\nn 10\ni 66\nh 14\nao 67\n")
+                writeText("^ 1\n$ 2\n_ 0\n, 72\n. 69\n1 64\n2 65\n3 66\n4 67\n5 68\nn 10\ni 39\nh 14\nao 32\nd 8\ny 25\nb 4\nu 49\nk 13\nan 34\n")
             }
             val lexFile = File(dir, "lexicon.txt").apply {
-                writeText("你 n i\n好 h ao\n")
+                writeText("你 n i 3 _\n好 h ao 3 _\n第 d i 4 _\n一 y i 4 _\n不 b u 4 _\n看 k an 4 _\n")
             }
             val lex = MobeiLexicon.load(tokensFile, lexFile, isPiper = true, groupPadZero = true)
             val chunks = lex.tokenizeToChunks("你好")
             assertEquals(1, chunks.size)
             assertTrue(
-                "Suxin 分组补零应在声调后插 0: ${chunks[0].toList()}",
-                chunks[0].contentEquals(longArrayOf(1L, 10L, 66L, 0L, 14L, 67L, 0L, 2L))
+                "Suxin 分组补零应在声调后单次插 0 而不重复 0,0: ${chunks[0].toList()}",
+                chunks[0].contentEquals(longArrayOf(1L, 10L, 39L, 66L, 0L, 14L, 32L, 66L, 0L, 2L))
             )
+            // 第一 -> dì yī (64)，不看 -> bú kàn (65)
+            val sandhiChunks = lex.tokenizeToChunks("第一不看")
+            assertEquals(1, sandhiChunks.size)
+            val sList = sandhiChunks[0].toList()
+            assertTrue("第一应读阴平 64: $sList", sList.contains(64L))
+            assertTrue("不看应触发上声变调 65: $sList", sList.contains(65L))
         } finally {
             dir.deleteRecursively()
         }

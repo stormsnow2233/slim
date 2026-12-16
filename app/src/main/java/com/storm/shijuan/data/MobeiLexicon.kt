@@ -82,6 +82,9 @@ class MobeiLexicon private constructor(
         ids.add(bosId)
 
         fun appendId(tid: Long) {
+            if (tid == 0L && groupPadZero && ids.lastOrNull() == 0L) {
+                return
+            }
             ids.add(tid)
             if (groupPadZero && tid in 64L..72L) {
                 ids.add(0L)
@@ -94,8 +97,16 @@ class MobeiLexicon private constructor(
             }
         }
 
-        var i = 0
         val n = words.size
+        fun peekNextToneId(startIdx: Int): Int? {
+            if (startIdx >= n) return null
+            val nw = words[startIdx]
+            if (nw == " " || isPunctuation(nw)) return null
+            val entry = lexicon[nw.lowercase()] ?: return null
+            return entry.firstOrNull { it in 64..68 }
+        }
+
+        var i = 0
         val spaceId = tokenStr2Id[" "]
         while (i < n) {
             val w = words[i]
@@ -138,7 +149,29 @@ class MobeiLexicon private constructor(
                 if (!valid) continue
                 val found = lexicon[sb.toString()]
                 if (found != null) {
-                    for (tid in found) appendId(tid.toLong())
+                    if (isPiper && len == 1 && (w == "一" || w == "不")) {
+                        val prevCh = words.getOrNull(i - 1)?.singleOrNull()
+                        val nextTone = peekNextToneId(i + 1)
+                        val overrideTone = when {
+                            w == "不" && nextTone == 67 -> 65 // bú + 4声
+                            w == "一" && prevCh != null && prevCh in "第初十零一二三四五六七八九" -> 64 // 序数/基数读 yī
+                            w == "一" && nextTone == 67 -> 65 // yí + 4声
+                            w == "一" && nextTone != null && nextTone in 64..66 -> 67 // yì + 1/2/3声
+                            w == "一" && nextTone == null -> 64 // 孤立/句末读 yī
+                            else -> null
+                        }
+                        var replaced = false
+                        for (tid in found) {
+                            if (!replaced && overrideTone != null && tid in 64..68) {
+                                appendId(overrideTone.toLong())
+                                replaced = true
+                            } else {
+                                appendId(tid.toLong())
+                            }
+                        }
+                    } else {
+                        for (tid in found) appendId(tid.toLong())
+                    }
                     i += len
                     matched = true
                     break
