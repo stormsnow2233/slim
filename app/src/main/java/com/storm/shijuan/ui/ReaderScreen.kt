@@ -1299,20 +1299,14 @@ fun ReaderScreen(
                                             val next = speakers[(idx + 1) % speakers.size]
                                             TtsPlayer.setLocalSpeakerSid(next.sid, store)
                                         } else {
-                                            TtsPlayer.setEngineMode("neural", store)
+                                            TtsPlayer.setEngineMode("system", store)
                                         }
-                                    }
-                                    "neural" -> {
-                                        val entries = NeuralTtsEngine.NeuralVoice.entries
-                                        val idx = entries.indexOfFirst { it.id == TtsPlayer.voiceId }
-                                        val next = entries[(idx + 1) % entries.size]
-                                        TtsPlayer.setNarratorVoice(next.id, store)
                                     }
                                     else -> {
                                         if (MobeiModelManager.isModelReady(readerCtx)) {
                                             TtsPlayer.setEngineMode("local_onnx", store)
                                         } else {
-                                            TtsPlayer.setEngineMode("neural", store)
+                                            Toast.makeText(readerCtx, "请先在「设置 - 转文字引擎」下载本地语音包", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }

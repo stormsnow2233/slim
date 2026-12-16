@@ -9,7 +9,6 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
-import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -38,7 +37,7 @@ import java.util.UUID
 
 /**
  * 听书播放器：
- * - 支持三种引擎：`neural`（默认在线情感语音）、`local_onnx`（漠北自研纯本地 ONNX 离线推理 + AudioTrack 零间隙播报）、`system`（手机系统 TTS）
+ * - 支持两种离线引擎：`local_onnx`（漠北自研纯本地 ONNX 离线推理 + AudioTrack 零间隙播报）、`system`（手机系统 TTS）
  * - 本地 ONNX 引擎内置后台预推演（lookahead）缓存与单核互斥锁，避免并发抢占 CPU
  * - 接入系统级 AudioFocus、耳机拔出暂停与 MediaSession 锁屏/通知栏控制
  * - 支持语速调节、音色切换、上/下一句、定时关闭与读完自动切章
@@ -75,9 +74,7 @@ object TtsPlayer {
         private set
     var autoNextChapter by mutableStateOf(true)
         private set
-    var engineMode by mutableStateOf("neural")
-        private set
-    var voiceId by mutableStateOf(NeuralTtsEngine.NeuralVoice.XIAOXIAO.id)
+    var engineMode by mutableStateOf("system")
         private set
     var localSpeakerSid by mutableIntStateOf(-1)
         private set
@@ -90,7 +87,6 @@ object TtsPlayer {
     private var appContext: Context? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var mediaPlayer: MediaPlayer? = null
     @Volatile
     private var audioTrack: AudioTrack? = null
     private var pcmPlayJob: Job? = null
@@ -106,7 +102,7 @@ object TtsPlayer {
     private var speakGeneration: Long = 0L
     private var onChapterFinished: (() -> Unit)? = null
     private var loadJob: Job? = null
-    private var neuralJob: Job? = null
+    private var synthJob: Job? = null
     private var prefetchJob: Job? = null
     private var sleepJob: Job? = null
     private var watchdogRunnable: Runnable? = null
@@ -224,7 +220,6 @@ object TtsPlayer {
         this.chapterTitle = chapterTitle
         speed = store.ttsSpeed()
         engineMode = store.ttsEngineMode()
-        voiceId = store.ttsVoiceId()
         localSpeakerSid = store.ttsLocalSpeakerSid()
         activeChapterKey = chapterKey
         activeStore = store
@@ -243,8 +238,8 @@ object TtsPlayer {
             segmentList = split
             totalCount = split.size
             currentIndex = store.loadTtsProgress(chapterKey).coerceIn(0, split.lastIndex)
-            DevLog.d("TTS", "startChapter key=$chapterKey mode=$engineMode voice=$voiceId localSid=$localSpeakerSid segments=${split.size} resumeIndex=$currentIndex")
-            if (engineMode == "neural" || engineMode == "local_onnx") {
+            DevLog.d("TTS", "startChapter key=$chapterKey mode=$engineMode localSid=$localSpeakerSid segments=${split.size} resumeIndex=$currentIndex")
+            if (engineMode == "local_onnx") {
                 isLoading = false
                 isPlaying = true
                 speakCurrent()
@@ -264,19 +259,11 @@ object TtsPlayer {
     }
 
     fun setEngineMode(mode: String, store: Store) {
-        if (engineMode == mode) return
-        engineMode = mode
-        store.setTtsEngineMode(mode)
+        val normalized = if (mode == "local_onnx") "local_onnx" else "system"
+        if (engineMode == normalized) return
+        engineMode = normalized
+        store.setTtsEngineMode(normalized)
         if (isPlaying && segments.isNotEmpty()) {
-            speakCurrent()
-        }
-    }
-
-    fun setNarratorVoice(id: String, store: Store) {
-        if (voiceId == id) return
-        voiceId = id
-        store.setTtsVoiceId(id)
-        if (isPlaying && segments.isNotEmpty() && engineMode == "neural") {
             speakCurrent()
         }
     }
@@ -411,25 +398,16 @@ object TtsPlayer {
         requestSystemAudioFocus()
         TtsMediaService.sync(appContext)
         val gen = ++speakGeneration
-        neuralJob?.cancel()
+        synthJob?.cancel()
         prefetchJob?.cancel()
-        releaseMediaPlayer()
+        releaseAudioTrack()
         runCatching { tts?.stop() }
 
-        when (engineMode) {
-            "local_onnx" -> {
-                val ctx = appContext
-                if (ctx != null) {
-                    speakWithLocalOnnx(ctx, seg, gen)
-                    return
-                }
-            }
-            "neural" -> {
-                val ctx = appContext
-                if (ctx != null) {
-                    speakWithNeural(ctx, seg, gen)
-                    return
-                }
+        if (engineMode == "local_onnx") {
+            val ctx = appContext
+            if (ctx != null) {
+                speakWithLocalOnnx(ctx, seg, gen)
+                return
             }
         }
         speakWithSystemTts(seg)
@@ -437,7 +415,7 @@ object TtsPlayer {
 
     private fun speakWithLocalOnnx(ctx: Context, seg: TtsSegment, gen: Long) {
         isBuffering = true
-        neuralJob = scope.launch {
+        synthJob = scope.launch {
             val engine = withContext(Dispatchers.IO) {
                 MobeiModelManager.getOrLoadEngine(ctx)
             }
@@ -568,7 +546,7 @@ object TtsPlayer {
         sampleRate: Int,
         gen: Long,
     ) {
-        releaseMediaPlayer()
+        releaseAudioTrack()
         pcmPlayJob = scope.launch(Dispatchers.IO) {
             var track: AudioTrack? = null
             try {
@@ -696,89 +674,6 @@ object TtsPlayer {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    private fun speakWithNeural(ctx: Context, seg: TtsSegment, gen: Long) {
-        isBuffering = true
-        neuralJob = scope.launch {
-            val fileRes = runCatching {
-                NeuralTtsEngine.synthesizeToFile(
-                    context = ctx,
-                    text = seg.text,
-                    gender = seg.gender,
-                    narratorVoiceId = voiceId,
-                    speed = speed,
-                )
-            }
-            if (!isPlaying || gen != speakGeneration) return@launch
-            isBuffering = false
-
-            fileRes.onSuccess { audioFile ->
-                playMp3File(audioFile, gen)
-                prefetchUpcoming(ctx, currentIndex + 1, gen)
-            }.onFailure { err ->
-                DevLog.e("TTS", "神经语音合成失败，自动切换本地系统语音: ${err.message}")
-                speakWithSystemTts(seg)
-            }
-        }
-    }
-
-    private fun playMp3File(file: java.io.File, gen: Long) {
-        releaseMediaPlayer()
-        val mp = MediaPlayer()
-        mediaPlayer = mp
-        runCatching {
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            mp.setDataSource(file.absolutePath)
-            mp.setOnPreparedListener { player ->
-                if (isPlaying && gen == speakGeneration) {
-                    player.start()
-                }
-            }
-            mp.setOnCompletionListener {
-                if (isPlaying && gen == speakGeneration) {
-                    advanceToNextSegment()
-                }
-            }
-            mp.setOnErrorListener { _, what, extra ->
-                DevLog.e("TTS", "MediaPlayer 播放错误 what=$what extra=$extra")
-                if (isPlaying && gen == speakGeneration) {
-                    advanceToNextSegment()
-                }
-                true
-            }
-            mp.prepareAsync()
-        }.onFailure {
-            releaseMediaPlayer()
-            if (isPlaying && gen == speakGeneration) {
-                advanceToNextSegment()
-            }
-        }
-    }
-
-    private fun prefetchUpcoming(ctx: Context, startIdx: Int, gen: Long) {
-        prefetchJob?.cancel()
-        prefetchJob = scope.launch(Dispatchers.IO) {
-            for (offset in 0..1) {
-                val idx = startIdx + offset
-                if (!isPlaying || gen != speakGeneration) break
-                val nextSeg = segments.getOrNull(idx) ?: break
-                runCatching {
-                    NeuralTtsEngine.synthesizeToFile(
-                        context = ctx,
-                        text = nextSeg.text,
-                        gender = nextSeg.gender,
-                        narratorVoiceId = voiceId,
-                        speed = speed,
-                    )
                 }
             }
         }
@@ -991,11 +886,10 @@ object TtsPlayer {
                 }
             }
         }
-        "neural" -> NeuralTtsEngine.NeuralVoice.fromId(voiceId).displayName
         else -> "系统语音"
     }
 
-    private fun releaseMediaPlayer() {
+    private fun releaseAudioTrack() {
         pcmPlayJob?.cancel()
         pcmPlayJob = null
         val at = synchronized(localPcmLock) {
@@ -1008,22 +902,14 @@ object TtsPlayer {
             runCatching { at.flush() }
             runCatching { at.release() }
         }
-        val mp = mediaPlayer
-        mediaPlayer = null
-        if (mp != null) {
-            runCatching {
-                if (mp.isPlaying) mp.stop()
-            }
-            runCatching { mp.release() }
-        }
     }
 
     private fun stopSpeakingOnly() {
         speakGeneration++
-        neuralJob?.cancel()
+        synthJob?.cancel()
         prefetchJob?.cancel()
         isBuffering = false
-        releaseMediaPlayer()
+        releaseAudioTrack()
         activeUtteranceId = ""
         utteranceStarted = false
         watchdogRunnable?.let { mainHandler.removeCallbacks(it) }

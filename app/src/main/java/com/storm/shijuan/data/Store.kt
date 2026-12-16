@@ -280,6 +280,10 @@ class Store(val context: Context) {
             }
             // 不删除旧版 p_*/s_* 键：升级时可能还有未出现在当前书架/记录中的旧书，
             // 保留它们可避免版本迁移误删阅读历史；新键会优先读取，旧键仅作兼容回退。
+            runCatching { java.io.File(context.cacheDir, "tts_cache").deleteRecursively() }
+            if (sp.contains("tts_voice_id")) {
+                sp.edit().remove("tts_voice_id").apply()
+            }
         }
     }
 
@@ -1117,14 +1121,17 @@ class Store(val context: Context) {
         sp.edit().putFloat("tts_speed", speed.coerceIn(0.5f, 2.5f)).apply()
     }
 
-    fun ttsEngineMode(): String = sp.getString("tts_engine_mode", "neural") ?: "neural"
-    fun setTtsEngineMode(mode: String) {
-        sp.edit().putString("tts_engine_mode", mode).apply()
+    fun ttsEngineMode(): String {
+        val saved = sp.getString("tts_engine_mode", null)
+        return when (saved) {
+            "local_onnx", "system" -> saved
+            else -> if (MobeiModelManager.isModelReady(context)) "local_onnx" else "system"
+        }
     }
 
-    fun ttsVoiceId(): String = sp.getString("tts_voice_id", "zh-CN-XiaoxiaoNeural") ?: "zh-CN-XiaoxiaoNeural"
-    fun setTtsVoiceId(voiceId: String) {
-        sp.edit().putString("tts_voice_id", voiceId).apply()
+    fun setTtsEngineMode(mode: String) {
+        val normalized = if (mode == "local_onnx") "local_onnx" else "system"
+        sp.edit().putString("tts_engine_mode", normalized).apply()
     }
 
     fun ttsLocalSpeakerSid(): Int = sp.getInt("tts_local_speaker_sid", -1)

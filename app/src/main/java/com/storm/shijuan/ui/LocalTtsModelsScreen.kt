@@ -394,16 +394,16 @@ fun LocalTtsModelsScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("删除本地语音模型？", fontWeight = FontWeight.Bold) },
-            text = { Text("将移除已下载的离线 ONNX 模型文件（约 ${MobeiModelManager.installedSizeMb(ctx)} MB），若正在使用本地模式将自动切回漠北云端引擎。") },
+            text = { Text("将移除已下载的离线 ONNX 模型文件（约 ${MobeiModelManager.installedSizeMb(ctx)} MB），若正在使用本地模式将自动切回系统 TTS。") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showDeleteConfirm = false
                         MobeiModelManager.deleteModel(ctx)
                         if (store.ttsEngineMode() == "local_onnx") {
-                            engineMode = "neural"
-                            store.setTtsEngineMode("neural")
-                            TtsPlayer.setEngineMode("neural", store)
+                            engineMode = "system"
+                            store.setTtsEngineMode("system")
+                            TtsPlayer.setEngineMode("system", store)
                         }
                     },
                 ) {

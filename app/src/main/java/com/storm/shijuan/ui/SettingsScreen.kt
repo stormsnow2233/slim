@@ -405,7 +405,6 @@ fun SettingsScreen(
                 }
                 MiuixDivider(hasIcon = false)
                 var ttsEngineMode by remember { mutableStateOf(store.ttsEngineMode()) }
-                var ttsVoiceId by remember { mutableStateOf(store.ttsVoiceId()) }
                 var showTtsEngineDialog by remember { mutableStateOf(false) }
 
                 val onnxRevision = com.storm.shijuan.data.MobeiModelManager.modelRevision
@@ -428,7 +427,6 @@ fun SettingsScreen(
                     icon = Icons.Rounded.RecordVoiceOver,
                     onClick = {
                         ttsEngineMode = store.ttsEngineMode()
-                        ttsVoiceId = store.ttsVoiceId()
                         showTtsEngineDialog = true
                     },
                 )
@@ -453,6 +451,7 @@ fun SettingsScreen(
                                                 ttsEngineMode = "local_onnx"
                                                 store.setTtsEngineMode("local_onnx")
                                                 com.storm.shijuan.data.TtsPlayer.setEngineMode("local_onnx", store)
+                                                showTtsEngineDialog = false
                                             } else {
                                                 showTtsEngineDialog = false
                                                 onOpenLocalTtsModels()
@@ -512,28 +511,7 @@ fun SettingsScreen(
                                     )
                                 }
 
-                                // 2. 漠北云端引擎（在线神经语音）
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            ttsEngineMode = "neural"
-                                            store.setTtsEngineMode("neural")
-                                            com.storm.shijuan.data.TtsPlayer.setEngineMode("neural", store)
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(selected = ttsEngineMode == "neural", onClick = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text("漠北云端引擎（推荐）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        Text("中文神经语音，支持多角色分角", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-
-                                // 3. 系统 TTS
+                                // 2. 系统 TTS
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -552,39 +530,6 @@ fun SettingsScreen(
                                     Column(Modifier.weight(1f)) {
                                         Text("系统 TTS", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                         Text("手机系统自带语音，纯离线可用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-
-                                if (ttsEngineMode == "neural") {
-                                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                                    Text(
-                                        "旁白默认音色",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
-                                    com.storm.shijuan.data.NeuralTtsEngine.NeuralVoice.entries.forEach { v ->
-                                        val selected = ttsVoiceId == v.id
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable {
-                                                    ttsVoiceId = v.id
-                                                    store.setTtsVoiceId(v.id)
-                                                    com.storm.shijuan.data.TtsPlayer.setNarratorVoice(v.id, store)
-                                                    showTtsEngineDialog = false
-                                                }
-                                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            RadioButton(selected = selected, onClick = null)
-                                            Spacer(Modifier.width(8.dp))
-                                            Column(Modifier.weight(1f)) {
-                                                Text(v.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                                Text(v.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                        }
                                     }
                                 }
                             }
