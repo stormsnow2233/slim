@@ -1292,22 +1292,7 @@ fun ReaderScreen(
                             ) {
                                 when (TtsPlayer.engineMode) {
                                     "local_onnx" -> {
-                                        val isKokoro = MobeiModelManager.isKokoroDir(MobeiModelManager.modelDir(readerCtx))
-                                        val speakers = if (isKokoro) {
-                                            MobeiLocalOnnxEngine.CURATED_SPEAKERS
-                                        } else {
-                                            buildList {
-                                                val hasF = MobeiModelManager.hasFemaleVoice(readerCtx)
-                                                val hasM = MobeiModelManager.hasMaleVoice(readerCtx)
-                                                if (hasF) add(MobeiLocalOnnxEngine.PIPER_DUAL_SPEAKERS[0])
-                                                if (hasM) {
-                                                    add(
-                                                        if (hasF) MobeiLocalOnnxEngine.PIPER_DUAL_SPEAKERS[1]
-                                                        else MobeiLocalOnnxEngine.PIPER_DUAL_SPEAKERS[1].copy(sid = 0)
-                                                    )
-                                                }
-                                            }
-                                        }
+                                        val speakers = MobeiModelManager.availableLocalSpeakers(readerCtx)
                                         if (speakers.size > 1) {
                                             val curSid = if (TtsPlayer.localSpeakerSid >= 0) TtsPlayer.localSpeakerSid else speakers.first().sid
                                             val idx = speakers.indexOfFirst { it.sid == curSid }

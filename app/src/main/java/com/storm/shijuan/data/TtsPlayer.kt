@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -453,28 +454,77 @@ object TtsPlayer {
             val cacheKey = localPcmCacheKey(seg.text, targetSid, speed)
             val cached = synchronized(localPcmLock) { localPcmCache[cacheKey] }
 
-            val res = if (cached != null) {
-                Result.success(cached)
-            } else {
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        onnxMutex.withLock {
-                            if (!isPlaying || gen != speakGeneration) {
-                                throw CancellationException("playback cancelled")
+            if (cached != null) {
+                isBuffering = false
+                if (cached.samples.isEmpty()) {
+                    advanceToNextSegment()
+                } else {
+                    playPcm16(cached, gen)
+                    prefetchLocalUpcoming(ctx, currentIndex + 1, gen)
+                }
+                return@launch
+            }
+
+            val channel = Channel<Pair<ShortArray, Int>>(Channel.UNLIMITED)
+            var playStarted = false
+            val allPieces = ArrayList<ShortArray>()
+            val allGaps = ArrayList<Int>()
+            var totalSamples = 0
+            val tStart = System.nanoTime()
+
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    onnxMutex.withLock {
+                        if (!isPlaying || gen != speakGeneration) {
+                            throw CancellationException("playback cancelled")
+                        }
+                        engine.synthesizePcm16Streaming(
+                            text = seg.text,
+                            sid = targetSid,
+                            speed = speed,
+                            shouldContinue = { isPlaying && gen == speakGeneration },
+                        ) { piece, gapBefore ->
+                            allPieces.add(piece)
+                            allGaps.add(gapBefore)
+                            totalSamples += gapBefore + piece.size
+                            channel.trySend(piece to gapBefore)
+                            if (!playStarted) {
+                                playStarted = true
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (isPlaying && gen == speakGeneration) {
+                                        isBuffering = false
+                                        playPcm16Stream(channel, engine.sampleRate, gen)
+                                    }
+                                }
                             }
-                            synthesizeLocalSegmentCached(seg.text, targetSid, speed, engine)
                         }
                     }
                 }
             }
+            channel.close(res.exceptionOrNull())
             if (!isPlaying || gen != speakGeneration) return@launch
             isBuffering = false
 
-            res.onSuccess { pcm ->
-                if (pcm.samples.isEmpty()) {
+            res.onSuccess {
+                if (allPieces.isEmpty()) {
                     advanceToNextSegment()
                 } else {
-                    playPcm16(pcm, gen)
+                    val combined = if (allPieces.size == 1 && allGaps[0] == 0) {
+                        allPieces[0]
+                    } else {
+                        ShortArray(totalSamples).also { out ->
+                            var off = 0
+                            for (i in allPieces.indices) {
+                                off += allGaps[i]
+                                System.arraycopy(allPieces[i], 0, out, off, allPieces[i].size)
+                                off += allPieces[i].size
+                            }
+                        }
+                    }
+                    val elapsedMs = (System.nanoTime() - tStart) / 1_000_000L
+                    synchronized(localPcmLock) {
+                        localPcmCache[cacheKey] = MobeiLocalOnnxEngine.PcmResult(combined, engine.sampleRate, elapsedMs)
+                    }
                     prefetchLocalUpcoming(ctx, currentIndex + 1, gen)
                 }
             }.onFailure { err ->
@@ -487,7 +537,7 @@ object TtsPlayer {
     }
 
     private fun localPcmCacheKey(text: String, sid: Int, speedVal: Float): String =
-        "$sid|${"%.2f".format(Locale.US, speedVal)}|${text.hashCode()}|${text.length}"
+        "$sid|${"%.2f".format(Locale.US, speedVal)}|${MobeiModelManager.modelRevision}|${text.hashCode()}|${text.length}"
 
     private fun synthesizeLocalSegmentCached(
         text: String,
@@ -507,15 +557,26 @@ object TtsPlayer {
     }
 
     private fun playPcm16(pcm: MobeiLocalOnnxEngine.PcmResult, gen: Long) {
+        val ch = Channel<Pair<ShortArray, Int>>(1)
+        ch.trySend(pcm.samples to 0)
+        ch.close()
+        playPcm16Stream(ch, pcm.sampleRate, gen)
+    }
+
+    private fun playPcm16Stream(
+        channel: Channel<Pair<ShortArray, Int>>,
+        sampleRate: Int,
+        gen: Long,
+    ) {
         releaseMediaPlayer()
         pcmPlayJob = scope.launch(Dispatchers.IO) {
             var track: AudioTrack? = null
             try {
                 val minBuf = AudioTrack.getMinBufferSize(
-                    pcm.sampleRate,
+                    sampleRate,
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                ).coerceAtLeast(pcm.sampleRate / 2)
+                ).coerceAtLeast(sampleRate / 2)
                 val built = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -526,7 +587,7 @@ object TtsPlayer {
                     .setAudioFormat(
                         AudioFormat.Builder()
                             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(pcm.sampleRate)
+                            .setSampleRate(sampleRate)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
@@ -544,30 +605,48 @@ object TtsPlayer {
                 }
 
                 built.play()
-                val total = pcm.samples.size
-                var offset = 0
+                var writtenFrames = 0
                 val chunkSize = 2048
-                while (offset < total && isActive && isPlaying && gen == speakGeneration) {
-                    val count = minOf(chunkSize, total - offset)
-                    val written = built.write(pcm.samples, offset, count, AudioTrack.WRITE_BLOCKING)
-                    if (written <= 0) break
-                    offset += written
+                var aborted = false
+
+                for ((piece, gapBefore) in channel) {
+                    if (!isActive || !isPlaying || gen != speakGeneration) {
+                        aborted = true
+                        break
+                    }
+                    if (gapBefore > 0) {
+                        val silence = ShortArray(gapBefore)
+                        val sw = built.write(silence, 0, silence.size, AudioTrack.WRITE_BLOCKING)
+                        if (sw > 0) writtenFrames += sw
+                    }
+                    var offset = 0
+                    while (offset < piece.size && isActive && isPlaying && gen == speakGeneration) {
+                        val count = minOf(chunkSize, piece.size - offset)
+                        val written = built.write(piece, offset, count, AudioTrack.WRITE_BLOCKING)
+                        if (written <= 0) {
+                            aborted = true
+                            break
+                        }
+                        offset += written
+                        writtenFrames += written
+                    }
+                    if (aborted) break
                 }
 
                 // 补写微量尾部静音并等待播放指针走完总帧数，避免截断尾音
-                if (offset >= total && isActive && isPlaying && gen == speakGeneration) {
-                    val tailZero = ShortArray((pcm.sampleRate * 0.05f).toInt().coerceAtLeast(256))
+                if (!aborted && writtenFrames > 0 && isActive && isPlaying && gen == speakGeneration) {
+                    val tailZero = ShortArray((sampleRate * 0.04f).toInt().coerceAtLeast(256))
                     runCatching { built.write(tailZero, 0, tailZero.size, AudioTrack.WRITE_BLOCKING) }
-                    val deadlineMs = System.currentTimeMillis() + 650L
+                    val deadlineMs = System.currentTimeMillis() + 550L
                     while (isActive && isPlaying && gen == speakGeneration &&
-                        runCatching { built.playbackHeadPosition }.getOrDefault(total) < total &&
+                        runCatching { built.playbackHeadPosition }.getOrDefault(writtenFrames) < writtenFrames &&
                         System.currentTimeMillis() < deadlineMs
                     ) {
-                        delay(20L)
+                        delay(15L)
                     }
                 }
 
-                val finishedNormally = offset >= total && isActive && isPlaying && gen == speakGeneration
+                val finishedNormally = !aborted && isActive && isPlaying && gen == speakGeneration
                 if (finishedNormally) {
                     withContext(Dispatchers.Main.immediate) {
                         if (isPlaying && gen == speakGeneration) {
@@ -897,12 +976,15 @@ object TtsPlayer {
 
     fun activeVoiceLabel(context: Context): String = when (engineMode) {
         "local_onnx" -> {
+            val speakers = MobeiModelManager.availableLocalSpeakers(context)
             if (localSpeakerSid >= 0) {
-                MobeiLocalOnnxEngine.speakerDisplayName(localSpeakerSid).substringBefore(" ")
+                speakers.firstOrNull { it.sid == localSpeakerSid }?.displayName?.substringBefore(" ")
+                    ?: MobeiLocalOnnxEngine.speakerDisplayName(localSpeakerSid).substringBefore(" ")
             } else {
                 val dir = MobeiModelManager.modelDir(context)
                 when {
                     MobeiModelManager.isKokoroDir(dir) -> "清荷女声"
+                    MobeiModelManager.hasSuxinVoice(context) -> "苏心轻语"
                     MobeiModelManager.hasMaleVoice(context) && !MobeiModelManager.hasFemaleVoice(context) -> "超文男声"
                     MobeiModelManager.isModelReady(context) -> "小雅女声"
                     else -> "离线模型"

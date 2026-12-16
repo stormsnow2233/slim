@@ -57,7 +57,8 @@ fun LocalTtsModelsScreen(
     val statusText = MobeiModelManager.statusText
 
     val localReady = remember(revision) { MobeiModelManager.isModelReady(ctx) }
-    val hasFemale = remember(revision) { MobeiModelManager.hasFemaleVoice(ctx) }
+    val hasSuxin = remember(revision) { MobeiModelManager.hasSuxinVoice(ctx) }
+    val hasXiaoYa = remember(revision) { MobeiModelManager.hasXiaoYaVoice(ctx) }
     val hasMale = remember(revision) { MobeiModelManager.hasMaleVoice(ctx) }
     val isKokoro = remember(revision) {
         MobeiModelManager.isKokoroDir(MobeiModelManager.modelDir(ctx))
@@ -162,7 +163,7 @@ fun LocalTtsModelsScreen(
                                 )
                                 Text(
                                     text = when {
-                                        localReady -> "$summary (${if (isKokoro) "Kokoro" else "Piper FP32"})"
+                                        localReady -> "$summary (${when { isKokoro -> "Kokoro"; hasSuxin -> "CosyVoice3蒸馏"; else -> "Piper FP32" }})"
                                         else -> "纯本地离线推理，断网可听书"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -255,11 +256,32 @@ fun LocalTtsModelsScreen(
             MiuixSectionHeader("语音包管理")
             MiuixCardGroup {
                 MiuixPreferenceItem(
-                    title = if (hasFemale && !isKokoro) "小雅女声包（已安装）" else "下载小雅女声包（主包）",
+                    title = if (hasSuxin) "苏心极速女声（已安装）" else "下载苏心极速女声（推荐）",
+                    subtitle = when {
+                        isDownloading && activeKind == "suxin" -> "下载中 ${(progress * 100).toInt()}%"
+                        hasSuxin -> "极速自然女声，点此重下"
+                        else -> "约 66 MB，极致响应自然女声"
+                    },
+                    icon = Icons.Rounded.CloudDownload,
+                    onClick = {
+                        if (!isDownloading) {
+                            MobeiModelManager.startDownloadSuxinModel(ctx, store) { res ->
+                                if (res.isSuccess) {
+                                    engineMode = store.ttsEngineMode()
+                                    Toast.makeText(ctx, "苏心极速女声已安装并启用", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                )
+                MiuixDivider(hasIcon = true)
+
+                MiuixPreferenceItem(
+                    title = if (hasXiaoYa) "小雅女声包（已安装）" else "下载小雅女声包（备用）",
                     subtitle = when {
                         isDownloading && activeKind == "female" -> "下载中 ${(progress * 100).toInt()}%"
-                        hasFemale && !isKokoro -> "FP32 高速版，点此重新下载"
-                        else -> "推荐主包 (~57 MB)，清晰女声"
+                        hasXiaoYa -> "Piper FP32，点此重下"
+                        else -> "约 57 MB，国内加速节点下载"
                     },
                     icon = Icons.Rounded.CloudDownload,
                     onClick = {
@@ -277,11 +299,11 @@ fun LocalTtsModelsScreen(
 
                 if (!isKokoro) {
                     MiuixPreferenceItem(
-                        title = if (hasMale) "超文男声包（已安装）" else "增补超文男声包（对白双声道）",
+                        title = if (hasMale) "超文男声包（已安装）" else "增补超文男声包（对白）",
                         subtitle = when {
                             isDownloading && activeKind == "male" -> "下载中 ${(progress * 100).toInt()}%"
                             hasMale -> "已与女声共存，支持男女对白"
-                            else -> "叠加包 (+57 MB)，支持男声对白"
+                            else -> "叠加包约 57 MB，支持男声对白"
                         },
                         icon = Icons.Rounded.CloudDownload,
                         onClick = {
@@ -312,7 +334,7 @@ fun LocalTtsModelsScreen(
                     MiuixDivider(hasIcon = true)
                     MiuixPreferenceItem(
                         title = "删除本地语音模型",
-                        subtitle = "释放 ${MobeiModelManager.installedSizeMb(ctx)} MB 本地空间",
+                        subtitle = "释放 ${MobeiModelManager.installedSizeMb(ctx)} MB 空间",
                         icon = Icons.Rounded.DeleteOutline,
                         onClick = { showDeleteConfirm = true },
                     )
@@ -328,33 +350,8 @@ fun LocalTtsModelsScreen(
                 Column {
                     MiuixSectionHeader("默认旁白音色")
                     MiuixCardGroup {
-                        val speakers = if (isKokoro) {
-                            MobeiLocalOnnxEngine.CURATED_SPEAKERS
-                        } else {
-                            buildList {
-                                if (hasFemale) {
-                                    add(
-                                        MobeiLocalOnnxEngine.LocalSpeaker(
-                                            0,
-                                            "zh_CN-xiao_ya",
-                                            "小雅女声 轻亮",
-                                            "本地高响应女声，适合小说旁白",
-                                            isMale = false,
-                                        )
-                                    )
-                                }
-                                if (hasMale) {
-                                    add(
-                                        MobeiLocalOnnxEngine.LocalSpeaker(
-                                            if (hasFemale) 1 else 0,
-                                            "zh_CN-chaowen",
-                                            "超文男声 朗润",
-                                            "本地高响应男声，适合男生对白",
-                                            isMale = true,
-                                        )
-                                    )
-                                }
-                            }
+                        val speakers = remember(revision) {
+                            MobeiModelManager.availableLocalSpeakers(ctx)
                         }
                         val effectiveSid = if (localSid >= 0 && speakers.any { it.sid == localSid }) {
                             localSid

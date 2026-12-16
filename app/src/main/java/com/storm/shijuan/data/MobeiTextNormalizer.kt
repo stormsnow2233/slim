@@ -14,6 +14,8 @@ object MobeiTextNormalizer {
 
     private val FULL_DATE_REGEX = Regex("""(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?""")
     private val YEAR_REGEX = Regex("""(\d{4})年""")
+    private val TIME_REGEX = Regex("""(?<![:/\d])([01]?\d|2[0-3]):([0-5]\d)(?![:\d])""")
+    private val CELSIUS_REGEX = Regex("""(-?\d+(?:\.\d+)?)\s*℃""")
     private val PERCENT_REGEX = Regex("""(-?\d+(?:\.\d+)?)%""")
     private val SPEED_REGEX = Regex("""(\d+(?:\.\d+)?)[xX倍]""")
     private val CHAPTER_REGEX = Regex("""第(\d+)(章|回|话|卷|集|节|条|页|名|位|次|天|年|个)""")
@@ -44,6 +46,29 @@ object MobeiTextNormalizer {
 
         text = YEAR_REGEX.replace(text) { m ->
             "${readDigits(m.groupValues[1])}年"
+        }
+
+        text = TIME_REGEX.replace(text) { m ->
+            val hh = readCardinal(m.groupValues[1])
+            val mmRaw = m.groupValues[2]
+            when {
+                mmRaw == "00" -> "${hh}点"
+                mmRaw.startsWith("0") -> "${hh}点零${readCardinal(mmRaw.substring(1))}分"
+                else -> "${hh}点${readCardinal(mmRaw)}分"
+            }
+        }
+
+        text = CELSIUS_REGEX.replace(text) { m ->
+            val num = m.groupValues[1]
+            val neg = if (num.startsWith("-")) "零下" else ""
+            val abs = num.removePrefix("-")
+            val parts = abs.split('.')
+            val spoken = if (parts.size == 2) {
+                "${readCardinal(parts[0])}点${readDigits(parts[1])}"
+            } else {
+                readCardinal(parts[0])
+            }
+            "${neg}${spoken}摄氏度"
         }
 
         text = PERCENT_REGEX.replace(text) { m ->
@@ -189,7 +214,12 @@ object MobeiTextNormalizer {
         return sb.toString()
     }
 
-    fun splitIntoSentences(normalized: String, minWords: Int = 5, maxWords: Int = 20): List<String> {
+    fun splitIntoSentences(
+        normalized: String,
+        minWords: Int = 5,
+        maxWords: Int = 20,
+        firstClauseMinWords: Int = minWords,
+    ): List<String> {
         val punctSet = setOf(',', '.', '!', '?', ';', ':')
         val raw = ArrayList<String>()
         val sb = StringBuilder()
@@ -213,7 +243,8 @@ object MobeiTextNormalizer {
                 // CJK 直接拼接或保留标点分隔
             }
             buf.append(s)
-            if (countWords(buf.toString()) >= minWords) {
+            val targetMin = if (merged.isEmpty()) firstClauseMinWords else minWords
+            if (countWords(buf.toString()) >= targetMin) {
                 merged.add(buf.toString().trim())
                 buf.setLength(0)
             }

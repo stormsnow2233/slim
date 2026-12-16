@@ -1,6 +1,8 @@
 package com.storm.shijuan.data
 
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.text.Normalizer
 
 /**
@@ -18,9 +20,33 @@ class MobeiLexicon private constructor(
     private val bosId: Long,
     private val eosId: Long,
     private val emitSpaceToken: Boolean,
+    private val groupPadZero: Boolean,
 ) {
+    private val hasEnglishIpa: Boolean =
+        isPiper && tokenStr2Id.containsKey("ˈ") && tokenStr2Id.containsKey("ɪ")
 
-    fun tokenizeToChunks(rawText: String, maxInnerTokens: Int = MAX_INNER_TOKENS): List<LongArray> {
+    fun withGroupPadZero(enabled: Boolean): MobeiLexicon =
+        if (enabled == groupPadZero) {
+            this
+        } else {
+            MobeiLexicon(
+                tokenStr2Id = tokenStr2Id,
+                lexicon = lexicon,
+                maxPhraseLen = maxPhraseLen,
+                breakTokenIds = breakTokenIds,
+                isPiper = isPiper,
+                bosId = bosId,
+                eosId = eosId,
+                emitSpaceToken = emitSpaceToken,
+                groupPadZero = enabled,
+            )
+        }
+
+    fun tokenizeToChunks(
+        rawText: String,
+        maxInnerTokens: Int = MAX_INNER_TOKENS,
+        firstClauseMinWords: Int = if (isPiper) 6 else 5,
+    ): List<LongArray> {
         var normalized = MobeiTextNormalizer.normalizeForKokoro(
             Normalizer.normalize(rawText, Normalizer.Form.NFC)
         )
@@ -30,10 +56,12 @@ class MobeiLexicon private constructor(
         }
         if (normalized.isBlank()) return emptyList()
 
+        val defaultMin = if (isPiper) 6 else 5
         val sentences = MobeiTextNormalizer.splitIntoSentences(
             normalized = normalized,
-            minWords = if (isPiper) 6 else 5,
+            minWords = defaultMin,
             maxWords = if (isPiper) 45 else 20,
+            firstClauseMinWords = firstClauseMinWords.coerceIn(1, defaultMin),
         ).ifEmpty { listOf(normalized) }
 
         val allChunks = ArrayList<LongArray>()
@@ -53,18 +81,36 @@ class MobeiLexicon private constructor(
         val ids = ArrayList<Long>(words.size * 3 + 2)
         ids.add(bosId)
 
+        fun appendId(tid: Long) {
+            ids.add(tid)
+            if (groupPadZero && tid in 64L..72L) {
+                ids.add(0L)
+            }
+        }
+
+        fun emitIpaString(ipa: String) {
+            for (ch in ipa) {
+                tokenStr2Id[ch.toString()]?.let { appendId(it.toLong()) }
+            }
+        }
+
         var i = 0
         val n = words.size
         val spaceId = tokenStr2Id[" "]
         while (i < n) {
             val w = words[i]
             if (w == " ") {
-                if (emitSpaceToken && spaceId != null) ids.add(spaceId.toLong())
+                val shouldEmit = emitSpaceToken || (
+                    groupPadZero &&
+                        words.getOrNull(i - 1)?.let { prev -> prev.isNotEmpty() && !MobeiTextNormalizer.isCjk(prev[0]) && !isPunctuation(prev) } == true &&
+                        words.getOrNull(i + 1)?.let { next -> next.isNotEmpty() && !MobeiTextNormalizer.isCjk(next[0]) && !isPunctuation(next) } == true
+                    )
+                if (shouldEmit && spaceId != null) appendId(spaceId.toLong())
                 i++
                 continue
             }
             if (isPunctuation(w)) {
-                tokenStr2Id[w]?.let { ids.add(it.toLong()) }
+                tokenStr2Id[w]?.let { appendId(it.toLong()) }
                 i++
                 continue
             }
@@ -92,7 +138,7 @@ class MobeiLexicon private constructor(
                 if (!valid) continue
                 val found = lexicon[sb.toString()]
                 if (found != null) {
-                    for (tid in found) ids.add(tid.toLong())
+                    for (tid in found) appendId(tid.toLong())
                     i += len
                     matched = true
                     break
@@ -104,29 +150,48 @@ class MobeiLexicon private constructor(
                     for (ch in w) {
                         val hit = lexicon[ch.toString()]
                         if (hit != null) {
-                            for (tid in hit) ids.add(tid.toLong())
+                            for (tid in hit) appendId(tid.toLong())
                         }
                     }
                 } else {
                     val subParts = w.split('-').filter { it.isNotBlank() }
                     if (w.contains('-') && subParts.isNotEmpty()) {
                         for (part in subParts) {
-                            val hit = lexicon[part.lowercase()]
+                            val lowerPart = part.lowercase()
+                            val hit = lexicon[lowerPart]
                             if (hit != null) {
-                                for (tid in hit) ids.add(tid.toLong())
+                                for (tid in hit) appendId(tid.toLong())
+                            } else if (hasEnglishIpa) {
+                                val ipaWord = PIPER_EN_IPA_WORDS[lowerPart]
+                                if (ipaWord != null) {
+                                    emitIpaString(ipaWord)
+                                } else if (lowerPart.length in 1..8 && lowerPart.all { it in 'a'..'z' }) {
+                                    for (ch in lowerPart) {
+                                        PIPER_EN_LETTER_IPA[ch]?.let { emitIpaString(it) }
+                                    }
+                                }
                             }
                         }
                     } else {
                         val lower = w.lowercase()
                         val hit = lexicon[lower]
                         if (hit != null) {
-                            for (tid in hit) ids.add(tid.toLong())
+                            for (tid in hit) appendId(tid.toLong())
+                        } else if (hasEnglishIpa) {
+                            val ipaWord = PIPER_EN_IPA_WORDS[lower]
+                            if (ipaWord != null) {
+                                emitIpaString(ipaWord)
+                            } else if (lower.length in 1..8 && lower.all { it in 'a'..'z' }) {
+                                for (ch in lower) {
+                                    PIPER_EN_LETTER_IPA[ch]?.let { emitIpaString(it) }
+                                }
+                            }
                         } else if (lower.length in 1..6 && lower.all { it in 'a'..'z' }) {
                             // 未知缩写按字母回退（如 AI / VIP /App）
                             for (ch in lower) {
                                 val letterPhones = lexicon[ch.toString()]
                                 if (letterPhones != null) {
-                                    for (tid in letterPhones) ids.add(tid.toLong())
+                                    for (tid in letterPhones) appendId(tid.toLong())
                                 }
                             }
                         }
@@ -142,8 +207,12 @@ class MobeiLexicon private constructor(
             val lastCharStr = trimmed.last().toString()
             if (isPunctuation(lastCharStr)) {
                 val pId = tokenStr2Id[lastCharStr]?.toLong()
-                if (pId != null && (ids.size < 2 || ids[ids.lastIndex] != pId)) {
-                    ids.add(pId)
+                val alreadyHasTail = pId != null && (
+                    (ids.size >= 2 && ids[ids.lastIndex] == pId) ||
+                        (groupPadZero && ids.size >= 3 && ids[ids.lastIndex] == 0L && ids[ids.lastIndex - 1] == pId)
+                    )
+                if (pId != null && !alreadyHasTail) {
+                    appendId(pId)
                 }
             }
         }
@@ -221,12 +290,15 @@ class MobeiLexicon private constructor(
 
     companion object {
         const val MAX_INNER_TOKENS = 480
+        private const val BIN_MAGIC = 0x4D424C58 // "MBLX"
+        private const val BIN_VERSION = 1
 
         fun load(
             tokensFile: File,
             zhLexiconFile: File,
             enLexiconFile: File? = null,
             isPiper: Boolean = false,
+            groupPadZero: Boolean = false,
         ): MobeiLexicon {
             val tokenStr2Id = HashMap<String, Int>(256)
             tokensFile.bufferedReader(Charsets.UTF_8).useLines { lines ->
@@ -243,55 +315,73 @@ class MobeiLexicon private constructor(
                 }
             }
 
-            val lexicon = HashMap<String, IntArray>(128_000)
+            val cacheFile = File(
+                zhLexiconFile.parentFile,
+                if (isPiper) ".mobei_piper_lex_v1.bin" else ".mobei_kokoro_lex_v1.bin"
+            )
+            val cached = runCatching {
+                tryLoadBinaryCache(cacheFile, tokensFile, zhLexiconFile, enLexiconFile, isPiper)
+            }.getOrNull()
+
+            val lexicon: HashMap<String, IntArray>
             var maxPhraseLen = 1
+            if (cached != null) {
+                lexicon = cached.first
+                maxPhraseLen = cached.second
+            } else {
+                lexicon = HashMap(128_000)
 
-            fun parseLexiconFile(file: File, allowEnglishPhraseLen: Boolean) {
-                if (!file.exists()) return
-                file.bufferedReader(Charsets.UTF_8, 65536).useLines { lines ->
-                    for (line in lines) {
-                        if (line.isBlank()) continue
-                        val trimmed = line.trim()
-                        val firstWs = trimmed.indexOfFirst { it == ' ' || it == '\t' }
-                        if (firstWs <= 0) continue
-                        val word = trimmed.substring(0, firstWs).lowercase()
-                        val phonePart = trimmed.substring(firstWs + 1).trim()
-                        if (phonePart.isEmpty()) continue
+                fun parseLexiconFile(file: File, allowEnglishPhraseLen: Boolean) {
+                    if (!file.exists()) return
+                    file.bufferedReader(Charsets.UTF_8, 65536).useLines { lines ->
+                        for (line in lines) {
+                            if (line.isBlank()) continue
+                            val trimmed = line.trim()
+                            val firstWs = trimmed.indexOfFirst { it == ' ' || it == '\t' }
+                            if (firstWs <= 0) continue
+                            val word = trimmed.substring(0, firstWs).lowercase()
+                            val phonePart = trimmed.substring(firstWs + 1).trim()
+                            if (phonePart.isEmpty()) continue
 
-                        val tokens = phonePart.split(' ', '\t')
-                        val idList = ArrayList<Int>(tokens.size)
-                        for (tok in tokens) {
-                            if (tok.isEmpty()) continue
-                            val id = tokenStr2Id[tok]
-                            if (id != null) {
-                                idList.add(id)
-                            } else if (!isPiper) {
-                                for (c in tok) {
-                                    tokenStr2Id[c.toString()]?.let { subId ->
-                                        idList.add(subId)
+                            val tokens = phonePart.split(' ', '\t')
+                            val idList = ArrayList<Int>(tokens.size)
+                            for (tok in tokens) {
+                                if (tok.isEmpty()) continue
+                                val id = tokenStr2Id[tok]
+                                if (id != null) {
+                                    idList.add(id)
+                                } else if (!isPiper) {
+                                    for (c in tok) {
+                                        tokenStr2Id[c.toString()]?.let { subId ->
+                                            idList.add(subId)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (idList.isNotEmpty()) {
-                            val finalIds = idList.toIntArray()
-                            if (!lexicon.containsKey(word)) {
-                                lexicon[word] = finalIds
-                            }
-                            if (allowEnglishPhraseLen || word.any { MobeiTextNormalizer.isCjk(it) }) {
-                                val wordLen = if (word.any { MobeiTextNormalizer.isCjk(it) }) word.length else 1
-                                if (wordLen > maxPhraseLen) {
-                                    maxPhraseLen = wordLen
+                            if (idList.isNotEmpty()) {
+                                val finalIds = idList.toIntArray()
+                                if (!lexicon.containsKey(word)) {
+                                    lexicon[word] = finalIds
+                                }
+                                if (allowEnglishPhraseLen || word.any { MobeiTextNormalizer.isCjk(it) }) {
+                                    val wordLen = if (word.any { MobeiTextNormalizer.isCjk(it) }) word.length else 1
+                                    if (wordLen > maxPhraseLen) {
+                                        maxPhraseLen = wordLen
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            parseLexiconFile(zhLexiconFile, allowEnglishPhraseLen = false)
-            if (enLexiconFile != null && enLexiconFile.exists()) {
-                parseLexiconFile(enLexiconFile, allowEnglishPhraseLen = true)
+                parseLexiconFile(zhLexiconFile, allowEnglishPhraseLen = false)
+                if (enLexiconFile != null && enLexiconFile.exists()) {
+                    parseLexiconFile(enLexiconFile, allowEnglishPhraseLen = true)
+                }
+
+                runCatching {
+                    saveBinaryCache(cacheFile, tokensFile, zhLexiconFile, enLexiconFile, isPiper, maxPhraseLen, lexicon)
+                }
             }
 
             val bosId = if (isPiper) (tokenStr2Id["^"] ?: 1).toLong() else 0L
@@ -312,7 +402,233 @@ class MobeiLexicon private constructor(
                 bosId = bosId,
                 eosId = eosId,
                 emitSpaceToken = !isPiper,
+                groupPadZero = groupPadZero,
             )
         }
+
+        private fun tryLoadBinaryCache(
+            cacheFile: File,
+            tokensFile: File,
+            zhLexiconFile: File,
+            enLexiconFile: File?,
+            isPiper: Boolean,
+        ): Pair<HashMap<String, IntArray>, Int>? {
+            if (!cacheFile.isFile || cacheFile.length() < 64L) return null
+            val bytes = cacheFile.readBytes()
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            if (buf.int != BIN_MAGIC) return null
+            if (buf.int != BIN_VERSION) return null
+            if (buf.int != (if (isPiper) 1 else 0)) return null
+            if (buf.long != tokensFile.length() || buf.long != tokensFile.lastModified()) return null
+            if (buf.long != zhLexiconFile.length() || buf.long != zhLexiconFile.lastModified()) return null
+            val enLen = enLexiconFile?.takeIf { it.exists() }?.length() ?: -1L
+            val enMtime = enLexiconFile?.takeIf { it.exists() }?.lastModified() ?: -1L
+            if (buf.long != enLen || buf.long != enMtime) return null
+
+            val maxPhraseLen = buf.int
+            val entryCount = buf.int
+            if (entryCount <= 0 || entryCount > 2_000_000) return null
+
+            val map = HashMap<String, IntArray>((entryCount * 4 / 3) + 16)
+            for (idx in 0 until entryCount) {
+                if (buf.remaining() < 3) return null
+                val wordLen = buf.short.toInt() and 0xFFFF
+                if (wordLen <= 0 || buf.remaining() < wordLen + 1) return null
+                val wordPos = buf.position()
+                val word = String(bytes, wordPos, wordLen, Charsets.UTF_8)
+                buf.position(wordPos + wordLen)
+                val phoneCount = buf.get().toInt() and 0xFF
+                if (buf.remaining() < phoneCount * 2) return null
+                val phones = IntArray(phoneCount)
+                for (p in 0 until phoneCount) {
+                    phones[p] = buf.short.toInt() and 0xFFFF
+                }
+                map[word] = phones
+            }
+            if (buf.hasRemaining()) return null
+            return map to maxPhraseLen
+        }
+
+        private fun saveBinaryCache(
+            cacheFile: File,
+            tokensFile: File,
+            zhLexiconFile: File,
+            enLexiconFile: File?,
+            isPiper: Boolean,
+            maxPhraseLen: Int,
+            lexicon: Map<String, IntArray>,
+        ) {
+            if (lexicon.isEmpty()) return
+            var totalPayload = 68 // 12 (magic/ver/flag) + 48 (6 longs) + 8 (maxPhrase/count)
+            val entries = ArrayList<Pair<ByteArray, IntArray>>(lexicon.size)
+            for ((k, v) in lexicon) {
+                val kb = k.toByteArray(Charsets.UTF_8)
+                if (kb.isEmpty() || kb.size > 65535 || v.size > 255) return
+                for (tid in v) {
+                    if (tid < 0 || tid > 65535) return
+                }
+                entries.add(kb to v)
+                totalPayload += 3 + kb.size + v.size * 2
+            }
+
+            val buf = ByteBuffer.allocate(totalPayload).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(BIN_MAGIC)
+            buf.putInt(BIN_VERSION)
+            buf.putInt(if (isPiper) 1 else 0)
+            buf.putLong(tokensFile.length())
+            buf.putLong(tokensFile.lastModified())
+            buf.putLong(zhLexiconFile.length())
+            buf.putLong(zhLexiconFile.lastModified())
+            val enLen = enLexiconFile?.takeIf { it.exists() }?.length() ?: -1L
+            val enMtime = enLexiconFile?.takeIf { it.exists() }?.lastModified() ?: -1L
+            buf.putLong(enLen)
+            buf.putLong(enMtime)
+            buf.putInt(maxPhraseLen)
+            buf.putInt(entries.size)
+            for ((kb, phones) in entries) {
+                buf.putShort(kb.size.toShort())
+                buf.put(kb)
+                buf.put(phones.size.toByte())
+                for (tid in phones) {
+                    buf.putShort(tid.toShort())
+                }
+            }
+
+            val tmpFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+            tmpFile.writeBytes(buf.array())
+            if (cacheFile.exists()) cacheFile.delete()
+            if (!tmpFile.renameTo(cacheFile)) {
+                cacheFile.writeBytes(buf.array())
+                tmpFile.delete()
+            }
+        }
+
+        fun parseTokensFromPiperJson(jsonFile: File): String? {
+            if (!jsonFile.isFile) return null
+            val raw = runCatching { jsonFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+            val keyIdx = raw.indexOf("\"phoneme_id_map\"")
+            if (keyIdx < 0) return null
+            val objStart = raw.indexOf('{', keyIdx)
+            if (objStart < 0) return null
+
+            val pairs = ArrayList<Pair<String, Int>>(260)
+            var i = objStart + 1
+            val n = raw.length
+            while (i < n) {
+                while (i < n && (raw[i].isWhitespace() || raw[i] == ',')) i++
+                if (i >= n || raw[i] == '}') break
+                if (raw[i] != '"') {
+                    i++
+                    continue
+                }
+                i++
+                val symSb = StringBuilder()
+                while (i < n) {
+                    val c = raw[i++]
+                    if (c == '"') break
+                    if (c == '\\' && i < n) {
+                        when (val esc = raw[i++]) {
+                            '"', '\\', '/' -> symSb.append(esc)
+                            'n' -> symSb.append('\n')
+                            'r' -> symSb.append('\r')
+                            't' -> symSb.append('\t')
+                            'u' -> {
+                                if (i + 4 <= n) {
+                                    val code = raw.substring(i, i + 4).toIntOrNull(16)
+                                    if (code != null) symSb.append(code.toChar())
+                                    i += 4
+                                }
+                            }
+                            else -> symSb.append(esc)
+                        }
+                    } else {
+                        symSb.append(c)
+                    }
+                }
+                while (i < n && raw[i] != '[') {
+                    if (raw[i] == '}') break
+                    i++
+                }
+                if (i >= n || raw[i] != '[') break
+                i++
+                while (i < n && raw[i].isWhitespace()) i++
+                val numStart = i
+                while (i < n && raw[i].isDigit()) i++
+                val id = if (i > numStart) raw.substring(numStart, i).toIntOrNull() else null
+                val arrEnd = raw.indexOf(']', i)
+                if (arrEnd < 0) break
+                i = arrEnd + 1
+
+                val sym = symSb.toString()
+                if (id != null && sym.isNotEmpty() && '\n' !in sym && '\r' !in sym) {
+                    pairs.add(sym to id)
+                }
+            }
+            if (pairs.size < 50) return null
+            return buildString(pairs.size * 8) {
+                for ((sym, id) in pairs.sortedBy { it.second }) {
+                    append(sym).append(' ').append(id).append('\n')
+                }
+            }
+        }
+
+        private val PIPER_EN_LETTER_IPA = mapOf(
+            'a' to "ˈeɪ",
+            'b' to "bˈiː",
+            'c' to "sˈiː",
+            'd' to "dˈiː",
+            'e' to "ˈiː",
+            'f' to "ˈɛf",
+            'g' to "ʤˈiː",
+            'h' to "ˈeɪtʃ",
+            'i' to "ˈaɪ",
+            'j' to "ʤˈeɪ",
+            'k' to "kˈeɪ",
+            'l' to "ˈɛl",
+            'm' to "ˈɛm",
+            'n' to "ˈɛn",
+            'o' to "ˈoʊ",
+            'p' to "pˈiː",
+            'q' to "kjˈuː",
+            'r' to "ˈɑːɹ",
+            's' to "ˈɛs",
+            't' to "tˈiː",
+            'u' to "jˈuː",
+            'v' to "vˈiː",
+            'w' to "dˈʌbəljˌuː",
+            'x' to "ˈɛks",
+            'y' to "wˈaɪ",
+            'z' to "zˈiː",
+        )
+
+        private val PIPER_EN_IPA_WORDS = mapOf(
+            "ok" to "oʊkˈeɪ",
+            "yes" to "jˈɛs",
+            "no" to "nˈoʊ",
+            "bye" to "bˈaɪ",
+            "hello" to "həlˈoʊ",
+            "hi" to "hˈaɪ",
+            "sorry" to "sˈɑːɹi",
+            "thanks" to "θˈæŋks",
+            "good" to "ɡˈʊd",
+            "nice" to "nˈaɪs",
+            "cool" to "kˈuːl",
+            "god" to "ɡˈɑːd",
+            "boss" to "bˈɑːs",
+            "bug" to "bˈʌɡ",
+            "app" to "ˈæp",
+            "pro" to "pɹˈoʊ",
+            "max" to "mˈæks",
+            "plus" to "plˈʌs",
+            "mini" to "mˈɪni",
+            "level" to "lˈɛvəl",
+            "skill" to "skˈɪl",
+            "wifi" to "wˈaɪfˈaɪ",
+            "oppo" to "ˈɑːpoʊ",
+            "vivo" to "vˈiːvoʊ",
+            "android" to "ˈændɹɔɪd",
+            "ios" to "ˌaɪoʊˈɛs",
+            "ram" to "ɹˈæm",
+        )
     }
 }

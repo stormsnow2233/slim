@@ -30,6 +30,7 @@ class MobeiLocalOnnxEngine private constructor(
     private val secondaryMaleFile: File?,
     private val threads: Int,
     private val lexicon: MobeiLexicon,
+    private val maleLexicon: MobeiLexicon,
     val sampleRate: Int,
     val availableSpeakers: List<LocalSpeaker>,
     // Kokoro params
@@ -41,6 +42,8 @@ class MobeiLocalOnnxEngine private constructor(
     private val piperNoiseScale: Float,
     private val piperLengthScale: Float,
     private val piperNoiseW: Float,
+    private val maleNoiseScale: Float,
+    private val maleNoiseW: Float,
     private val primarySessionNumSpeakers: Int,
 ) : AutoCloseable {
 
@@ -113,6 +116,39 @@ class MobeiLocalOnnxEngine private constructor(
         speed: Float = 1.0f,
     ): PcmResult {
         val t0 = System.nanoTime()
+        val pieces = ArrayList<ShortArray>()
+        val gaps = ArrayList<Int>()
+        var totalSamples = 0
+        runSynthesizeStreaming(text = text, sid = sid, speed = speed) { piece, gapBefore ->
+            pieces.add(piece)
+            gaps.add(gapBefore)
+            totalSamples += gapBefore + piece.size
+        }
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        if (pieces.isEmpty()) {
+            return PcmResult(ShortArray(0), sampleRate, elapsedMs)
+        }
+        if (pieces.size == 1 && gaps[0] == 0) {
+            return PcmResult(pieces[0], sampleRate, elapsedMs)
+        }
+        val combined = ShortArray(totalSamples)
+        var offset = 0
+        for (i in pieces.indices) {
+            offset += gaps[i]
+            val piece = pieces[i]
+            System.arraycopy(piece, 0, combined, offset, piece.size)
+            offset += piece.size
+        }
+        return PcmResult(combined, sampleRate, elapsedMs)
+    }
+
+    suspend fun synthesizePcm16Streaming(
+        text: String,
+        sid: Int = defaultFemaleSid(),
+        speed: Float = 1.0f,
+        shouldContinue: () -> Boolean = { true },
+        onChunkReady: suspend (samples: ShortArray, gapBeforeSamples: Int) -> Unit,
+    ) {
         val safeSpeed = speed.coerceIn(0.5f, 2.5f)
         val maxTokens = if (architecture == ModelArchitecture.KOKORO) {
             (styleDim0 - 2).coerceIn(64, 480)
@@ -122,13 +158,80 @@ class MobeiLocalOnnxEngine private constructor(
         val stammerPieces = splitStammerPieces(text)
         val normalGapSamples = (sampleRate * 0.055f).toInt() // 句块间 55ms 自然呼吸停顿
         val stammerGapSamples = (sampleRate * (0.180f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt()
-        val pcmPieces = ArrayList<ShortArray>(stammerPieces.size)
-        val gapsBefore = ArrayList<Int>(stammerPieces.size)
-        var totalSamples = 0
+        var emittedAny = false
         var pendingStammerGap = false
+        val firstClauseMin = if (architecture == ModelArchitecture.PIPER_VITS && stammerPieces.size == 1 && text.length > 14) 3 else if (architecture == ModelArchitecture.PIPER_VITS) 6 else 5
+        val useMale = architecture == ModelArchitecture.PIPER_VITS && sid == PIPER_MALE_SID && secondaryMaleFile != null
+        val activeLex = if (useMale) maleLexicon else lexicon
 
         for ((pIdx, pieceText) in stammerPieces.withIndex()) {
-            val chunks = lexicon.tokenizeToChunks(pieceText, maxInnerTokens = maxTokens)
+            if (!shouldContinue()) return
+            val chunks = activeLex.tokenizeToChunks(
+                rawText = pieceText,
+                maxInnerTokens = maxTokens,
+                firstClauseMinWords = if (pIdx == 0) firstClauseMin else 6,
+            )
+            for (chunk in chunks) {
+                if (!shouldContinue()) return
+                val rawFloat = when (architecture) {
+                    ModelArchitecture.KOKORO -> runKokoroChunk(
+                        tokens = chunk,
+                        sid = sid.coerceIn(0, (kokoroSpeakerCount - 1).coerceAtLeast(0)),
+                        speed = safeSpeed,
+                    )
+                    ModelArchitecture.PIPER_VITS -> runPiperChunk(
+                        tokens = chunk,
+                        logicalSid = sid,
+                        speed = safeSpeed,
+                    )
+                }
+                if (rawFloat.isNotEmpty()) {
+                    val processed = postProcessToPcm16(rawFloat, sampleRate)
+                    if (processed.isNotEmpty()) {
+                        val gap = when {
+                            !emittedAny -> 0
+                            pendingStammerGap -> stammerGapSamples
+                            else -> normalGapSamples
+                        }
+                        pendingStammerGap = false
+                        emittedAny = true
+                        onChunkReady(processed, gap)
+                    }
+                }
+            }
+            if (pIdx < stammerPieces.lastIndex && emittedAny) {
+                pendingStammerGap = true
+            }
+        }
+    }
+
+    private inline fun runSynthesizeStreaming(
+        text: String,
+        sid: Int,
+        speed: Float,
+        onChunkReady: (samples: ShortArray, gapBeforeSamples: Int) -> Unit,
+    ) {
+        val safeSpeed = speed.coerceIn(0.5f, 2.5f)
+        val maxTokens = if (architecture == ModelArchitecture.KOKORO) {
+            (styleDim0 - 2).coerceIn(64, 480)
+        } else {
+            420
+        }
+        val stammerPieces = splitStammerPieces(text)
+        val normalGapSamples = (sampleRate * 0.055f).toInt()
+        val stammerGapSamples = (sampleRate * (0.180f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt()
+        var emittedAny = false
+        var pendingStammerGap = false
+        val firstClauseMin = if (architecture == ModelArchitecture.PIPER_VITS && stammerPieces.size == 1 && text.length > 14) 3 else if (architecture == ModelArchitecture.PIPER_VITS) 6 else 5
+        val useMale = architecture == ModelArchitecture.PIPER_VITS && sid == PIPER_MALE_SID && secondaryMaleFile != null
+        val activeLex = if (useMale) maleLexicon else lexicon
+
+        for ((pIdx, pieceText) in stammerPieces.withIndex()) {
+            val chunks = activeLex.tokenizeToChunks(
+                rawText = pieceText,
+                maxInnerTokens = maxTokens,
+                firstClauseMinWords = if (pIdx == 0) firstClauseMin else 6,
+            )
             for (chunk in chunks) {
                 val rawFloat = when (architecture) {
                     ModelArchitecture.KOKORO -> runKokoroChunk(
@@ -146,38 +249,20 @@ class MobeiLocalOnnxEngine private constructor(
                     val processed = postProcessToPcm16(rawFloat, sampleRate)
                     if (processed.isNotEmpty()) {
                         val gap = when {
-                            pcmPieces.isEmpty() -> 0
+                            !emittedAny -> 0
                             pendingStammerGap -> stammerGapSamples
                             else -> normalGapSamples
                         }
                         pendingStammerGap = false
-                        totalSamples += gap
-                        gapsBefore.add(gap)
-                        pcmPieces.add(processed)
-                        totalSamples += processed.size
+                        emittedAny = true
+                        onChunkReady(processed, gap)
                     }
                 }
             }
-            if (pIdx < stammerPieces.lastIndex && pcmPieces.isNotEmpty()) {
+            if (pIdx < stammerPieces.lastIndex && emittedAny) {
                 pendingStammerGap = true
             }
         }
-
-        if (pcmPieces.isEmpty()) {
-            return PcmResult(ShortArray(0), sampleRate, (System.nanoTime() - t0) / 1_000_000L)
-        }
-
-        val combined = ShortArray(totalSamples)
-        var offset = 0
-        for (i in pcmPieces.indices) {
-            offset += gapsBefore[i]
-            val piece = pcmPieces[i]
-            System.arraycopy(piece, 0, combined, offset, piece.size)
-            offset += piece.size
-        }
-
-        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
-        return PcmResult(combined, sampleRate, elapsedMs)
     }
 
     private fun getOrLoadMaleSession(): OrtSession? {
@@ -202,7 +287,7 @@ class MobeiLocalOnnxEngine private constructor(
     }
 
     private fun runPiperChunk(tokens: LongArray, logicalSid: Int, speed: Float): FloatArray {
-        val maleSession = if (logicalSid == 1) getOrLoadMaleSession() else null
+        val maleSession = if (logicalSid == PIPER_MALE_SID) getOrLoadMaleSession() else null
         val useMaleSession = maleSession != null
         val activeSession = maleSession ?: primarySession
         val inputNames = activeSession.inputNames.toList()
@@ -213,7 +298,9 @@ class MobeiLocalOnnxEngine private constructor(
         val langIdName = inputNames.firstOrNull { it == "langid" }
 
         val lengthScale = (piperLengthScale / speed).coerceIn(0.35f, 2.5f)
-        val scalesArr = floatArrayOf(piperNoiseScale, lengthScale, piperNoiseW)
+        val activeNoiseScale = if (useMaleSession) maleNoiseScale else piperNoiseScale
+        val activeNoiseW = if (useMaleSession) maleNoiseW else piperNoiseW
+        val scalesArr = floatArrayOf(activeNoiseScale, lengthScale, activeNoiseW)
         val lenArr = longArrayOf(tokens.size.toLong())
         val modelSid = if (!useMaleSession && primarySessionNumSpeakers > 1) {
             logicalSid.coerceIn(0, primarySessionNumSpeakers - 1).toLong()
@@ -361,6 +448,14 @@ class MobeiLocalOnnxEngine private constructor(
             LocalSpeaker(102, "zm_100", "磁性男声 100", "厚实有质感，适合深沉角色", isMale = true),
         )
 
+        val SUXIN_SPEAKER = LocalSpeaker(
+            PIPER_FEMALE_SID,
+            "zh_en-suxin-light",
+            "苏心轻语 极速",
+            "CosyVoice3 蒸馏极速女声",
+            isMale = false,
+        )
+
         val PIPER_DUAL_SPEAKERS = listOf(
             LocalSpeaker(PIPER_FEMALE_SID, "zh_CN-xiao_ya", "小雅女声 轻亮", "本地高响应女声，适合小说旁白", isMale = false),
             LocalSpeaker(PIPER_MALE_SID, "zh_CN-chaowen", "超文男声 朗润", "本地高响应男声，适合男生对白", isMale = true),
@@ -390,7 +485,6 @@ class MobeiLocalOnnxEngine private constructor(
         fun open(modelDir: File, threads: Int = defaultThreadCount()): MobeiLocalOnnxEngine {
             val voicesFile = File(modelDir, "voices.bin")
             val tokensFile = File(modelDir, "tokens.txt")
-            require(tokensFile.exists()) { "缺少音素表 tokens.txt" }
 
             val env = OrtEnvironment.getEnvironment()
             val opts = OrtSession.SessionOptions().apply {
@@ -400,6 +494,7 @@ class MobeiLocalOnnxEngine private constructor(
             }
 
             return if (voicesFile.exists()) {
+                require(tokensFile.exists()) { "缺少音素表 tokens.txt" }
                 val modelFile = resolveKokoroModelFile(modelDir)
                 val zhLexiconFile = File(modelDir, "lexicon-zh.txt")
                 val enLexiconFile = File(modelDir, "lexicon-us-en.txt").takeIf { it.exists() }
@@ -427,6 +522,7 @@ class MobeiLocalOnnxEngine private constructor(
                     secondaryMaleFile = null,
                     threads = threads,
                     lexicon = lexicon,
+                    maleLexicon = lexicon,
                     sampleRate = sampleRate,
                     availableSpeakers = CURATED_SPEAKERS,
                     kokoroSpeakerCount = numSpeakers,
@@ -436,6 +532,8 @@ class MobeiLocalOnnxEngine private constructor(
                     piperNoiseScale = 0f,
                     piperLengthScale = 1f,
                     piperNoiseW = 0f,
+                    maleNoiseScale = 0f,
+                    maleNoiseW = 0f,
                     primarySessionNumSpeakers = numSpeakers,
                 )
             } else {
@@ -444,11 +542,8 @@ class MobeiLocalOnnxEngine private constructor(
                 }?.sortedBy { it.name }.orEmpty()
                 require(onnxFiles.isNotEmpty()) { "缺少 Piper ONNX 模型文件" }
 
-                val lexiconFile = File(modelDir, "lexicon.txt")
-                require(lexiconFile.exists()) { "缺少中文词典 lexicon.txt" }
-                val lexicon = MobeiLexicon.load(tokensFile, lexiconFile, enLexiconFile = null, isPiper = true)
-
-                val femaleFile = onnxFiles.firstOrNull {
+                val suxinFile = onnxFiles.firstOrNull { it.name.contains("suxin", true) }
+                val femaleFile = suxinFile ?: onnxFiles.firstOrNull {
                     it.name.contains("xiao_ya", true) || it.name.contains("female", true) || it.name.contains("huayan", true)
                 }
                 val maleFile = onnxFiles.firstOrNull {
@@ -461,6 +556,28 @@ class MobeiLocalOnnxEngine private constructor(
                 } else {
                     null
                 }
+                val isPrimarySuxin = primaryFile.name.contains("suxin", true)
+                val isMaleSuxin = secondaryFile?.name?.contains("suxin", true) == true
+
+                if (isPrimarySuxin && (!tokensFile.exists() || tokensFile.length() < 1200L)) {
+                    val suxinJson = File(modelDir, "${primaryFile.name}.json")
+                    val generated = MobeiLexicon.parseTokensFromPiperJson(suxinJson)
+                    if (generated != null) {
+                        tokensFile.writeText(generated, Charsets.UTF_8)
+                    }
+                }
+                require(tokensFile.exists()) { "缺少音素表 tokens.txt" }
+
+                val lexiconFile = File(modelDir, "lexicon.txt")
+                require(lexiconFile.exists()) { "缺少中文词典 lexicon.txt" }
+                val lexicon = MobeiLexicon.load(
+                    tokensFile = tokensFile,
+                    zhLexiconFile = lexiconFile,
+                    enLexiconFile = null,
+                    isPiper = true,
+                    groupPadZero = isPrimarySuxin,
+                )
+                val maleLexicon = lexicon.withGroupPadZero(isMaleSuxin)
 
                 val primarySession = env.createSession(primaryFile.absolutePath, opts)
                 opts.close()
@@ -468,12 +585,19 @@ class MobeiLocalOnnxEngine private constructor(
                 val meta = primarySession.metadata.customMetadata
                 val sampleRate = meta["sample_rate"]?.toIntOrNull() ?: 22050
                 val nSpeakersMeta = meta["n_speakers"]?.toIntOrNull() ?: 1
-                val noiseScale = meta["noise_scale"]?.toFloatOrNull() ?: 0.667f
+                val noiseScale = if (isPrimarySuxin) 0f else (meta["noise_scale"]?.toFloatOrNull() ?: 0.667f)
                 val lengthScale = meta["length_scale"]?.toFloatOrNull() ?: 1.0f
-                val noiseW = meta["noise_w"]?.toFloatOrNull() ?: 0.8f
+                val noiseW = if (isPrimarySuxin) 0f else (meta["noise_w"]?.toFloatOrNull() ?: 0.8f)
+                val maleNoiseScale = if (isMaleSuxin) 0f else 0.667f
+                val maleNoiseW = if (isMaleSuxin) 0f else 0.8f
 
                 val speakers = when {
+                    secondaryFile != null && isPrimarySuxin -> listOf(
+                        SUXIN_SPEAKER,
+                        PIPER_DUAL_SPEAKERS[1],
+                    )
                     secondaryFile != null -> PIPER_DUAL_SPEAKERS
+                    isPrimarySuxin -> listOf(SUXIN_SPEAKER)
                     maleFile == primaryFile -> listOf(
                         LocalSpeaker(0, "zh_CN-chaowen", "超文男声 朗润", "本地高响应男声，适合小说朗读", isMale = true)
                     )
@@ -490,6 +614,7 @@ class MobeiLocalOnnxEngine private constructor(
                     secondaryMaleFile = secondaryFile,
                     threads = threads,
                     lexicon = lexicon,
+                    maleLexicon = maleLexicon,
                     sampleRate = sampleRate,
                     availableSpeakers = speakers,
                     kokoroSpeakerCount = 0,
@@ -499,6 +624,8 @@ class MobeiLocalOnnxEngine private constructor(
                     piperNoiseScale = noiseScale,
                     piperLengthScale = lengthScale,
                     piperNoiseW = noiseW,
+                    maleNoiseScale = maleNoiseScale,
+                    maleNoiseW = maleNoiseW,
                     primarySessionNumSpeakers = nSpeakersMeta,
                 )
             }
