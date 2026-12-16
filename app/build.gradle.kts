@@ -61,8 +61,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             val relSigning = signingConfigs.getByName("release")
             if (relSigning.storeFile != null && relSigning.storeFile!!.exists()) {
                 signingConfig = relSigning
@@ -89,6 +89,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
     }
 
