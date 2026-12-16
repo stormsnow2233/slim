@@ -118,7 +118,12 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")
+    val customOrtAar = fileTree("libs") { include("onnxruntime-android-*.aar") }.files.firstOrNull()
+    if (customOrtAar != null) {
+        implementation(files(customOrtAar))
+    } else {
+        implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")
+    }
     implementation("org.apache.commons:commons-compress:1.26.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
