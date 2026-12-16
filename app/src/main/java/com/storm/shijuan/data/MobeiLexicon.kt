@@ -45,7 +45,7 @@ class MobeiLexicon private constructor(
     fun tokenizeToChunks(
         rawText: String,
         maxInnerTokens: Int = MAX_INNER_TOKENS,
-        firstClauseMinWords: Int = if (isPiper) 6 else 5,
+        firstClauseMinWords: Int = if (isPiper) 20 else 10,
     ): List<LongArray> {
         var normalized = MobeiTextNormalizer.normalizeForKokoro(
             Normalizer.normalize(rawText, Normalizer.Form.NFC)
@@ -56,11 +56,11 @@ class MobeiLexicon private constructor(
         }
         if (normalized.isBlank()) return emptyList()
 
-        val defaultMin = if (isPiper) 6 else 5
+        val defaultMin = if (isPiper) 20 else 10
         val sentences = MobeiTextNormalizer.splitIntoSentences(
             normalized = normalized,
             minWords = defaultMin,
-            maxWords = if (isPiper) 45 else 20,
+            maxWords = if (isPiper) 46 else 24,
             firstClauseMinWords = firstClauseMinWords.coerceIn(1, defaultMin),
         ).ifEmpty { listOf(normalized) }
 
@@ -100,10 +100,86 @@ class MobeiLexicon private constructor(
         val n = words.size
         fun peekNextToneId(startIdx: Int): Int? {
             if (startIdx >= n) return null
-            val nw = words[startIdx]
-            if (nw == " " || isPunctuation(nw)) return null
-            val entry = lexicon[nw.lowercase()] ?: return null
-            return entry.firstOrNull { it in 64..68 }
+            val firstWord = words[startIdx]
+            if (firstWord == " " || isPunctuation(firstWord)) return null
+            val maxLook = minOf(maxPhraseLen, n - startIdx)
+            val sbLook = StringBuilder()
+            for (len in maxLook downTo 1) {
+                sbLook.setLength(0)
+                var valid = true
+                for (k in startIdx until startIdx + len) {
+                    val part = words[k]
+                    if (part == " " || isPunctuation(part)) {
+                        valid = false
+                        break
+                    }
+                    val prevCjk = sbLook.isNotEmpty() && MobeiTextNormalizer.isCjk(sbLook.last())
+                    val currCjk = part.isNotEmpty() && MobeiTextNormalizer.isCjk(part[0])
+                    if (k > startIdx && !(prevCjk && currCjk)) sbLook.append(' ')
+                    sbLook.append(part.lowercase())
+                }
+                if (!valid) continue
+                val entry = lexicon[sbLook.toString()]
+                if (entry != null) {
+                    return entry.firstOrNull { it in 64..68 }
+                }
+            }
+            return null
+        }
+
+        fun resolvePhones(vararg phones: String): IntArray? {
+            val out = IntArray(phones.size)
+            for (idx in phones.indices) {
+                out[idx] = tokenStr2Id[phones[idx]] ?: return null
+            }
+            return out
+        }
+
+        fun resolveContextualOverride(idx: Int, ch: String): IntArray? {
+            if (!isPiper) return null
+            val prev1 = words.getOrNull(idx - 1)?.singleOrNull()
+            val prev2 = words.getOrNull(idx - 2)?.singleOrNull()
+            val next1 = words.getOrNull(idx + 1)?.singleOrNull()
+            val prevCtx = buildString(4) {
+                for (k in maxOf(0, idx - 4) until idx) {
+                    val p = words[k]
+                    if (p.length == 1 && MobeiTextNormalizer.isCjk(p[0])) append(p) else setLength(0)
+                }
+            }
+            return when (ch) {
+                "地" -> {
+                    val isRedup = prev1 != null && prev2 != null && prev1 == prev2 && MobeiTextNormalizer.isCjk(prev1)
+                    val isAdvPrefix = ADVERBIAL_DE_PREFIXES.any { prevCtx.endsWith(it) }
+                    if (isRedup || isAdvPrefix) resolvePhones("d", "e", "5") else null
+                }
+                "得" -> {
+                    val modalBlockedPrev = prev1 != null && prev1 in "值觉记舍懒显变免省恨巴获求赢懂"
+                    val isModalPrev = prev1 != null && prev1 in "总非真还就我你他她它" && !modalBlockedPrev
+                    val isModalNext = next1 != null && next1 in "先去走回跑找想说问看听写做吃喝穿用拿放让把给等赶马立好有要能花用靠重离"
+                    val isVerbCompPrev = (prev1 != null && prev1 in VERB_COMPLEMENT_PREV_CHARS) ||
+                        prevCtx.endsWith("明白") || prevCtx.endsWith("清楚") || prevCtx.endsWith("糊涂") ||
+                        prevCtx.endsWith("高兴") || prevCtx.endsWith("开心") || prevCtx.endsWith("紧张")
+                    val compBlockedNext = next1 == null || next1 in "了到出住过以失罪胜意计手当力分主空宠道"
+                    when {
+                        !modalBlockedPrev && (isModalPrev && next1 != null && MobeiTextNormalizer.isCjk(next1) && !compBlockedNext || (prev1 == null || prev1 !in VERB_COMPLEMENT_PREV_CHARS) && isModalNext) ->
+                            resolvePhones("d", "ei", "3")
+                        isVerbCompPrev && next1 != null && MobeiTextNormalizer.isCjk(next1) && !compBlockedNext ->
+                            resolvePhones("d", "e", "5")
+                        else -> null
+                    }
+                }
+                "传" -> {
+                    val isBioTitle = prev1 != null && prev1 in "自外小别列正秘家言野评水传"
+                    val isVerbNext = next1 != null && next1 in "出来去开回递音神给到入达扬诵闻播话令召唤送承授世染统真热感动"
+                    if (!isBioTitle && isVerbNext) resolvePhones("ch", "uan", "2") else null
+                }
+                "差" -> {
+                    if (next1 != null && next1 in "点一不太很多劲评别距价错额强池" && prev1 !in listOf('出', '公', '钦', '参')) {
+                        resolvePhones("ch", "a", "4")
+                    } else null
+                }
+                else -> null
+            }
         }
 
         var i = 0
@@ -169,6 +245,10 @@ class MobeiLexicon private constructor(
                                 appendId(tid.toLong())
                             }
                         }
+                    } else if (isPiper && len == 1) {
+                        val contextual = resolveContextualOverride(i, w)
+                        val emitArr = contextual ?: found
+                        for (tid in emitArr) appendId(tid.toLong())
                     } else {
                         for (tid in found) appendId(tid.toLong())
                     }
@@ -417,6 +497,10 @@ class MobeiLexicon private constructor(
                 }
             }
 
+            if (isPiper && lexicon.size > 100) {
+                maxPhraseLen = maxOf(maxPhraseLen, injectNovelCompoundFallbacks(lexicon, tokenStr2Id))
+            }
+
             val bosId = if (isPiper) (tokenStr2Id["^"] ?: 1).toLong() else 0L
             val eosId = if (isPiper) (tokenStr2Id["$"] ?: 2).toLong() else 0L
             val breakChars = if (isPiper) {
@@ -663,5 +747,74 @@ class MobeiLexicon private constructor(
             "ios" to "ˌaɪoʊˈɛs",
             "ram" to "ɹˈæm",
         )
+
+        private val ADVERBIAL_DE_PREFIXES = setOf(
+            "猛", "逐渐", "渐渐", "不停", "不断", "不住", "不由", "拼命", "迅速", "飞快", "径直",
+            "冷静", "平静", "温柔", "惊愕", "疑惑", "愤怒", "无奈", "失望", "下意识",
+            "不动声色", "若无其事", "情不自禁", "不由自主", "小心翼翼",
+        )
+
+        private const val VERB_COMPLEMENT_PREV_CHARS =
+            "跑走说笑哭喊叫看听写做打吓惊气急累疼痛慌忙抓站坐飞吃喝长变显滑摔热冷好坏快慢高低多少远近亮暗懂惨重轻稳准"
+
+        private val PIPER_NOVEL_COMPOUND_FALLBACKS = mapOf(
+            "传来" to arrayOf("ch", "uan", "2", "l", "ai", "2"),
+            "传出" to arrayOf("ch", "uan", "2", "ch", "u", "1"),
+            "传回" to arrayOf("ch", "uan", "2", "h", "ui", "2"),
+            "传开" to arrayOf("ch", "uan", "2", "k", "ai", "1"),
+            "传到" to arrayOf("ch", "uan", "2", "d", "ao", "4"),
+            "传给" to arrayOf("ch", "uan", "2", "g", "ei", "3"),
+            "传音" to arrayOf("ch", "uan", "2", "Ø", "in", "1"),
+            "传话" to arrayOf("ch", "uan", "2", "h", "ua", "4"),
+            "传唤" to arrayOf("ch", "uan", "2", "h", "uan", "4"),
+            "传授" to arrayOf("ch", "uan", "2", "sh", "ou", "4"),
+            "差点儿" to arrayOf("ch", "a", "4", "d", "ian", "3", "Ø", "er", "5"),
+            "猛地" to arrayOf("m", "eng", "3", "d", "e", "5"),
+            "渐渐地" to arrayOf("j", "ian", "4", "j", "ian", "4", "d", "e", "5"),
+            "慢慢地" to arrayOf("m", "an", "4", "m", "an", "4", "d", "e", "5"),
+            "轻轻地" to arrayOf("q", "ing", "1", "q", "ing", "1", "d", "e", "5"),
+            "冷冷地" to arrayOf("l", "eng", "3", "l", "eng", "3", "d", "e", "5"),
+            "悄悄地" to arrayOf("q", "iao", "1", "q", "iao", "1", "d", "e", "5"),
+            "静静地" to arrayOf("j", "ing", "4", "j", "ing", "4", "d", "e", "5"),
+            "不停地" to arrayOf("b", "u", "4", "t", "ing", "2", "d", "e", "5"),
+            "不断地" to arrayOf("b", "u", "2", "d", "uan", "4", "d", "e", "5"),
+            "不住地" to arrayOf("b", "u", "2", "zh", "u", "4", "d", "e", "5"),
+            "微微地" to arrayOf("w", "ei", "1", "w", "ei", "1", "d", "e", "5"),
+            "淡淡地" to arrayOf("d", "an", "4", "d", "an", "4", "d", "e", "5"),
+            "深深地" to arrayOf("sh", "en", "1", "sh", "en", "1", "d", "e", "5"),
+            "默默地" to arrayOf("m", "o", "4", "m", "o", "4", "d", "e", "5"),
+            "变得" to arrayOf("b", "ian", "4", "d", "e", "5"),
+            "隐藏" to arrayOf("Ø", "in", "3", "c", "ang", "2"),
+            "露出" to arrayOf("l", "u", "4", "ch", "u", "1"),
+        )
+
+        private fun injectNovelCompoundFallbacks(
+            lexicon: HashMap<String, IntArray>,
+            tokenStr2Id: Map<String, Int>,
+        ): Int {
+            val sepId = tokenStr2Id["_"]
+            var maxAddedLen = 1
+            for ((word, phones) in PIPER_NOVEL_COMPOUND_FALLBACKS) {
+                if (lexicon.containsKey(word)) continue
+                val ids = ArrayList<Int>(phones.size + phones.size / 3)
+                var valid = true
+                for (p in phones) {
+                    val tid = tokenStr2Id[p]
+                    if (tid == null) {
+                        valid = false
+                        break
+                    }
+                    ids.add(tid)
+                    if (sepId != null && p in listOf("1", "2", "3", "4", "5")) {
+                        ids.add(sepId)
+                    }
+                }
+                if (valid && ids.isNotEmpty()) {
+                    lexicon[word] = ids.toIntArray()
+                    if (word.length > maxAddedLen) maxAddedLen = word.length
+                }
+            }
+            return maxAddedLen
+        }
     }
 }

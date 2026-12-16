@@ -424,7 +424,7 @@ class MobeiLocalOnnxEngineTest {
                 }
                 val totalMs = (System.nanoTime() - tStart) / 1_000_000L
                 println("[MobeiStream] chunks=$chunkCount, firstChunk=${firstChunkMs}ms, total=${totalMs}ms")
-                assertTrue("长句首段应拆块流式输出 (chunks=$chunkCount)", chunkCount >= 3)
+                assertTrue("长句应按自然意群流式输出 (chunks=$chunkCount)", chunkCount >= 2)
                 assertTrue("首块出声延迟应明显早于整句总耗时 ($firstChunkMs vs $totalMs)", firstChunkMs < totalMs)
             }
         }
@@ -533,4 +533,75 @@ class MobeiLocalOnnxEngineTest {
             workDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun softKneeLimiterProducesContinuousWaveformWithout092Cliff() {
+        val sr = 22050
+        val raw = FloatArray(sr / 2) { idx ->
+            (1.18 * kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * idx / sr)).toFloat()
+        }
+        val pcm = MobeiLocalOnnxEngine.postProcessToPcm16(raw, sr)
+        assertTrue(pcm.isNotEmpty())
+        var maxStep = 0
+        for (i in 1 until pcm.size) {
+            val step = kotlin.math.abs(pcm[i] - pcm[i - 1])
+            if (step > maxStep) maxStep = step
+        }
+        // 正弦波每样本理论最大步长约为 amplitude * 2*pi*220/22050 ≈ 2055；旧版 0.92->tanh 阶跃曾高达 ~6400
+        assertTrue("连续软膝限幅器不应出现瞬态台阶跳变: maxStep=$maxStep", maxStep < 3000)
+    }
+
+    @Test
+    fun resolvesChineseNovelContextualPolyphonesAndCohesiveCommaChunks() {
+        val suxinDir = File("/tmp/tts_probe/suxin")
+        assumeTrue(
+            "需要 /tmp/tts_probe/suxin 真实词典",
+            File(suxinDir, "lexicon.txt").exists() && File(suxinDir, "zh_en-suxin-light.int8-excldec.onnx.json").exists()
+        )
+        val dir = java.nio.file.Files.createTempDirectory("mobei_novel_lex").toFile()
+        try {
+            val tokFile = File(dir, "tokens.txt")
+            val parsed = MobeiLexicon.parseTokensFromPiperJson(File(suxinDir, "zh_en-suxin-light.int8-excldec.onnx.json"))!!
+            tokFile.writeText(parsed)
+            val lexFile = File(dir, "lexicon.txt")
+            File(suxinDir, "lexicon.txt").copyTo(lexFile)
+
+            val lex = MobeiLexicon.load(tokFile, lexFile, isPiper = true, groupPadZero = true)
+            // “冷冷地看着” 应读轻声 de5 (68)，不能错读成地面 dì (67)
+            val leng = lex.tokenizeToChunks("冷冷地")[0].toList()
+            assertEquals(68L, leng.last { it in 64L..68L })
+
+            // “留在原地” 保留名词读音 dì (67)
+            val yuandi = lex.tokenizeToChunks("原地")[0].toList()
+            assertEquals(67L, yuandi.last { it in 64L..68L })
+
+            // “我得先走了” 中的“得”读 děi (ei=31, 3声=66)；“跑得飞快” 读轻声 de5 (68)
+            val deiIds = lex.tokenizeToChunks("我得先走了")[0].toList()
+            assertTrue("我得先走了 应识别为 děi (ei=31): $deiIds", deiIds.contains(31L))
+            val paoIds = lex.tokenizeToChunks("跑得飞快")[0].toList()
+            assertTrue("跑得飞快 的“得”应读轻声 [d, e, 5]: $paoIds", paoIds.windowed(3).any { it == listOf(8L, 29L, 68L) })
+
+            // “传出” 应读 chuán (19+54+65)，不能回退为单字 zhuàn (18+54+67)
+            val chuanIds = lex.tokenizeToChunks("传出")[0].toList()
+            assertTrue("传出 应读 chuan2: $chuanIds", chuanIds[1] == 19L && chuanIds[3] == 65L)
+
+            // 正常 25 字多逗号叙述句应保持整句连续推理，不在短逗号处切碎语调
+            val coherent = lex.tokenizeToChunks("她微微一怔，抬头看向窗外，雪花正悄无声息地飘落下来。")
+            assertEquals(1, coherent.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun splitsInternalEllipsisPausesAndMarksParagraphEnds() {
+        val pieces = MobeiLocalOnnxEngine.splitPausePieces("他停了一下……慢慢地说道。")
+        assertEquals(2, pieces.size)
+        assertEquals(2, pieces[0].second)
+
+        val segs = TtsRoleSplitter.splitByRules(listOf("她轻声说道：“今晚风雪很大。”", "第二段开始。"))
+        assertTrue(segs.count { it.isParagraphEnd } == 2)
+        assertTrue(segs.last().isParagraphEnd)
+    }
 }
+

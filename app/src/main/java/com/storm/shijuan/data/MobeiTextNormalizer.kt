@@ -220,31 +220,50 @@ object MobeiTextNormalizer {
         maxWords: Int = 20,
         firstClauseMinWords: Int = minWords,
     ): List<String> {
-        val punctSet = setOf(',', '.', '!', '?', ';', ':')
-        val raw = ArrayList<String>()
+        val strongEndSet = setOf('.', '!', '?', ';')
+        val weakPauseSet = setOf(',', ':')
+        val punctSet = strongEndSet + weakPauseSet
+        val raw = ArrayList<Pair<String, Boolean>>() // piece to isStrongBreak
         val sb = StringBuilder()
-        for (ch in normalized) {
+        var idx = 0
+        while (idx < normalized.length) {
+            val ch = normalized[idx]
             sb.append(ch)
-            if (ch in punctSet) {
+            if (ch == '.') {
+                // 连续省略号 "..." 作为整体停顿符，不在点号中间强断句
+                var dots = 1
+                while (idx + 1 < normalized.length && normalized[idx + 1] == '.') {
+                    idx++
+                    sb.append('.')
+                    dots++
+                }
                 val part = sb.toString().trim()
-                if (part.isNotEmpty()) raw.add(part)
+                if (part.isNotEmpty()) raw.add(part to (dots == 1))
+                sb.setLength(0)
+            } else if (ch in punctSet) {
+                val part = sb.toString().trim()
+                if (part.isNotEmpty()) raw.add(part to (ch in strongEndSet))
                 sb.setLength(0)
             }
+            idx++
         }
         val tail = sb.toString().trim()
-        if (tail.isNotEmpty()) raw.add(tail)
+        if (tail.isNotEmpty()) raw.add(tail to true)
         if (raw.isEmpty()) return emptyList()
 
-        // 合并过短句
+        // 按句末强标点保持自然语气收尾；仅当弱停顿累计达到最小词数时才切分长从句
         val merged = ArrayList<String>()
         val buf = StringBuilder()
-        for (s in raw) {
-            if (buf.isNotEmpty() && !s.startsWith(",") && !s.startsWith(".")) {
-                // CJK 直接拼接或保留标点分隔
-            }
+        for ((s, isStrong) in raw) {
             buf.append(s)
+            val currentWords = countWords(buf.toString())
             val targetMin = if (merged.isEmpty()) firstClauseMinWords else minWords
-            if (countWords(buf.toString()) >= targetMin) {
+            val shouldSplit = if (isStrong) {
+                currentWords >= 2
+            } else {
+                currentWords >= targetMin
+            }
+            if (shouldSplit) {
                 merged.add(buf.toString().trim())
                 buf.setLength(0)
             }

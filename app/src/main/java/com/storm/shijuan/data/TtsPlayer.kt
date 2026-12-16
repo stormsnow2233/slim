@@ -431,7 +431,10 @@ object TtsPlayer {
 
             val baseSid = if (localSpeakerSid >= 0) localSpeakerSid else engine.defaultFemaleSid()
             val targetSid = engine.pickSpeakerForGender(baseSid, seg.gender)
-            val cacheKey = localPcmCacheKey(seg.text, targetSid, speed)
+            val effectiveSpeed = expressiveSpeedForSegment(speed, seg)
+            val nextSeg = segments.getOrNull(currentIndex + 1)
+            val tailPauseMs = computeTailPauseMs(seg, nextSeg, speed)
+            val cacheKey = localPcmCacheKey(seg.text, targetSid, effectiveSpeed)
             val cached = synchronized(localPcmLock) { localPcmCache[cacheKey] }
 
             if (cached != null) {
@@ -440,7 +443,7 @@ object TtsPlayer {
                     handleEmptyLocalSegment(seg)
                 } else {
                     consecutiveEmptyLocalSegments = 0
-                    playPcm16(cached, gen)
+                    playPcm16(cached, gen, tailPauseMs)
                     prefetchLocalUpcoming(ctx, currentIndex + 1, gen)
                 }
                 return@launch
@@ -462,7 +465,7 @@ object TtsPlayer {
                         engine.synthesizePcm16Streaming(
                             text = seg.text,
                             sid = targetSid,
-                            speed = speed,
+                            speed = effectiveSpeed,
                             shouldContinue = { isPlaying && gen == speakGeneration },
                         ) { piece, gapBefore ->
                             allPieces.add(piece)
@@ -474,7 +477,7 @@ object TtsPlayer {
                                 withContext(Dispatchers.Main.immediate) {
                                     if (isPlaying && gen == speakGeneration) {
                                         isBuffering = false
-                                        playPcm16Stream(channel, engine.sampleRate, gen)
+                                        playPcm16Stream(channel, engine.sampleRate, gen, tailPauseMs)
                                     }
                                 }
                             }
@@ -520,6 +523,36 @@ object TtsPlayer {
         }
     }
 
+    private fun expressiveSpeedForSegment(baseSpeed: Float, seg: TtsSegment): Float {
+        val safeBase = baseSpeed.coerceIn(0.5f, 2.5f)
+        val trimmed = seg.text.trimEnd('”', '」', '』', '"', '’', '）', ')', ' ', '\t')
+        val factor = when {
+            trimmed.endsWith("……") || trimmed.endsWith("...") || trimmed.endsWith("——") -> 0.95f
+            (trimmed.endsWith("！") || trimmed.endsWith("!")) && trimmed.length <= 26 -> 1.03f
+            (trimmed.endsWith("？") || trimmed.endsWith("?")) && trimmed.length <= 28 -> 1.015f
+            else -> 1.0f
+        }
+        return (safeBase * factor).coerceIn(0.5f, 2.5f)
+    }
+
+    private fun computeTailPauseMs(curr: TtsSegment, next: TtsSegment?, baseSpeed: Float): Int {
+        val trimmed = curr.text.trimEnd('”', '」', '』', '"', '’', '）', ')', ' ', '\t')
+        var pauseMs = when {
+            trimmed.endsWith("……") || trimmed.endsWith("...") || trimmed.endsWith("——") -> 300
+            trimmed.endsWith("！") || trimmed.endsWith("!") || trimmed.endsWith("？") || trimmed.endsWith("?") -> 220
+            trimmed.endsWith("。") || trimmed.endsWith(".") || trimmed.endsWith("；") || trimmed.endsWith(";") -> 165
+            else -> 95
+        }
+        if (curr.isParagraphEnd) {
+            pauseMs = maxOf(pauseMs + 110, 340)
+        }
+        if (next != null && next.gender != curr.gender) {
+            pauseMs = maxOf(pauseMs, 280)
+        }
+        val scale = (1.0f / baseSpeed.coerceIn(0.75f, 1.55f))
+        return (pauseMs * scale).toInt().coerceIn(70, 480)
+    }
+
     private fun handleEmptyLocalSegment(seg: TtsSegment) {
         if (seg.text.any { it.isLetterOrDigit() }) {
             consecutiveEmptyLocalSegments++
@@ -534,7 +567,7 @@ object TtsPlayer {
     }
 
     private fun localPcmCacheKey(text: String, sid: Int, speedVal: Float): String =
-        "$sid|${"%.2f".format(Locale.US, speedVal)}|${MobeiModelManager.modelRevision}|${text.hashCode()}|${text.length}"
+        "$sid|${"%.3f".format(Locale.US, speedVal)}|${MobeiModelManager.modelRevision}|${text.hashCode()}|${text.length}"
 
     private fun synthesizeLocalSegmentCached(
         text: String,
@@ -553,17 +586,18 @@ object TtsPlayer {
         return out
     }
 
-    private fun playPcm16(pcm: MobeiLocalOnnxEngine.PcmResult, gen: Long) {
+    private fun playPcm16(pcm: MobeiLocalOnnxEngine.PcmResult, gen: Long, tailPauseMs: Int = 120) {
         val ch = Channel<Pair<ShortArray, Int>>(1)
         ch.trySend(pcm.samples to 0)
         ch.close()
-        playPcm16Stream(ch, pcm.sampleRate, gen)
+        playPcm16Stream(ch, pcm.sampleRate, gen, tailPauseMs)
     }
 
     private fun playPcm16Stream(
         channel: Channel<Pair<ShortArray, Int>>,
         sampleRate: Int,
         gen: Long,
+        tailPauseMs: Int = 120,
     ) {
         releaseAudioTrack()
         pcmPlayJob = scope.launch(Dispatchers.IO) {
@@ -642,11 +676,13 @@ object TtsPlayer {
                     if (aborted) break
                 }
 
-                // 补写微量尾部静音并等待播放指针走完总帧数，避免截断尾音
+                // 按句末语气、段尾与对话切换写入自然呼吸停顿并等待播放指针走完总帧数
                 if (!aborted && writtenFrames > 0 && isActive && isPlaying && gen == speakGeneration) {
-                    val tailZero = ShortArray((sampleRate * 0.04f).toInt().coerceAtLeast(256))
-                    runCatching { built.write(tailZero, 0, tailZero.size, AudioTrack.WRITE_BLOCKING) }
-                    val deadlineMs = System.currentTimeMillis() + 550L
+                    val tailSamples = ((sampleRate * tailPauseMs) / 1000).coerceAtLeast(256)
+                    val tailZero = ShortArray(tailSamples)
+                    val tw = runCatching { built.write(tailZero, 0, tailZero.size, AudioTrack.WRITE_BLOCKING) }.getOrDefault(0)
+                    if (tw > 0) writtenFrames += tw
+                    val deadlineMs = System.currentTimeMillis() + tailPauseMs + 600L
                     while (isActive && isPlaying && gen == speakGeneration &&
                         runCatching { built.playbackHeadPosition }.getOrDefault(writtenFrames) < writtenFrames &&
                         System.currentTimeMillis() < deadlineMs
@@ -706,13 +742,14 @@ object TtsPlayer {
                 if (!isActive || !isPlaying || gen != speakGeneration) break
                 val nextSeg = segments.getOrNull(startIdx + offset) ?: break
                 val targetSid = engine.pickSpeakerForGender(baseSid, nextSeg.gender)
-                val key = localPcmCacheKey(nextSeg.text, targetSid, speed)
+                val effectiveSpeed = expressiveSpeedForSegment(speed, nextSeg)
+                val key = localPcmCacheKey(nextSeg.text, targetSid, effectiveSpeed)
                 val hit = synchronized(localPcmLock) { localPcmCache.containsKey(key) }
                 if (!hit) {
                     runCatching {
                         onnxMutex.withLock {
                             if (isActive && isPlaying && gen == speakGeneration) {
-                                synthesizeLocalSegmentCached(nextSeg.text, targetSid, speed, engine)
+                                synthesizeLocalSegmentCached(nextSeg.text, targetSid, effectiveSpeed, engine)
                             }
                         }
                     }

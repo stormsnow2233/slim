@@ -3,6 +3,7 @@ package com.storm.shijuan.data
 data class TtsSegment(
     val gender: String, // "N" 旁白, "M" 男声, "F" 女声
     val text: String,
+    val isParagraphEnd: Boolean = false,
 )
 
 /**
@@ -14,7 +15,7 @@ object TtsRoleSplitter {
     private val sentenceEndChars = setOf('。', '！', '？', '!', '?', '；', ';')
     private val trailingPunctChars = setOf('”', '」', '』', '"', '’', '）', ')', '》', '】', '…', '！', '？', '!', '?')
     private val maleHints = listOf(
-        "他", "少年", "男子", "男人", "大汉", "老者", "老人", "青年", "公子",
+        "他", "少年", "男子", "男子汉", "男人", "大汉", "老者", "老人", "青年", "公子",
         "师兄", "师弟", "师父", "师尊", "哥哥", "弟弟", "父亲", "爸爸", "爷爷",
         "伯父", "叔叔", "将军", "皇上", "陛下", "王爷", "少爷", "小子", "壮汉",
     )
@@ -43,12 +44,16 @@ object TtsRoleSplitter {
         for (rawPara in paragraphs) {
             val para = rawPara.trim()
             if (para.isBlank()) continue
+            val paraStartIdx = out.size
             val matches = quoteRegex.findAll(para).toList()
             if (matches.isEmpty()) {
                 consecutivePureDialogues = 0
                 appendNarration(para)
                 splitSentences(para).forEach { s ->
                     out.add(TtsSegment("N", s))
+                }
+                if (out.size > paraStartIdx) {
+                    out[out.lastIndex] = out.last().copy(isParagraphEnd = true)
                 }
                 continue
             }
@@ -123,6 +128,9 @@ object TtsRoleSplitter {
                     }
                 }
             }
+            if (out.size > paraStartIdx) {
+                out[out.lastIndex] = out.last().copy(isParagraphEnd = true)
+            }
         }
         return cleanTinyFragments(out)
     }
@@ -192,7 +200,10 @@ object TtsRoleSplitter {
             val prev = out.lastOrNull()
             // 仅把极短的语气/标点碎屑（<=2字且非独立成句）并入前一句同角色文本，避免按段合并
             if (prev != null && prev.gender == seg.gender && seg.text.length <= 2 && !seg.text.any { it in sentenceEndChars }) {
-                out[out.lastIndex] = prev.copy(text = "${prev.text}${seg.text}")
+                out[out.lastIndex] = prev.copy(
+                    text = "${prev.text}${seg.text}",
+                    isParagraphEnd = prev.isParagraphEnd || seg.isParagraphEnd,
+                )
             } else {
                 out.add(seg)
             }

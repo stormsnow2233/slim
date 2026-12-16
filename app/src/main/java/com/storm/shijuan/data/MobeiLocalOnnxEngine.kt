@@ -155,21 +155,29 @@ class MobeiLocalOnnxEngine private constructor(
         } else {
             420
         }
-        val stammerPieces = splitStammerPieces(text)
-        val normalGapSamples = (sampleRate * 0.055f).toInt() // 句块间 55ms 自然呼吸停顿
-        val stammerGapSamples = (sampleRate * (0.180f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt()
+        val pausePieces = splitPausePieces(text)
+        val normalGapSamples = (sampleRate * (0.075f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt() // 子句间 75ms 自然换气停顿
+        val stammerGapSamples = (sampleRate * (0.185f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt() // 结巴停顿 185ms
+        val hesitationGapSamples = (sampleRate * (0.255f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt() // 省略号犹疑停顿 255ms
         var emittedAny = false
-        var pendingStammerGap = false
-        val firstClauseMin = if (architecture == ModelArchitecture.PIPER_VITS && stammerPieces.size == 1 && text.length > 14) 3 else if (architecture == ModelArchitecture.PIPER_VITS) 6 else 5
+        var pendingGapKind = 0 // 0=normal, 1=stammer, 2=hesitation
+        // 仅超长首句在首个较大意群逗号处提前首包；中短句整句一次推理保留跨逗号连贯语调
+        val firstClauseMin = when {
+            architecture != ModelArchitecture.PIPER_VITS -> 10
+            pausePieces.size == 1 && text.length > 34 -> 12
+            else -> 20
+        }
         val useMale = architecture == ModelArchitecture.PIPER_VITS && sid == PIPER_MALE_SID && secondaryMaleFile != null
         val activeLex = if (useMale) maleLexicon else lexicon
+        val toneProfile = resolveToneProfile(sid)
 
-        for ((pIdx, pieceText) in stammerPieces.withIndex()) {
+        for ((pIdx, piecePair) in pausePieces.withIndex()) {
             if (!shouldContinue()) return
+            val (pieceText, nextGapKind) = piecePair
             val chunks = activeLex.tokenizeToChunks(
                 rawText = pieceText,
                 maxInnerTokens = maxTokens,
-                firstClauseMinWords = if (pIdx == 0) firstClauseMin else 6,
+                firstClauseMinWords = if (pIdx == 0) firstClauseMin else 20,
             )
             for (chunk in chunks) {
                 if (!shouldContinue()) return
@@ -186,21 +194,26 @@ class MobeiLocalOnnxEngine private constructor(
                     )
                 }
                 if (rawFloat.isNotEmpty()) {
-                    val processed = postProcessToPcm16(rawFloat, sampleRate)
+                    val processed = postProcessToPcm16(
+                        raw = rawFloat,
+                        sampleRate = sampleRate,
+                        toneProfile = toneProfile,
+                    )
                     if (processed.isNotEmpty()) {
                         val gap = when {
                             !emittedAny -> 0
-                            pendingStammerGap -> stammerGapSamples
+                            pendingGapKind == 2 -> hesitationGapSamples
+                            pendingGapKind == 1 -> stammerGapSamples
                             else -> normalGapSamples
                         }
-                        pendingStammerGap = false
+                        pendingGapKind = 0
                         emittedAny = true
                         onChunkReady(processed, gap)
                     }
                 }
             }
-            if (pIdx < stammerPieces.lastIndex && emittedAny) {
-                pendingStammerGap = true
+            if (pIdx < pausePieces.lastIndex && emittedAny && nextGapKind > 0) {
+                pendingGapKind = nextGapKind
             }
         }
     }
@@ -217,20 +230,27 @@ class MobeiLocalOnnxEngine private constructor(
         } else {
             420
         }
-        val stammerPieces = splitStammerPieces(text)
-        val normalGapSamples = (sampleRate * 0.055f).toInt()
-        val stammerGapSamples = (sampleRate * (0.180f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt()
+        val pausePieces = splitPausePieces(text)
+        val normalGapSamples = (sampleRate * (0.075f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt()
+        val stammerGapSamples = (sampleRate * (0.185f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt()
+        val hesitationGapSamples = (sampleRate * (0.255f / safeSpeed.coerceIn(0.85f, 1.35f))).toInt()
         var emittedAny = false
-        var pendingStammerGap = false
-        val firstClauseMin = if (architecture == ModelArchitecture.PIPER_VITS && stammerPieces.size == 1 && text.length > 14) 3 else if (architecture == ModelArchitecture.PIPER_VITS) 6 else 5
+        var pendingGapKind = 0
+        val firstClauseMin = when {
+            architecture != ModelArchitecture.PIPER_VITS -> 10
+            pausePieces.size == 1 && text.length > 34 -> 12
+            else -> 20
+        }
         val useMale = architecture == ModelArchitecture.PIPER_VITS && sid == PIPER_MALE_SID && secondaryMaleFile != null
         val activeLex = if (useMale) maleLexicon else lexicon
+        val toneProfile = resolveToneProfile(sid)
 
-        for ((pIdx, pieceText) in stammerPieces.withIndex()) {
+        for ((pIdx, piecePair) in pausePieces.withIndex()) {
+            val (pieceText, nextGapKind) = piecePair
             val chunks = activeLex.tokenizeToChunks(
                 rawText = pieceText,
                 maxInnerTokens = maxTokens,
-                firstClauseMinWords = if (pIdx == 0) firstClauseMin else 6,
+                firstClauseMinWords = if (pIdx == 0) firstClauseMin else 20,
             )
             for (chunk in chunks) {
                 val rawFloat = when (architecture) {
@@ -246,22 +266,37 @@ class MobeiLocalOnnxEngine private constructor(
                     )
                 }
                 if (rawFloat.isNotEmpty()) {
-                    val processed = postProcessToPcm16(rawFloat, sampleRate)
+                    val processed = postProcessToPcm16(
+                        raw = rawFloat,
+                        sampleRate = sampleRate,
+                        toneProfile = toneProfile,
+                    )
                     if (processed.isNotEmpty()) {
                         val gap = when {
                             !emittedAny -> 0
-                            pendingStammerGap -> stammerGapSamples
+                            pendingGapKind == 2 -> hesitationGapSamples
+                            pendingGapKind == 1 -> stammerGapSamples
                             else -> normalGapSamples
                         }
-                        pendingStammerGap = false
+                        pendingGapKind = 0
                         emittedAny = true
                         onChunkReady(processed, gap)
                     }
                 }
             }
-            if (pIdx < stammerPieces.lastIndex && emittedAny) {
-                pendingStammerGap = true
+            if (pIdx < pausePieces.lastIndex && emittedAny && nextGapKind > 0) {
+                pendingGapKind = nextGapKind
             }
+        }
+    }
+
+    private fun resolveToneProfile(sid: Int): ToneProfile {
+        if (architecture != ModelArchitecture.PIPER_VITS) return ToneProfile.NEUTRAL
+        val speaker = availableSpeakers.firstOrNull { it.sid == sid }
+        return when {
+            speaker?.code?.contains("suxin", ignoreCase = true) == true -> ToneProfile.SUXIN_SOFT_AIR
+            speaker?.isMale == true -> ToneProfile.MALE_BARITONE_SMOOTH
+            else -> ToneProfile.PIPER_WARM_FEMALE
         }
     }
 
@@ -419,6 +454,14 @@ class MobeiLocalOnnxEngine private constructor(
         const val DEFAULT_MALE_SID = 58   // Kokoro zm_009
 
         private val STAMMER_SPLIT_REGEX = Regex("""([\u4E00-\u9FFF]{1,2})[、,，]+(?=\1)""")
+        private val INTERNAL_ELLIPSIS_REGEX = Regex("""(?:…{1,}|(?<!\d)\.{3,})(?=\s*[\u4E00-\u9FFF]{2,})""")
+
+        internal enum class ToneProfile {
+            NEUTRAL,
+            SUXIN_SOFT_AIR,
+            PIPER_WARM_FEMALE,
+            MALE_BARITONE_SMOOTH,
+        }
 
         internal fun splitStammerPieces(text: String): List<String> {
             val matches = STAMMER_SPLIT_REGEX.findAll(text).toList()
@@ -435,6 +478,38 @@ class MobeiLocalOnnxEngine private constructor(
             val tail = text.substring(cursor)
             if (tail.isNotBlank()) out.add(tail)
             return out.ifEmpty { listOf(text) }
+        }
+
+        internal fun splitPausePieces(text: String): List<Pair<String, Int>> {
+            val stammers = splitStammerPieces(text)
+            val out = ArrayList<Pair<String, Int>>(stammers.size + 2)
+            for ((sIdx, piece) in stammers.withIndex()) {
+                val hasNextStammer = sIdx < stammers.lastIndex
+                val ellipses = INTERNAL_ELLIPSIS_REGEX.findAll(piece).toList()
+                if (ellipses.isEmpty()) {
+                    out.add(piece to if (hasNextStammer) 1 else 0)
+                    continue
+                }
+                var cursor = 0
+                for (m in ellipses) {
+                    val leftRaw = piece.substring(cursor, m.range.first).trim()
+                    if (leftRaw.any { MobeiTextNormalizer.isCjk(it) || it.isLetterOrDigit() }) {
+                        val lc = leftRaw.lastOrNull()
+                        val withComma = if (lc != null && lc in charArrayOf(',', '，', '、', '.', '。', '!', '！', '?', '？')) {
+                            leftRaw
+                        } else {
+                            "$leftRaw,"
+                        }
+                        out.add(withComma to 2)
+                    }
+                    cursor = m.range.last + 1
+                }
+                val tail = piece.substring(cursor).trim()
+                if (tail.isNotBlank()) {
+                    out.add(tail to if (hasNextStammer) 1 else 0)
+                }
+            }
+            return out.ifEmpty { listOf(text to 0) }
         }
 
         val CURATED_SPEAKERS = listOf(
@@ -585,11 +660,13 @@ class MobeiLocalOnnxEngine private constructor(
                 val meta = primarySession.metadata.customMetadata
                 val sampleRate = meta["sample_rate"]?.toIntOrNull() ?: 22050
                 val nSpeakersMeta = meta["n_speakers"]?.toIntOrNull() ?: 1
-                val noiseScale = if (isPrimarySuxin) 0f else (meta["noise_scale"]?.toFloatOrNull() ?: 0.667f)
+                val metaNoiseScale = meta["noise_scale"]?.toFloatOrNull() ?: 0.667f
+                val metaNoiseW = meta["noise_w"]?.toFloatOrNull() ?: 0.8f
+                val noiseScale = if (isPrimarySuxin) 0.30f else metaNoiseScale.coerceAtMost(0.50f)
                 val lengthScale = meta["length_scale"]?.toFloatOrNull() ?: 1.0f
-                val noiseW = if (isPrimarySuxin) 0f else (meta["noise_w"]?.toFloatOrNull() ?: 0.8f)
-                val maleNoiseScale = if (isMaleSuxin) 0f else 0.667f
-                val maleNoiseW = if (isMaleSuxin) 0f else 0.8f
+                val noiseW = if (isPrimarySuxin) 0.44f else metaNoiseW.coerceAtMost(0.62f)
+                val maleNoiseScale = if (isMaleSuxin) 0.30f else 0.48f
+                val maleNoiseW = if (isMaleSuxin) 0.44f else 0.60f
 
                 val speakers = when {
                     secondaryFile != null && isPrimarySuxin -> listOf(
@@ -642,11 +719,25 @@ class MobeiLocalOnnxEngine private constructor(
             return minOf(4, maxOf(2, cores / 2))
         }
 
-        internal fun postProcessToPcm16(raw: FloatArray, sampleRate: Int): ShortArray {
+        internal fun postProcessToPcm16(raw: FloatArray, sampleRate: Int): ShortArray =
+            postProcessToPcm16(raw, sampleRate, ToneProfile.NEUTRAL)
+
+        internal fun postProcessToPcm16(
+            raw: FloatArray,
+            sampleRate: Int,
+            toneProfile: ToneProfile,
+        ): ShortArray {
             if (raw.isEmpty()) return ShortArray(0)
-            // 1. 裁剪首尾多余空白（仅保留约 35ms 缓冲静音，提升连续听书衔接速度）
-            val threshold = 0.002f
-            val padSamples = (sampleRate * 0.035f).toInt()
+            var peak = 0f
+            for (s in raw) {
+                val av = abs(s)
+                if (av > peak) peak = av
+            }
+            if (peak < 1e-6f) return ShortArray(0)
+
+            // 1. 相对+底噪双重阈值裁剪首尾空白（保留 45ms 自然呼吸包络，防止削掉轻辅音与气声尾韵）
+            val threshold = maxOf(peak * 0.004f, 0.0008f)
+            val padSamples = (sampleRate * 0.045f).toInt()
             var start = 0
             while (start < raw.size && abs(raw[start]) < threshold) start++
             var end = raw.size - 1
@@ -657,28 +748,113 @@ class MobeiLocalOnnxEngine private constructor(
             val eIdx = (end + padSamples).coerceAtMost(raw.size - 1)
             val len = eIdx - sIdx + 1
 
-            // 2. 直流偏置消除
+            // 2. 直流偏置消除并拷入连续工作缓冲
             var sum = 0.0
             for (i in sIdx..eIdx) sum += raw[i]
             val mean = (sum / len).toFloat()
+            val work = FloatArray(len)
+            for (i in 0 until len) {
+                work[i] = raw[sIdx + i] - mean
+            }
 
-            // 3. 柔限幅 + 5ms 首尾淡入淡出防爆音 -> 转 16-bit PCM
-            val fadeSamples = minOf((sampleRate * 0.005f).toInt().coerceAtLeast(1), len / 4)
+            // 3. 轻度人声暖声平衡（柔和去金属高刺音 + 为薄亮音色补充低频胸腔感）
+            when (toneProfile) {
+                ToneProfile.PIPER_WARM_FEMALE -> {
+                    applyShelfBiquad(work, sampleRate, freqHz = 250.0, gainDb = 2.2, highShelf = false)
+                    applyShelfBiquad(work, sampleRate, freqHz = 4900.0, gainDb = -2.5, highShelf = true)
+                }
+                ToneProfile.MALE_BARITONE_SMOOTH -> {
+                    applyShelfBiquad(work, sampleRate, freqHz = 5200.0, gainDb = -1.8, highShelf = true)
+                }
+                ToneProfile.SUXIN_SOFT_AIR -> {
+                    applyShelfBiquad(work, sampleRate, freqHz = 5800.0, gainDb = -1.4, highShelf = true)
+                }
+                ToneProfile.NEUTRAL -> Unit
+            }
+
+            // 4. 长短句一致的轻度响度均衡（仅作用于有效有声段，绝不放大极短气声与静音底噪）
+            var sqSum = 0.0
+            for (v in work) sqSum += v * v
+            val rms = kotlin.math.sqrt(sqSum / len).toFloat()
+            val gain = if (len >= (sampleRate * 0.18f).toInt() && rms > 0.014f) {
+                (0.105f / rms).coerceIn(0.78f, 1.55f)
+            } else {
+                1.0f
+            }
+
+            // 5. C1 连续软膝限幅器（消除旧版 0.92->tanh 的 21% 阶跃突变）+ 8ms 余弦淡入淡出
+            val knee = 0.84f
+            val headroom = 0.145f // 上限渐近 0.985f，在 x=0.84 处值和一阶导数完全连续
+            val fadeSamples = minOf((sampleRate * 0.008f).toInt().coerceAtLeast(1), len / 4)
             val out = ShortArray(len)
             for (i in 0 until len) {
-                var v = raw[sIdx + i] - mean
-                if (abs(v) > 0.92f) {
-                    v = tanh(v.toDouble()).toFloat()
+                var v = work[i] * gain
+                val av = abs(v)
+                if (av > knee) {
+                    val soft = knee + headroom * tanh(((av - knee) / headroom).toDouble()).toFloat()
+                    v = if (v >= 0f) soft else -soft
                 }
                 if (i < fadeSamples) {
-                    v *= (i.toFloat() / fadeSamples.toFloat())
+                    val t = i.toDouble() / fadeSamples.toDouble()
+                    v *= (0.5 * (1.0 - kotlin.math.cos(kotlin.math.PI * t))).toFloat()
                 } else if (i >= len - fadeSamples) {
-                    v *= ((len - 1 - i).toFloat() / fadeSamples.toFloat())
+                    val t = (len - 1 - i).toDouble() / fadeSamples.toDouble()
+                    v *= (0.5 * (1.0 - kotlin.math.cos(kotlin.math.PI * t))).toFloat()
                 }
                 val scaled = (v * 32767f).roundToInt().coerceIn(-32768, 32767)
                 out[i] = scaled.toShort()
             }
             return out
+        }
+
+        private fun applyShelfBiquad(
+            samples: FloatArray,
+            sampleRate: Int,
+            freqHz: Double,
+            gainDb: Double,
+            highShelf: Boolean,
+        ) {
+            if (samples.isEmpty() || sampleRate <= 0) return
+            val clampedFc = freqHz.coerceIn(60.0, sampleRate * 0.45)
+            val a = Math.pow(10.0, gainDb / 40.0)
+            val w0 = 2.0 * kotlin.math.PI * clampedFc / sampleRate
+            val cosW = kotlin.math.cos(w0)
+            val sinW = kotlin.math.sin(w0)
+            val slope = 0.72
+            val alpha = sinW / 2.0 * kotlin.math.sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
+            val twoSqrtAAlpha = 2.0 * kotlin.math.sqrt(a) * alpha
+
+            val a0: Double
+            val b0: Double
+            val b1: Double
+            val b2: Double
+            val a1: Double
+            val a2: Double
+            if (highShelf) {
+                a0 = (a + 1.0) - (a - 1.0) * cosW + twoSqrtAAlpha
+                b0 = a * ((a + 1.0) + (a - 1.0) * cosW + twoSqrtAAlpha) / a0
+                b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW) / a0
+                b2 = a * ((a + 1.0) + (a - 1.0) * cosW - twoSqrtAAlpha) / a0
+                a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosW) / a0
+                a2 = ((a + 1.0) - (a - 1.0) * cosW - twoSqrtAAlpha) / a0
+            } else {
+                a0 = (a + 1.0) + (a - 1.0) * cosW + twoSqrtAAlpha
+                b0 = a * ((a + 1.0) - (a - 1.0) * cosW + twoSqrtAAlpha) / a0
+                b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosW) / a0
+                b2 = a * ((a + 1.0) - (a - 1.0) * cosW - twoSqrtAAlpha) / a0
+                a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosW) / a0
+                a2 = ((a + 1.0) + (a - 1.0) * cosW - twoSqrtAAlpha) / a0
+            }
+
+            var z1 = 0.0
+            var z2 = 0.0
+            for (i in samples.indices) {
+                val x = samples[i].toDouble()
+                val y = b0 * x + z1
+                z1 = b1 * x - a1 * y + z2
+                z2 = b2 * x - a2 * y
+                samples[i] = y.toFloat()
+            }
         }
 
         fun encodeWavBytes(pcm: ShortArray, sampleRate: Int): ByteArray {
