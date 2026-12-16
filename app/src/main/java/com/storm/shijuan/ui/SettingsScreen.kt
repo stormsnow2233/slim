@@ -1204,7 +1204,7 @@ fun AboutScreen(
                             iconPressing = true
                             val vibJob = scope.launch {
                                 val startMs = System.currentTimeMillis()
-                                val totalMs = 10_000L
+                                val totalMs = 5_000L
                                 while (true) {
                                     val elapsed = System.currentTimeMillis() - startMs
                                     if (elapsed >= totalMs) {
