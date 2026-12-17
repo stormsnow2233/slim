@@ -206,153 +206,198 @@ fun SearchScreen(
         )
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    val isMd2 = LocalMd2Mode.current
+    Column(
+        Modifier
+            .fillMaxSize()
+            .then(if (isMd2) Modifier else Modifier.statusBarsPadding())
+    ) {
+
+        val clearSearch = {
+            val prevSeq = searchSeq
+            BookRepo.cancelSearch("search_$prevSeq")
+            searchJob?.cancel()
+            searchSeq++
+            keyword = ""
+            searched = ""
+            results = emptyMap()
+            filterSource = null
+            running = false
+        }
 
         // ── 搜索框 ──
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                }
-            } else {
-                DrawerButton(onClick = onOpenDrawer)
+        if (isMd2) {
+            Md2TopAppBar(
+                navigationIcon = {
+                    if (onBack != null) Md2BackIconButton(onBack)
+                    else DrawerButton(onClick = onOpenDrawer)
+                },
+                titleContent = {
+                    Md2ToolbarSearchField(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        placeholder = "书名或作者",
+                        onSearch = { doSearch(keyword) },
+                        onClear = clearSearch,
+                        modifier = Modifier.weight(1f),
+                        inputModifier = Modifier.focusRequester(focusRequester),
+                    )
+                },
+                actions = {
+                    val fg = md2BarContentColor()
+                    IconButton(
+                        onClick = { doSearch(keyword) },
+                        enabled = !running && keyword.isNotBlank(),
+                    ) {
+                        if (running) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = fg,
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Search, "搜索", tint = fg)
+                        }
+                    }
+                },
+            )
+            if (running) {
+                AdaptiveLinearProgressIndicator(
+                    progress = { 0.75f },
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    color = MaterialTheme.colorScheme.secondary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
             }
-            Spacer(Modifier.width(8.dp))
-            if (isMiuix) {
-                top.yukonga.miuix.kmp.basic.TextField(
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    }
+                } else {
+                    DrawerButton(onClick = onOpenDrawer)
+                }
+                Spacer(Modifier.width(8.dp))
+                if (isMiuix) {
+                    top.yukonga.miuix.kmp.basic.TextField(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        modifier = Modifier.weight(1f).height(52.dp).focusRequester(focusRequester),
+                        insideMargin = androidx.compose.ui.unit.DpSize(12.dp, 8.dp),
+                        label = "书名或作者",
+                        useLabelAsPlaceholder = true,
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 14.dp, end = 8.dp).size(20.dp),
+                            )
+                        },
+                        trailingIcon = {
+                            if (keyword.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = clearSearch,
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "清空",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { doSearch(keyword) }),
+                    )
+                } else TextField(
                     value = keyword,
                     onValueChange = { keyword = it },
-                    modifier = Modifier.weight(1f).height(52.dp).focusRequester(focusRequester),
-                    insideMargin = androidx.compose.ui.unit.DpSize(12.dp, 8.dp),
-                    label = "书名或作者",
-                    useLabelAsPlaceholder = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .focusRequester(focusRequester),
+                    placeholder = { Text("书名或作者", style = MaterialTheme.typography.bodyLarge) },
                     singleLine = true,
+                    shape = adaptiveShape(14.dp, 4.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    ),
                     leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 14.dp, end = 8.dp).size(20.dp),
-                        )
+                        Icon(Icons.Rounded.Search, null, Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     },
                     trailingIcon = {
                         if (keyword.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {
-                                            val prevSeq = searchSeq
-                                            BookRepo.cancelSearch("search_$prevSeq")
-                                            searchJob?.cancel()
-                                            searchSeq++
-                                            keyword = ""
-                                            searched = ""
-                                            results = emptyMap()
-                                            filterSource = null
-                                            running = false
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "清空",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                            IconButton(onClick = clearSearch) {
+                                Icon(Icons.Rounded.Close, "清空", Modifier.size(18.dp))
                             }
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { doSearch(keyword) }),
                 )
-            } else TextField(
-                value = keyword,
-                onValueChange = { keyword = it },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(52.dp)
-                    .focusRequester(focusRequester),
-                placeholder = { Text("书名或作者", style = MaterialTheme.typography.bodyLarge) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                ),
-                leadingIcon = {
-                    Icon(Icons.Rounded.Search, null, Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                },
-                trailingIcon = {
-                    if (keyword.isNotEmpty()) {
-                        IconButton(onClick = {
-                            val prevSeq = searchSeq
-                            BookRepo.cancelSearch("search_$prevSeq")
-                            searchJob?.cancel()
-                            searchSeq++
-                            keyword = ""
-                            searched = ""
-                            results = emptyMap()
-                            filterSource = null
-                            running = false
-                        }) {
-                            Icon(Icons.Rounded.Close, "清空", Modifier.size(18.dp))
-                        }
+                Spacer(Modifier.width(8.dp))
+                FilledIconButton(
+                    onClick = { doSearch(keyword) },
+                    enabled = !running && keyword.isNotBlank(),
+                    modifier = Modifier.size(52.dp),
+                    shape = adaptiveShape(14.dp, 4.dp),
+                ) {
+                    if (running) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(Icons.Rounded.ArrowForward, "搜索")
                     }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { doSearch(keyword) }),
-            )
-            Spacer(Modifier.width(8.dp))
-            FilledIconButton(
-                onClick = { doSearch(keyword) },
-                enabled = !running && keyword.isNotBlank(),
-                modifier = Modifier.size(52.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                if (running) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Icon(Icons.Rounded.ArrowForward, "搜索")
                 }
+            }
+
+            // 搜索进度轻量指示（纯净无多余面板）
+            if (running) {
+                AdaptiveLinearProgressIndicator(
+                    progress = { 0.75f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .height(3.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
             }
         }
 
-        // 搜索进度轻量指示（纯净无多余面板）
-        if (running) {
-            AdaptiveLinearProgressIndicator(
-                progress = { 0.75f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .height(3.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-            )
-        }
+        if (isMd2) Spacer(Modifier.height(6.dp))
 
         // ── 开发者模式：搜索框下方展示所有源的详细诊断 + 完整日志入口 ──
         if (store.isDevModeEnabled) {
             var showDevLogDialog by remember { mutableStateOf(false) }
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp),
+                color = if (isMd2) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shadowElevation = if (isMd2) 2.dp else 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -420,6 +465,9 @@ fun SearchScreen(
                 val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
                 AlertDialog(
                     onDismissRequest = { showDevLogDialog = false },
+                    shape = adaptiveDialogShape(),
+                    containerColor = adaptiveDialogColor(),
+                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
                     text = {
                         Column(
@@ -473,6 +521,9 @@ fun SearchScreen(
                         if (showClearHistoryConfirm) {
                             AlertDialog(
                                 onDismissRequest = { showClearHistoryConfirm = false },
+                                shape = adaptiveDialogShape(),
+                                containerColor = adaptiveDialogColor(),
+                                tonalElevation = adaptiveDialogTonalElevation(),
                                 title = { Text("清空搜索历史") },
                                 text = { Text("确定要清空全部最近搜索记录吗？") },
                                 confirmButton = {
@@ -574,7 +625,7 @@ private fun BookRow(m: MergedBook, onOpen: (Book) -> Unit, modifier: Modifier = 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(adaptiveShape(12.dp, 2.dp))
             .clickable { onOpen(b) }
             .padding(vertical = 10.dp, horizontal = 4.dp),
     ) {
@@ -650,6 +701,7 @@ private fun BookRow(m: MergedBook, onOpen: (Book) -> Unit, modifier: Modifier = 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FlowRowChips(items: List<String>, maxLines: Int = Int.MAX_VALUE, onClick: (String) -> Unit) {
+    val isMd2 = LocalMd2Mode.current
     FlowRow(
         maxLines = maxLines,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -657,8 +709,10 @@ private fun FlowRowChips(items: List<String>, maxLines: Int = Int.MAX_VALUE, onC
     ) {
         items.forEach { t ->
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                shape = if (isMd2) Md2ChipShape else RoundedCornerShape(8.dp),
+                color = if (isMd2) MaterialTheme.colorScheme.surface
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                shadowElevation = if (isMd2) 1.dp else 0.dp,
                 onClick = { onClick(t) },
             ) {
                 Text(

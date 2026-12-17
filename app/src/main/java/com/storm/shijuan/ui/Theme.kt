@@ -433,7 +433,11 @@ fun ShijuanTheme(
             val seed = Color(customSeedColor)
             when (themeStyle) {
                 AppThemeStyle.Classic -> {
-                    val m3Scheme = ThemeColorGenerator.generateMaterialScheme(seed, effectiveDark)
+                    val m3Scheme = if (md2Active) {
+                        ThemeColorGenerator.generateMd2Scheme(seed, effectiveDark)
+                    } else {
+                        ThemeColorGenerator.generateMaterialScheme(seed, effectiveDark)
+                    }
                     val baseMiuix = if (effectiveDark) top.yukonga.miuix.kmp.theme.darkColorScheme() else top.yukonga.miuix.kmp.theme.lightColorScheme()
                     val mColors = baseMiuix.copy(
                         primary = m3Scheme.primary,
@@ -478,7 +482,8 @@ fun ShijuanTheme(
         SideEffect {
             val window = (context as? Activity)?.window ?: return@SideEffect
             val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !effectiveDark
+            val md2DarkToolbar = md2Active && !effectiveDark && ThemeColorGenerator.calculateLuminance(colors.primary) <= 0.55f
+            controller.isAppearanceLightStatusBars = !effectiveDark && !md2DarkToolbar
             controller.isAppearanceLightNavigationBars = !effectiveDark
             @Suppress("DEPRECATION")
             window.statusBarColor = Color.Transparent.toArgb()
@@ -510,7 +515,7 @@ fun ShijuanTheme(
     CompositionLocalProvider(
         LocalAppThemeStyle provides themeStyle,
         LocalAppThemeSeedColor provides (customSeedColor?.let { Color(it) }),
-        LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode),
+        LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode && !md2Active),
         LocalEinkMode provides isEinkMode,
         LocalEinkDark provides isEinkDark,
         LocalM3ExpressiveEnabled provides expressiveActive,

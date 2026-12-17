@@ -268,6 +268,7 @@ fun DetailScreen(
         }
     }
 
+    val isMd2 = LocalMd2Mode.current
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (verifyTarget != null) {
             CloudflareVerifyDialog(
@@ -282,8 +283,8 @@ fun DetailScreen(
             )
         }
 
-        // 背景：封面虚化
-        if (full.cover.isNotBlank()) AsyncImageBlur(full.cover)
+        // 背景：封面虚化（MD2 模式下保持纯净浅灰/深灰底色）
+        if (full.cover.isNotBlank() && !isMd2) AsyncImageBlur(full.cover)
 
         AnimatedVisibility(
             visible = true,
@@ -292,38 +293,20 @@ fun DetailScreen(
             Column(Modifier.fillMaxSize()) {
 
                 // ── 顶栏（右上角三点菜单） ──
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack, "返回",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (!loading && toc.isNotEmpty()) {
-                        Text(
-                            "${toc.size} 章", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(2.dp))
-                    }
+                val tocCountText = if (!loading && toc.isNotEmpty()) "${toc.size} 章" else null
+                val moreMenuBlock: @Composable () -> Unit = {
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(
-                                Icons.Rounded.MoreVert, "更多",
-                                tint = MaterialTheme.colorScheme.onBackground,
+                                Icons.Rounded.MoreVert,
+                                "更多",
+                                tint = if (isMd2) LocalContentColor.current else MaterialTheme.colorScheme.onBackground,
                             )
                         }
                         DropdownMenu(
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = adaptiveDialogShape(14.dp),
                             containerColor = MaterialTheme.colorScheme.surface,
                         ) {
                             if (!full.isLocalOrImported && !full.external) {
@@ -393,155 +376,210 @@ fun DetailScreen(
                         }
                     }
                 }
-
-                Row(Modifier.padding(horizontal = 20.dp)) {
-                    BookCover(
-                        cover = full.cover,
-                        name = full.name,
-                        modifier = Modifier.size(width = 104.dp, height = 148.dp),
-                        corner = 10.dp,
+                if (isMd2) {
+                    Md2TopAppBar(
+                        title = full.name,
+                        subtitle = tocCountText,
+                        navigationIcon = { Md2BackIconButton(onBack) },
+                        actions = { moreMenuBlock() },
                     )
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            full.name,
-                            style = MaterialTheme.typography.headlineMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            full.author.ifBlank { "佚名" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val metaParts = listOfNotNull(
-                            full.kind.takeIf { it.isNotBlank() },
-                            full.latest.takeIf { it.isNotBlank() }?.let { "更新 ${it.take(10)}" },
-                        )
-                        if (metaParts.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                metaParts.joinToString("  "),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack, "返回",
+                                tint = MaterialTheme.colorScheme.onBackground,
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        if (full.external) {
-                            Button(
-                                onClick = {
-                                    runCatching {
-                                        ctx.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(full.downloadUrl.ifBlank { full.url }))
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("打开下载页")
-                            }
-                        } else {
-                            Button(
-                                onClick = { read(startIdx, fromContinue = true) },
-                                enabled = toc.isNotEmpty(),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Icon(Icons.Rounded.MenuBook, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.weight(1f))
+                        if (tocCountText != null) {
+                            Text(
+                                tocCountText, style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(2.dp))
+                        }
+                        moreMenuBlock()
+                    }
+                }
+
+                val headerContent: @Composable () -> Unit = {
+                    Column(Modifier.fillMaxWidth()) {
+                        if (isMd2) Spacer(Modifier.height(14.dp))
+                        Row(Modifier.padding(horizontal = if (isMd2) 16.dp else 20.dp)) {
+                            BookCover(
+                                cover = full.cover,
+                                name = full.name,
+                                modifier = Modifier.size(width = 104.dp, height = 148.dp),
+                                corner = if (isMd2) 2.dp else 10.dp,
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    when {
-                                        startName.isNotBlank() -> {
-                                            val pageStr = if (startPage > 0) " (第${startPage + 1}页)" else ""
-                                            "继续阅读 ${startName.take(8)}$pageStr"
-                                        }
-                                        toc.isNotEmpty() -> "开始阅读"
-                                        loading -> "加载中…"
-                                        else -> "暂无目录"
-                                    },
-                                    maxLines = 1,
+                                    full.name,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    full.author.ifBlank { "佚名" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                val metaParts = listOfNotNull(
+                                    full.kind.takeIf { it.isNotBlank() },
+                                    full.latest.takeIf { it.isNotBlank() }?.let { "更新 ${it.take(10)}" },
+                                )
+                                if (metaParts.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        metaParts.joinToString("  "),
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                if (full.external) {
+                                    Button(
+                                        onClick = {
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(full.downloadUrl.ifBlank { full.url }))
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = adaptiveButtonShape(10.dp),
+                                        elevation = md2ButtonElevation(),
+                                    ) {
+                                        Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("打开下载页")
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { read(startIdx, fromContinue = true) },
+                                        enabled = toc.isNotEmpty(),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = adaptiveButtonShape(10.dp),
+                                        elevation = md2ButtonElevation(),
+                                    ) {
+                                        Icon(Icons.Rounded.MenuBook, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            when {
+                                                startName.isNotBlank() -> {
+                                                    val pageStr = if (startPage > 0) " (第${startPage + 1}页)" else ""
+                                                    "继续阅读 ${startName.take(8)}$pageStr"
+                                                }
+                                                toc.isNotEmpty() -> "开始阅读"
+                                                loading -> "加载中…"
+                                                else -> "暂无目录"
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
 
-                Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(if (isMd2) 12.dp else 18.dp))
 
-                // 简介
-                if (full.intro.isNotBlank()) {
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        Text(
-                            full.intro,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = if (expandedIntro) 40 else 3,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 21.sp,
-                        )
-                        TextButton(
-                            onClick = { expandedIntro = !expandedIntro },
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.height(30.dp),
+                        // 简介
+                        if (full.intro.isNotBlank()) {
+                            Column(Modifier.padding(horizontal = if (isMd2) 16.dp else 20.dp)) {
+                                Text(
+                                    full.intro,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (expandedIntro) 40 else 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    lineHeight = 21.sp,
+                                )
+                                TextButton(
+                                    onClick = { expandedIntro = !expandedIntro },
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.height(30.dp),
+                                ) {
+                                    Text(if (expandedIntro) "收起" else "展开简介", fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        if (isMd2) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        }
+
+                        // 操作行
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (isMd2) 2.dp else 0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(if (expandedIntro) "收起" else "展开简介", fontSize = 12.sp)
+                            TextButton(onClick = {
+                                if (inShelf) {
+                                    store.removeFromShelf(full.url, full.sourceId)
+                                    inShelf = false
+                                } else {
+                                    store.addToShelf(full)
+                                    inShelf = true
+                                    val snapshot = full
+                                    val tocSnapshot = toc
+                                    scope.launch(Dispatchers.IO) {
+                                        if (tocSnapshot.isNotEmpty()) store.saveToc(snapshot.url, tocSnapshot)
+                                        CoverCache.ensureCached(ctx, snapshot.cover)
+                                    }
+                                }
+                                onShelfChanged()
+                            }) {
+                                Icon(
+                                    if (inShelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                    null, Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(if (inShelf) "已在书架" else "加入书架")
+                            }
+                            TextButton(onClick = { showToc = true }, enabled = !full.external) {
+                                Icon(Icons.Rounded.FormatListBulleted, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("目录")
+                            }
+                            TextButton(
+                                onClick = { orderAscending = !orderAscending },
+                                enabled = !full.external,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            ) {
+                                Icon(Icons.Rounded.SwapVert, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (orderAscending) "正序" else "倒序", fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (toc.isNotEmpty()) {
+                                TextButton(onClick = { read(toc.size - 1) }) {
+                                    Text("看最新")
+                                }
+                            }
                         }
                     }
                 }
-
-                // 操作行
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = {
-                        if (inShelf) {
-                            store.removeFromShelf(full.url, full.sourceId)
-                            inShelf = false
-                        } else {
-                            store.addToShelf(full)
-                            inShelf = true
-                            val snapshot = full
-                            val tocSnapshot = toc
-                            scope.launch(Dispatchers.IO) {
-                                if (tocSnapshot.isNotEmpty()) store.saveToc(snapshot.url, tocSnapshot)
-                                CoverCache.ensureCached(ctx, snapshot.cover)
-                            }
-                        }
-                        onShelfChanged()
-                    }) {
-                        Icon(
-                            if (inShelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                            null, Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(if (inShelf) "已在书架" else "加入书架")
-                    }
-                    TextButton(onClick = { showToc = true }, enabled = !full.external) {
-                        Icon(Icons.Rounded.FormatListBulleted, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("目录")
-                    }
-                    TextButton(
-                        onClick = { orderAscending = !orderAscending },
-                        enabled = !full.external,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                    ) {
-                        Icon(Icons.Rounded.SwapVert, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (orderAscending) "正序" else "倒序", fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (toc.isNotEmpty()) {
-                        TextButton(onClick = { read(toc.size - 1) }) {
-                            Text("看最新")
-                        }
-                    }
+                if (isMd2) {
+                    Surface(
+                        shape = Md2CardShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) { headerContent() }
+                } else {
+                    headerContent()
                 }
 
                 // ── 离线缓存整本状态条 ──
@@ -563,15 +601,19 @@ fun DetailScreen(
                     val isAllCached = toc.isNotEmpty() && cachedCount >= toc.size
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isAllCached) OK_GREEN.copy(alpha = 0.12f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = if (isMd2) Md2CardShape else RoundedCornerShape(12.dp),
+                        color = when {
+                            isMd2 -> MaterialTheme.colorScheme.surface
+                            isAllCached -> OK_GREEN.copy(alpha = 0.12f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        },
+                        shadowElevation = if (isMd2) 2.dp else 0.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                            .padding(horizontal = if (isMd2) 12.dp else 20.dp, vertical = 4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (isMd2) 10.dp else 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -607,37 +649,54 @@ fun DetailScreen(
                                 }
                             }
                             Spacer(Modifier.width(8.dp))
-                            FilledTonalButton(
-                                onClick = {
-                                    when {
-                                        isRunning -> NovelDownloader.pause(dlTask!!.key)
-                                        dlTask?.state == STATE_PAUSED || dlTask?.state == com.storm.shijuan.data.STATE_ERROR -> NovelDownloader.resume(dlTask.key)
-                                        else -> cacheDialog = true
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                if (isRunning) {
-                                    CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp)
-                                    Spacer(Modifier.width(4.dp))
+                            val cacheBtnLabel = when {
+                                isRunning -> "暂停"
+                                dlTask?.state == STATE_PAUSED -> "继续"
+                                dlTask?.state == com.storm.shijuan.data.STATE_ERROR -> "重试"
+                                else -> "缓存"
+                            }
+                            val onCacheBtnClick: () -> Unit = {
+                                when {
+                                    isRunning -> NovelDownloader.pause(dlTask!!.key)
+                                    dlTask?.state == STATE_PAUSED || dlTask?.state == com.storm.shijuan.data.STATE_ERROR -> NovelDownloader.resume(dlTask.key)
+                                    else -> cacheDialog = true
                                 }
-                                Text(
-                                    when {
-                                        isRunning -> "暂停"
-                                        dlTask?.state == STATE_PAUSED -> "继续"
-                                        dlTask?.state == com.storm.shijuan.data.STATE_ERROR -> "重试"
-                                        else -> "缓存"
-                                    },
-                                    fontSize = 11.sp
-                                )
+                            }
+                            if (isMd2) {
+                                OutlinedButton(
+                                    onClick = onCacheBtnClick,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    shape = Md2ButtonShape,
+                                    modifier = Modifier.height(30.dp),
+                                ) {
+                                    if (isRunning) {
+                                        CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp)
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(cacheBtnLabel, fontSize = 11.sp)
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = onCacheBtnClick,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) {
+                                    if (isRunning) {
+                                        CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp)
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(cacheBtnLabel, fontSize = 11.sp)
+                                }
                             }
                         }
                     }
                     if (cacheDialog) {
                         AlertDialog(
                             onDismissRequest = { cacheDialog = false },
+                            shape = adaptiveDialogShape(20.dp),
+                            containerColor = adaptiveDialogColor(),
+                            tonalElevation = adaptiveDialogTonalElevation(),
                             title = { Text("选择缓存方式") },
                             text = { Text("分卷下载可勾选或取消勾选章节（取消已缓存章节会删除本地缓存），全卷下载全部章节，更新下载只下载最新一章。") },
                             confirmButton = {
@@ -664,6 +723,9 @@ fun DetailScreen(
                     if (chapterPicker) {
                         AlertDialog(
                             onDismissRequest = { chapterPicker = false },
+                            shape = adaptiveDialogShape(20.dp),
+                            containerColor = adaptiveDialogColor(),
+                            tonalElevation = adaptiveDialogTonalElevation(),
                             title = { Text("选择章节（已缓存 ${cachedIndices.size} 章）") },
                             text = {
                                 LazyColumn(Modifier.heightIn(max = 460.dp)) {
@@ -719,8 +781,8 @@ fun DetailScreen(
                 }
 
                 HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(horizontal = if (isMd2) 0.dp else 20.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isMd2) 0.7f else 0.5f),
                 )
 
                 // 目录预览
@@ -740,6 +802,8 @@ fun DetailScreen(
                                 Button(
                                     onClick = { verifyTarget = Sources.byId(full.sourceId) },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    shape = adaptiveButtonShape(20.dp),
+                                    elevation = md2ButtonElevation(),
                                 ) {
                                     Icon(Icons.Rounded.Security, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -748,14 +812,22 @@ fun DetailScreen(
                                 Spacer(Modifier.height(8.dp))
                             }
                             if (full.sourceId != "local") {
-                                Button(onClick = {
-                                    runCatching {
-                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(full.url)))
-                                    }
-                                }) { Text("浏览器打开") }
+                                Button(
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(full.url)))
+                                        }
+                                    },
+                                    shape = adaptiveButtonShape(20.dp),
+                                    elevation = md2ButtonElevation(),
+                                ) { Text("浏览器打开") }
                                 Spacer(Modifier.height(8.dp))
                             }
-                            Button(onClick = { loadToc(force = true) }) { Text("重试") }
+                            Button(
+                                onClick = { loadToc(force = true) },
+                                shape = adaptiveButtonShape(20.dp),
+                                elevation = md2ButtonElevation(),
+                            ) { Text("重试") }
                         },
                     )
                 } else {
@@ -809,29 +881,36 @@ fun DetailScreen(
                                         }
                                     }
                                 }
-                            } else Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { read(ch.index) }
-                                    .padding(horizontal = 22.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    shownTitle,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (isCached) {
-                                    Spacer(Modifier.width(6.dp))
-                                    TinyTag("已缓存", OK_GREEN)
-                                }
-                                if (isCurrent) {
-                                    Spacer(Modifier.width(6.dp))
-                                    TinyTag("上次读到")
+                            } else {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { read(ch.index) }
+                                            .padding(horizontal = 22.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            shownTitle,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (isCached) {
+                                            Spacer(Modifier.width(6.dp))
+                                            TinyTag("已缓存", OK_GREEN)
+                                        }
+                                        if (isCurrent) {
+                                            Spacer(Modifier.width(6.dp))
+                                            TinyTag("上次读到")
+                                        }
+                                    }
+                                    if (isMd2) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                    }
                                 }
                             }
                         }
@@ -865,10 +944,10 @@ fun DetailScreen(
                 NovelDownloader.cachedIndices(full, toc)
             } else emptySet()
         }
-        ModalBottomSheet(onDismissRequest = { showToc = false }) {
+        AdaptiveModalBottomSheet(onDismissRequest = { showToc = false }) {
             Column(Modifier.fillMaxHeight(0.86f)) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = if (isMd2) 12.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("目录", style = MaterialTheme.typography.titleLarge)
@@ -887,21 +966,33 @@ fun DetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                TextField(
-                    value = tocQuery,
-                    onValueChange = { tocQuery = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(48.dp),
-                    placeholder = { Text("搜索章节", fontSize = 14.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                    leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
-                )
+                if (isMd2) {
+                    OutlinedTextField(
+                        value = tocQuery,
+                        onValueChange = { tocQuery = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        placeholder = { Text("搜索章节", fontSize = 14.sp) },
+                        singleLine = true,
+                        shape = Md2ButtonShape,
+                        leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
+                    )
+                } else {
+                    TextField(
+                        value = tocQuery,
+                        onValueChange = { tocQuery = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(48.dp),
+                        placeholder = { Text("搜索章节", fontSize = 14.sp) },
+                        singleLine = true,
+                        shape = adaptiveShape(12.dp, 4.dp),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                        leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
+                    )
+                }
                 LazyColumn(modifier = Modifier.weight(1f)) {
                     itemsIndexed(chapterList, key = { _, it -> it.url + it.index }) { idx, ch ->
                         val prevVol = chapterList.getOrNull(idx - 1)?.volume.orEmpty()
@@ -948,30 +1039,37 @@ fun DetailScreen(
                                     }
                                 }
                             }
-                        } else Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showToc = false
-                                    read(ch.index)
+                        } else {
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            showToc = false
+                                            read(ch.index)
+                                        }
+                                        .padding(horizontal = 22.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        shownTitle, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isCached) {
+                                        Spacer(Modifier.width(6.dp))
+                                        TinyTag("已缓存", OK_GREEN)
+                                    }
+                                    if (isCurrent) {
+                                        Spacer(Modifier.width(6.dp))
+                                        TinyTag("上次读到")
+                                    }
                                 }
-                                .padding(horizontal = 22.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                shownTitle, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (isCached) {
-                                Spacer(Modifier.width(6.dp))
-                                TinyTag("已缓存", OK_GREEN)
-                            }
-                            if (isCurrent) {
-                                Spacer(Modifier.width(6.dp))
-                                TinyTag("上次读到")
+                                if (isMd2) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                }
                             }
                         }
                     }
@@ -991,7 +1089,9 @@ private fun ExportSheet(
     val progress by animateFloatAsState(export.percent, tween(280), label = "exp")
     AlertDialog(
         onDismissRequest = { if (!export.running) onClose() },
-        shape = RoundedCornerShape(20.dp),
+        shape = adaptiveDialogShape(20.dp),
+        containerColor = adaptiveDialogColor(),
+        tonalElevation = adaptiveDialogTonalElevation(),
         title = {
             Text(
                 when {

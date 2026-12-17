@@ -381,6 +381,79 @@ object ThemeColorGenerator {
     }
 
     /**
+     * 基于自定义种子色生成经典的 Material Design 2 (Android 6/7/9) 配色体系
+     */
+    fun generateMd2Scheme(seed: Color, dark: Boolean): ColorScheme {
+        val hsl = colorToHsl(seed)
+        return if (!dark) {
+            val onPrimary = if (calculateLuminance(seed) > 0.55f) Color(0xFF212121) else Color.White
+            val accent = hslToColor((hsl[0] + 180f) % 360f, hsl[1].coerceIn(0.60f, 0.90f), 0.52f)
+            val onAccent = if (calculateLuminance(accent) > 0.55f) Color(0xFF212121) else Color.White
+            lightColorScheme(
+                primary = seed,
+                onPrimary = onPrimary,
+                primaryContainer = seed,
+                onPrimaryContainer = onPrimary,
+                secondary = accent,
+                onSecondary = onAccent,
+                secondaryContainer = Color(0xFFE0E0E0),
+                onSecondaryContainer = Color(0xFF212121),
+                tertiary = accent,
+                onTertiary = onAccent,
+                tertiaryContainer = Color(0xFFE0E0E0),
+                onTertiaryContainer = Color(0xFF212121),
+                background = Color(0xFFEEEEEE),
+                onBackground = Color(0xFF212121),
+                surface = Color.White,
+                onSurface = Color(0xFF212121),
+                surfaceVariant = Color(0xFFE0E0E0),
+                onSurfaceVariant = Color(0xFF757575),
+                surfaceTint = Color.Transparent,
+                surfaceContainerLowest = Color.White,
+                surfaceContainerLow = Color(0xFFFAFAFA),
+                surfaceContainer = Color(0xFFF5F5F5),
+                surfaceContainerHigh = Color(0xFFEEEEEE),
+                surfaceContainerHighest = Color(0xFFE0E0E0),
+                outline = Color(0xFFBDBDBD),
+                outlineVariant = Color(0xFFE0E0E0),
+                error = Color(0xFFD32F2F),
+            )
+        } else {
+            val darkPrimary = hslToColor(hsl[0], (hsl[1] * 0.65f).coerceIn(0.25f, 0.72f), hsl[2].coerceAtLeast(0.68f))
+            val darkAccent = hslToColor((hsl[0] + 180f) % 360f, 0.75f, 0.68f)
+            darkColorScheme(
+                primary = darkPrimary,
+                onPrimary = Color.Black,
+                primaryContainer = Color(0xFF212121),
+                onPrimaryContainer = Color.White,
+                secondary = darkAccent,
+                onSecondary = Color.Black,
+                secondaryContainer = Color(0xFF424242),
+                onSecondaryContainer = Color.White,
+                tertiary = darkAccent,
+                onTertiary = Color.Black,
+                tertiaryContainer = Color(0xFF424242),
+                onTertiaryContainer = Color.White,
+                background = Color(0xFF303030),
+                onBackground = Color.White,
+                surface = Color(0xFF424242),
+                onSurface = Color.White,
+                surfaceVariant = Color(0xFF525252),
+                onSurfaceVariant = Color(0xFFBDBDBD),
+                surfaceTint = Color.Transparent,
+                surfaceContainerLowest = Color(0xFF303030),
+                surfaceContainerLow = Color(0xFF383838),
+                surfaceContainer = Color(0xFF424242),
+                surfaceContainerHigh = Color(0xFF424242),
+                surfaceContainerHighest = Color(0xFF4D4D4D),
+                outline = Color(0xFF616161),
+                outlineVariant = Color(0xFF525252),
+                error = Color(0xFFEF5350),
+            )
+        }
+    }
+
+    /**
      * 将十六进制颜色文本 (#RRGGBB) 安全解析为 Color
      */
     fun parseHexColorOrNull(hex: String): Color? {

@@ -179,6 +179,9 @@ fun ShelfScreen(
         val fmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA) }
         AlertDialog(
             onDismissRequest = { showNoticeDialog = false },
+            shape = adaptiveDialogShape(),
+            containerColor = adaptiveDialogColor(),
+            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("公告", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
@@ -749,28 +752,45 @@ fun ShelfScreen(
         }
 
         /* ════════════════ 右下角：导入悬浮按钮 ════════════════ */
-        ExtendedFloatingActionButton(
-            onClick = {
-                pickerLauncher.launch(
-                    arrayOf(
-                        "application/epub+zip",
-                        "text/plain",
-                        "application/pdf",
-                        "application/json",
-                        "application/octet-stream",
-                        "*/*",
-                    )
+        val isMd2 = LocalMd2Mode.current
+        val openPicker = {
+            pickerLauncher.launch(
+                arrayOf(
+                    "application/epub+zip",
+                    "text/plain",
+                    "application/pdf",
+                    "application/json",
+                    "application/octet-stream",
+                    "*/*",
                 )
-            },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 24.dp)
-                .navigationBarsPadding(),
-            containerColor = if (isMiuix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-            contentColor = if (isMiuix) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-            icon = { Icon(Icons.Rounded.Add, contentDescription = "导入") },
-            text = { Text("导入书籍", fontWeight = FontWeight.SemiBold) },
-        )
+            )
+        }
+        if (isMd2) {
+            FloatingActionButton(
+                onClick = openPicker,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 24.dp)
+                    .navigationBarsPadding(),
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onSecondary,
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "导入书籍")
+            }
+        } else {
+            ExtendedFloatingActionButton(
+                onClick = openPicker,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 24.dp)
+                    .navigationBarsPadding(),
+                containerColor = if (isMiuix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (isMiuix) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                icon = { Icon(Icons.Rounded.Add, contentDescription = "导入") },
+                text = { Text("导入书籍", fontWeight = FontWeight.SemiBold) },
+            )
+        }
 
         /* ════════════════ 类型未确认提示弹窗 ════════════════ */
         if (pendingDetection != null && pendingUri != null) {
@@ -811,24 +831,44 @@ fun ShelfScreen(
                                 startImport(u, fn, ImportType.NOVEL)
                             },
                             modifier = Modifier.fillMaxWidth(),
+                            shape = adaptiveButtonShape(20.dp),
+                            elevation = md2ButtonElevation(),
                         ) {
                             Icon(Icons.Rounded.MenuBook, contentDescription = null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("导入为小说")
                         }
-                        FilledTonalButton(
-                            onClick = {
-                                val u = uri
-                                val fn = det.fileName
-                                pendingDetection = null
-                                pendingUri = null
-                                startImport(u, fn, ImportType.COMIC)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("导入为漫画")
+                        if (isMd2) {
+                            OutlinedButton(
+                                onClick = {
+                                    val u = uri
+                                    val fn = det.fileName
+                                    pendingDetection = null
+                                    pendingUri = null
+                                    startImport(u, fn, ImportType.COMIC)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = Md2ButtonShape,
+                            ) {
+                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("导入为漫画")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = {
+                                    val u = uri
+                                    val fn = det.fileName
+                                    pendingDetection = null
+                                    pendingUri = null
+                                    startImport(u, fn, ImportType.COMIC)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("导入为漫画")
+                            }
                         }
                         TextButton(
                             onClick = {
@@ -909,21 +949,34 @@ fun ShelfScreen(
                     }
                 },
                 confirmButton = {
-                    FilledTonalButton(
-                        onClick = {
-                            BookImportManager.moveToBackground(context)
-                            Toast.makeText(context, "已转入后台导入，可在通知栏查看进度", Toast.LENGTH_SHORT).show()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("后台导入", style = MaterialTheme.typography.labelLarge)
+                    val onBgImport: () -> Unit = {
+                        BookImportManager.moveToBackground(context)
+                        Toast.makeText(context, "已转入后台导入，可在通知栏查看进度", Toast.LENGTH_SHORT).show()
+                    }
+                    if (isMd2) {
+                        OutlinedButton(
+                            onClick = onBgImport,
+                            shape = Md2ButtonShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("后台导入", style = MaterialTheme.typography.labelLarge)
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onBgImport,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("后台导入", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 },
                 dismissButton = {},
@@ -935,6 +988,8 @@ fun ShelfScreen(
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { menuForNovel = null },
+                shape = adaptiveDialogShape(12.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
             ) {
                 DropdownMenuItem(
                     text = { Text("查看详情") },
@@ -958,6 +1013,8 @@ fun ShelfScreen(
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { menuForComic = null },
+                shape = adaptiveDialogShape(12.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
             ) {
                 DropdownMenuItem(
                     text = { Text("查看详情") },

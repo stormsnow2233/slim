@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
             val isEinkDark = store.isEinkDarkBackground
             val isM3Expressive = store.isM3ExpressiveEnabled
             val isMd2Mode = store.isMd2Enabled
+            val md2Active = style == AppThemeStyle.Classic.id && isMd2Mode && !isEinkMode
             ShijuanTheme(
                 style = style,
                 dark = dark,
@@ -79,7 +80,7 @@ class MainActivity : ComponentActivity() {
                 isM3Expressive = isM3Expressive,
                 isMd2Mode = isMd2Mode,
             ) {
-                LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
+                LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode && !md2Active) {
                     ShijuanApp(store)
                 }
             }
@@ -547,7 +548,11 @@ fun ShijuanApp(store: Store) {
 /** 断网时的常驻提示条：说清楚现在是离线、能看到什么，并给一个手动重测 */
 @Composable
 private fun OfflineBar(onRetry: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+    val isMd2 = LocalMd2Mode.current
+    Surface(
+        color = if (isMd2) Color(0xFF323232) else MaterialTheme.colorScheme.tertiaryContainer,
+        shadowElevation = if (isMd2) 2.dp else 0.dp,
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -558,13 +563,17 @@ private fun OfflineBar(onRetry: () -> Unit) {
             Text(
                 "📴 离线模式，只显示本机已存内容",
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                color = if (isMd2) Color.White else MaterialTheme.colorScheme.onTertiaryContainer,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("重新检测", fontSize = 12.sp)
+                Text(
+                    "重新检测",
+                    fontSize = 12.sp,
+                    color = if (isMd2) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

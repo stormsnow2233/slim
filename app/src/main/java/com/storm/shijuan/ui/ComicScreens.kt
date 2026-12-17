@@ -256,57 +256,90 @@ fun ComicScreen(
         else hits.firstOrNull { it.sourceId == picked }?.list ?: emptyList()
     }
 
+    val isMd2 = LocalMd2Mode.current
     Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            DrawerButton(onClick = onOpenDrawer)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "漫画",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
+        if (isMd2) {
+            Md2TopAppBar(
+                title = "漫画",
+                navigationIcon = { DrawerButton(onClick = onOpenDrawer) },
+                actions = {
+                    IconButton(onClick = {
+                        if (query.isBlank()) tick++ else searchToken++
+                    }) {
+                        Icon(Icons.Rounded.Refresh, "刷新")
+                    }
+                },
             )
+            Spacer(Modifier.height(10.dp))
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DrawerButton(onClick = onOpenDrawer)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "漫画",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
         }
 
-        Spacer(Modifier.height(6.dp))
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("搜漫画名，回车开始") },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                searchToken++
-            }),
-            trailingIcon = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (query.isNotBlank()) {
-                        IconButton(onClick = {
-                            query = ""
-                            error = ""
-                            tick++
-                        }) {
-                            Icon(Icons.Rounded.Delete, "清除", Modifier.size(18.dp))
+        if (isMd2) {
+            Md2ToolbarSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "搜漫画名，回车开始",
+                onSearch = { searchToken++ },
+                onClear = {
+                    query = ""
+                    error = ""
+                    tick++
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            )
+        } else {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜漫画名，回车开始") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    searchToken++
+                }),
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = {
+                                query = ""
+                                error = ""
+                                tick++
+                            }) {
+                                Icon(Icons.Rounded.Delete, "清除", Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(onClick = { searchToken++ }) {
+                            Icon(Icons.Rounded.Search, "搜索", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                         }
                     }
-                    IconButton(onClick = { searchToken++ }) {
-                        Icon(Icons.Rounded.Search, "搜索", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp),
-        )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+            )
+        }
 
         Spacer(Modifier.height(8.dp))
 
@@ -344,8 +377,9 @@ fun ComicScreen(
             var showComicDevLog by remember { mutableStateOf(false) }
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp),
+                color = if (isMd2) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shadowElevation = if (isMd2) 2.dp else 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 4.dp),
@@ -400,6 +434,9 @@ fun ComicScreen(
                 val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
                 AlertDialog(
                     onDismissRequest = { showComicDevLog = false },
+                    shape = adaptiveDialogShape(),
+                    containerColor = adaptiveDialogColor(),
+                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
                     text = {
                         Column(
@@ -437,7 +474,10 @@ fun ComicScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = { if (query.isBlank()) tick++ else searchToken++ }) {
+                    OutlinedButton(
+                        onClick = { if (query.isBlank()) tick++ else searchToken++ },
+                        shape = adaptiveButtonShape(),
+                    ) {
                         Text("重试")
                     }
                 }
@@ -693,20 +733,25 @@ private fun DownloadPanel(
             OutlinedButton(
                 onClick = onOpenCache,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = adaptiveButtonShape(12.dp),
             ) {
                 Text("下载管理 (占用 / 进度 / 删除)", fontSize = 12.sp)
             }
         }
         items(tasks, key = { it.key }) { t ->
-            Card(shape = RoundedCornerShape(14.dp)) {
+            val isMd2Card = LocalMd2Mode.current
+            Card(
+                shape = adaptiveShape(14.dp, 4.dp),
+                colors = if (isMd2Card) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface) else CardDefaults.cardColors(),
+                elevation = if (isMd2Card) CardDefaults.cardElevation(defaultElevation = 2.dp) else CardDefaults.cardElevation(),
+            ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BookCover(
                             cover = t.comic.cover,
                             name = t.comic.name,
                             modifier = Modifier.width(46.dp).aspectRatio(0.74f),
-                            corner = 8.dp,
+                            corner = adaptiveCorner(8.dp, 2.dp),
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -927,7 +972,8 @@ fun ComicDetailScreen(
                         Button(
                             onClick = { if (chapters.isNotEmpty()) onRead(full, chapters, startIdx, record?.pageIndex ?: 0) },
                             enabled = chapters.isNotEmpty(),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = adaptiveButtonShape(10.dp),
+                            elevation = md2ButtonElevation(),
                         ) {
                             Text(
                                 when {
@@ -964,7 +1010,7 @@ fun ComicDetailScreen(
                                         shelfTick++
                                         onShelfChanged()
                                     },
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = adaptiveButtonShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp),
                                 ) {
                                     Text(if (inShelf) "已加入书架" else "加入书架", fontSize = 12.sp)
@@ -979,7 +1025,7 @@ fun ComicDetailScreen(
                                     }
                                 },
                                 enabled = chapters.isNotEmpty() && !loading && Offline.isOnline(ctx),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = adaptiveButtonShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             ) {
                                 val online = Offline.isOnline(ctx)
@@ -1058,6 +1104,9 @@ fun ComicDetailScreen(
             item {
                 if (cacheDialog) AlertDialog(
                     onDismissRequest = { cacheDialog = false },
+                    shape = adaptiveDialogShape(),
+                    containerColor = adaptiveDialogColor(),
+                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("选择缓存方式") },
                     text = { Text("分卷下载可勾选或取消勾选章节（取消已缓存话数会删除本地缓存），全卷下载全部章节，更新下载只下载最新一话。") },
                     confirmButton = {
@@ -1070,6 +1119,9 @@ fun ComicDetailScreen(
                 )
                 if (chapterPicker) AlertDialog(
                     onDismissRequest = { chapterPicker = false },
+                    shape = adaptiveDialogShape(),
+                    containerColor = adaptiveDialogColor(),
+                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("选择章节（已缓存 ${cachedSet.size} 话）") },
                     text = {
                         LazyColumn(Modifier.heightIn(max = 480.dp)) {
@@ -1117,9 +1169,16 @@ fun ComicDetailScreen(
                         Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = { tick++ }) { Text("重试") }
+                            OutlinedButton(
+                                onClick = { tick++ },
+                                shape = adaptiveButtonShape(),
+                            ) { Text("重试") }
                             if (onSearchSimilar != null) {
-                                Button(onClick = { onSearchSimilar(comic.name) }) {
+                                Button(
+                                    onClick = { onSearchSimilar(comic.name) },
+                                    shape = adaptiveButtonShape(),
+                                    elevation = md2ButtonElevation(),
+                                ) {
                                     Text("在其他源搜索")
                                 }
                             }
@@ -1387,6 +1446,34 @@ fun ComicReaderScreen(
                 }
             }
         loading = false
+    }
+
+    val comicBarView = androidx.compose.ui.platform.LocalView.current
+    val comicBarCtx = androidx.compose.ui.platform.LocalContext.current
+    val comicIsMd2 = LocalMd2Mode.current
+    val comicOuterBg = MaterialTheme.colorScheme.background
+    val comicOuterSurface = MaterialTheme.colorScheme.surface
+    val comicOuterPrimary = MaterialTheme.colorScheme.primary
+    val comicBarColor = md2BarBackgroundColor()
+    val comicOuterLightStatus = remember(comicOuterBg, comicOuterPrimary, comicIsMd2) {
+        val outerDark = ThemeColorGenerator.calculateLuminance(comicOuterBg) < 0.5f
+        val md2DarkToolbar = comicIsMd2 && !outerDark && ThemeColorGenerator.calculateLuminance(comicOuterPrimary) <= 0.55f
+        !outerDark && !md2DarkToolbar
+    }
+    val comicReaderLightStatus = if (chrome && comicIsMd2) {
+        ThemeColorGenerator.calculateLuminance(comicBarColor) > 0.55f
+    } else {
+        ThemeColorGenerator.calculateLuminance(comicOuterSurface) > 0.55f
+    }
+    if (!comicBarView.isInEditMode) {
+        DisposableEffect(comicReaderLightStatus, comicOuterLightStatus) {
+            val window = (comicBarCtx as? android.app.Activity)?.window
+            val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, comicBarView) }
+            controller?.isAppearanceLightStatusBars = comicReaderLightStatus
+            onDispose {
+                controller?.isAppearanceLightStatusBars = comicOuterLightStatus
+            }
+        }
     }
 
     Box(
@@ -1700,7 +1787,7 @@ fun ComicReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 14.dp)
-                    .background(Color(0xB3000000), RoundedCornerShape(16.dp))
+                    .background(Color(0xB3000000), adaptiveShape(16.dp, 2.dp))
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1730,39 +1817,50 @@ fun ComicReaderScreen(
             exit = if (einkMode) androidx.compose.animation.ExitTransition.None else fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val isMd2Chrome = LocalMd2Mode.current
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = if (isMd2Chrome) md2BarBackgroundColor() else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                contentColor = if (isMd2Chrome) md2BarContentColor() else MaterialTheme.colorScheme.onSurface,
+                shadowElevation = if (isMd2Chrome) 4.dp else 0.dp,
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        activeComic.name,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        buildString {
-                            append(chapter?.name.orEmpty())
-                            append("  ")
-                            append(index + 1)
-                            append("/")
-                            append(activeChapters.size)
-                            if (fromCache) append(" 本地")
-                        },
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            activeComic.name,
+                            fontSize = if (isMd2Chrome) 18.sp else 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            buildString {
+                                append(chapter?.name.orEmpty())
+                                append("  ")
+                                append(index + 1)
+                                append("/")
+                                append(activeChapters.size)
+                                if (fromCache) append(" 本地")
+                            },
+                            fontSize = 11.sp,
+                            color = if (isMd2Chrome) {
+                                md2BarContentColor().copy(alpha = 0.78f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -1773,75 +1871,84 @@ fun ComicReaderScreen(
             exit = if (einkMode) androidx.compose.animation.ExitTransition.None else fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            val isMd2Chrome = LocalMd2Mode.current
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = if (isMd2Chrome) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                shadowElevation = if (isMd2Chrome) 8.dp else 0.dp,
             ) {
-                // 页面进度条与页码指示
-                if (images.isNotEmpty()) {
-                    val curPage = currentComicPage()
-                    var sliderPos by remember(curPage) { mutableFloatStateOf(curPage.toFloat()) }
-                    val displayPage = (sliderPos.roundToInt() + 1).coerceIn(1, images.size)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    // 页面进度条与页码指示
+                    if (images.isNotEmpty()) {
+                        val curPage = currentComicPage()
+                        var sliderPos by remember(curPage) { mutableFloatStateOf(curPage.toFloat()) }
+                        val displayPage = (sliderPos.roundToInt() + 1).coerceIn(1, images.size)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "$displayPage / ${images.size}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(64.dp),
+                            )
+                            AdaptiveSlider(
+                                value = sliderPos,
+                                onValueChange = { sliderPos = it },
+                                vibrateOnSteps = true,
+                                onValueChangeFinished = {
+                                    val target = sliderPos.roundToInt().coerceIn(0, images.size - 1)
+                                    targetPage = target
+                                    scope.launch {
+                                        when {
+                                            isCurlMode -> {
+                                                curlPage = target
+                                                curlViewRef?.jumpToPage(target)
+                                            }
+                                            mode != "scroll" -> pagerState.scrollToPage(target)
+                                            else -> listState.scrollToItem(target)
+                                        }
+                                    }
+                                },
+                                valueRange = 0f..(images.size - 1).coerceAtLeast(0).toFloat(),
+                                steps = (images.size - 2).coerceAtLeast(0),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
                     Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            "$displayPage / ${images.size}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(64.dp),
-                        )
-                        AdaptiveSlider(
-                            value = sliderPos,
-                            onValueChange = { sliderPos = it },
-                            vibrateOnSteps = true,
-                            onValueChangeFinished = {
-                                val target = sliderPos.roundToInt().coerceIn(0, images.size - 1)
-                                targetPage = target
-                                scope.launch {
-                                    when {
-                                        isCurlMode -> {
-                                            curlPage = target
-                                            curlViewRef?.jumpToPage(target)
-                                        }
-                                        mode != "scroll" -> pagerState.scrollToPage(target)
-                                        else -> listState.scrollToItem(target)
-                                    }
-                                }
-                            },
-                            valueRange = 0f..(images.size - 1).coerceAtLeast(0).toFloat(),
-                            steps = (images.size - 2).coerceAtLeast(0),
+                        OutlinedButton(
+                            onClick = { switchComicChapter(index - 1) },
+                            enabled = index > 0,
+                            shape = adaptiveButtonShape(),
                             modifier = Modifier.weight(1f),
-                        )
+                        ) { Text("上一话") }
+                        OutlinedButton(
+                            onClick = { showSettings = true },
+                            shape = adaptiveButtonShape(10.dp),
+                        ) { Text("设置", fontSize = 12.sp) }
+                        Button(
+                            onClick = { switchComicChapter(index + 1) },
+                            enabled = index < activeChapters.size - 1,
+                            shape = adaptiveButtonShape(),
+                            elevation = md2ButtonElevation(),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("下一话") }
                     }
-                }
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedButton(
-                        onClick = { switchComicChapter(index - 1) },
-                        enabled = index > 0,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("上一话") }
-                    OutlinedButton(
-                        onClick = { showSettings = true },
-                        shape = RoundedCornerShape(10.dp),
-                    ) { Text("设置", fontSize = 12.sp) }
-                    Button(
-                        onClick = { switchComicChapter(index + 1) },
-                        enabled = index < activeChapters.size - 1,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("下一话") }
                 }
             }
         }
@@ -1850,7 +1957,9 @@ fun ComicReaderScreen(
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
-            shape = RoundedCornerShape(20.dp),
+            shape = adaptiveDialogShape(20.dp),
+            containerColor = adaptiveDialogColor(),
+            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("阅读设置", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column {
@@ -1900,9 +2009,12 @@ fun ComicReaderScreen(
     }
 
     if (showSourceSwitcher) {
+        val isMd2Dialog = LocalMd2Mode.current
         AlertDialog(
             onDismissRequest = { showSourceSwitcher = false },
-            shape = RoundedCornerShape(20.dp),
+            shape = adaptiveDialogShape(20.dp),
+            containerColor = adaptiveDialogColor(),
+            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("切换漫画源", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(Modifier.fillMaxWidth()) {
@@ -1922,8 +2034,8 @@ fun ComicReaderScreen(
                         LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(altComics, key = { it.sourceId + "|" + it.url }) { cand ->
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = adaptiveShape(12.dp, 4.dp),
+                                    color = if (isMd2Dialog) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         showSourceSwitcher = false
                                         loading = true

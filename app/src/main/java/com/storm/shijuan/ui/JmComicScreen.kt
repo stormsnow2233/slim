@@ -115,82 +115,116 @@ fun JmComicScreen(
         }
     }
 
+    val isMd2 = LocalMd2Mode.current
     Column(Modifier.fillMaxSize()) {
         // 顶栏
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            DrawerButton(onClick = onOpenDrawer)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "JM源",
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    ) {
-                        Text(
-                            "JMcomic",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+        if (isMd2) {
+            Md2TopAppBar(
+                title = "JM源",
+                subtitle = "JMcomic 禁漫",
+                navigationIcon = { DrawerButton(onClick = onOpenDrawer) },
+                actions = {
+                    IconButton(onClick = {
+                        if (query.isBlank()) refreshKey++ else searchToken++
+                    }) {
+                        Icon(Icons.Rounded.Refresh, "刷新")
                     }
-                }
-                Text(
-                    "JMcomic 禁漫",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        // 搜索框
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("搜漫画名或车牌号（如 350234）") },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                if (query.isNotBlank()) searchToken++
-            }),
-            trailingIcon = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (query.isNotBlank()) {
-                        IconButton(onClick = {
-                            query = ""
-                            error = ""
-                            refreshKey++
-                        }) {
-                            Icon(Icons.Rounded.Delete, "清除", Modifier.size(18.dp))
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DrawerButton(onClick = onOpenDrawer)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "JM源",
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        ) {
+                            Text(
+                                "JMcomic",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
-                    IconButton(onClick = {
-                        if (query.isNotBlank()) searchToken++
-                    }) {
-                        Icon(Icons.Rounded.Search, "搜索", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
+                    Text(
+                        "JMcomic 禁漫",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp),
-        )
+            }
+
+            Spacer(Modifier.height(6.dp))
+        }
+
+        // 搜索框
+        if (isMd2) {
+            Md2ToolbarSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "搜漫画名或车牌号（如 350234）",
+                onSearch = { if (query.isNotBlank()) searchToken++ },
+                onClear = {
+                    query = ""
+                    error = ""
+                    refreshKey++
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            )
+        } else {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜漫画名或车牌号（如 350234）") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                singleLine = true,
+                shape = adaptiveShape(14.dp, 4.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (query.isNotBlank()) searchToken++
+                }),
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = {
+                                query = ""
+                                error = ""
+                                refreshKey++
+                            }) {
+                                Icon(Icons.Rounded.Delete, "清除", Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(onClick = {
+                            if (query.isNotBlank()) searchToken++
+                        }) {
+                            Icon(Icons.Rounded.Search, "搜索", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+            )
+        }
 
         Spacer(Modifier.height(8.dp))
 
@@ -202,13 +236,13 @@ fun JmComicScreen(
         ) {
             items(categories) { (name, key) ->
                 val isSelected = query.isBlank() && selectedCat == key
-                FilterChip(
+                AdaptiveFilterChip(
                     selected = isSelected,
                     onClick = {
                         query = ""
                         selectedCat = key
                     },
-                    label = { Text(name, fontSize = 12.sp) },
+                    label = name,
                 )
             }
         }

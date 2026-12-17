@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -35,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -399,60 +401,73 @@ fun MiuixPreferenceItem(
                 }
             } else null
         )
-    } else Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 13.dp)
-    ) {
-        if (icon != null) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center
-            ) {
+    } else {
+        val isMd2 = LocalMd2Mode.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 16.dp, vertical = if (isMd2) 14.dp else 13.dp)
+        ) {
+            if (icon != null) {
+                if (isMd2) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (iconTint == MaterialTheme.colorScheme.primary) MaterialTheme.colorScheme.onSurfaceVariant else iconTint,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(20.dp))
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(iconBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                }
+            }
+
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (subtitle.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
+            if (endAction != null) {
+                Spacer(Modifier.width(8.dp))
+                endAction()
+            } else if (onClick != null && !isMd2) {
+                Spacer(Modifier.width(4.dp))
                 Icon(
-                    imageVector = icon,
+                    imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = iconTint,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                     modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.width(14.dp))
-        }
-
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (subtitle.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 16.sp
-                )
-            }
-        }
-
-        if (endAction != null) {
-            Spacer(Modifier.width(8.dp))
-            endAction()
-        } else if (onClick != null) {
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                modifier = Modifier.size(20.dp)
-            )
         }
     }
 }
@@ -489,9 +504,10 @@ fun MiuixSwitchPreference(
  */
 @Composable
 fun MiuixDivider(hasIcon: Boolean = true) {
+    val isMd2 = LocalMd2Mode.current
     HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-        modifier = Modifier.padding(start = if (hasIcon) 66.dp else 16.dp, end = 16.dp)
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isMd2) 0.7f else 0.35f),
+        modifier = if (isMd2) Modifier else Modifier.padding(start = if (hasIcon) 66.dp else 16.dp, end = 16.dp)
     )
 }
 
@@ -576,6 +592,7 @@ fun AdaptiveSlider(
             },
         )
     } else {
+        val isMd2 = LocalMd2Mode.current
         Slider(
             value = value,
             onValueChange = wrappedOnValueChange,
@@ -592,20 +609,21 @@ fun AdaptiveSlider(
             colors = SliderDefaults.colors(
                 thumbColor = MaterialTheme.colorScheme.primary,
                 activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                inactiveTrackColor = if (isMd2) MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
             ),
             thumb = {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
                     shadowElevation = 2.dp,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(if (isMd2) 14.dp else 20.dp)
                 ) {}
             },
             track = { sliderState ->
                 SliderDefaults.Track(
                     sliderState = sliderState,
-                    modifier = Modifier.height(5.dp),
+                    modifier = Modifier.height(if (isMd2) 3.dp else 5.dp),
                     thumbTrackGapSize = 0.dp,
                     drawStopIndicator = null
                 )
@@ -670,6 +688,14 @@ fun AdaptiveLinearProgressIndicator(
                     .background(color)
             )
         }
+    } else if (LocalMd2Mode.current) {
+        LinearProgressIndicator(
+            progress = progress,
+            modifier = modifier,
+            color = color,
+            trackColor = trackColor,
+            strokeCap = StrokeCap.Butt,
+        )
     } else {
         LinearProgressIndicator(
             progress = progress,
@@ -690,11 +716,21 @@ fun <T> MiuixSegmentedPicker(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isMd2 = LocalMd2Mode.current
+    val outerShape = if (isMd2) RoundedCornerShape(4.dp) else RoundedCornerShape(22.dp)
+    val itemShape = if (isMd2) RoundedCornerShape(2.dp) else RoundedCornerShape(18.dp)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
-            .padding(3.dp),
+            .clip(outerShape)
+            .background(
+                if (isMd2) MaterialTheme.colorScheme.surface
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+            )
+            .then(
+                if (isMd2) Modifier.border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), outerShape)
+                else Modifier
+            )
+            .padding(if (isMd2) 2.dp else 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEach { (key, label) ->
@@ -715,15 +751,15 @@ fun <T> MiuixSegmentedPicker(
 
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(itemShape)
                     .then(
                         if (isSelected && isMiuix) {
-                            Modifier.shadow(1.5.dp, RoundedCornerShape(18.dp))
+                            Modifier.shadow(1.5.dp, itemShape)
                         } else Modifier
                     )
                     .background(pillBg)
                     .clickable { onSelect(key) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = if (isMd2) 12.dp else 14.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

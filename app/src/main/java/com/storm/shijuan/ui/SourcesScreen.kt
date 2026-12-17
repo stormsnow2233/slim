@@ -121,6 +121,8 @@ fun SourcesScreen(
                         selectedIds = emptySet()
                         Toast.makeText(context, "已删除 $count 个自定义书源", Toast.LENGTH_SHORT).show()
                     },
+                    shape = adaptiveButtonShape(),
+                    elevation = md2ButtonElevation(),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
                     Text("确认删除", color = MaterialTheme.colorScheme.onError)
@@ -160,169 +162,242 @@ fun SourcesScreen(
         )
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
-        if (isSelectionMode) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = {
-                    isSelectionMode = false
-                    selectedIds = emptySet()
-                }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "取消选择")
-                }
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = if (selectedIds.isEmpty()) "选择要删除的书源" else "已选中 ${selectedIds.size} 项",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "长按或点击勾选自定义书源进行批量删除",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                val isAllSelected = allCustomIds.isNotEmpty() && selectedIds.size == allCustomIds.size
-                TextButton(onClick = {
-                    selectedIds = if (isAllSelected) emptySet() else allCustomIds
-                }) {
-                    Text(if (isAllSelected) "全不选" else "全选")
-                }
-                IconButton(
-                    onClick = {
-                        if (selectedIds.isNotEmpty()) {
-                            showDeleteConfirmDialog = true
-                        }
-                    },
-                    enabled = selectedIds.isNotEmpty()
-                ) {
-                    Icon(
-                        Icons.Rounded.Delete,
-                        contentDescription = "批量删除",
-                        tint = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                    )
+    val isMd2 = LocalMd2Mode.current
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .then(if (isMd2) Modifier else Modifier.statusBarsPadding())
+    ) {
+        val runHealthCheck = {
+            if (!checking) {
+                checking = true
+                scope.launch {
+                    val targets = allSources.filter { it.apiKind != "zlib" }
+                    checkProgress = 0 to targets.size
+                    checks = emptyMap()
+                    val sem = kotlinx.coroutines.sync.Semaphore(6)
+                    coroutineScope {
+                        targets.map { s ->
+                            launch(Dispatchers.IO) {
+                                sem.acquire()
+                                val t0 = System.currentTimeMillis()
+                                val rep = try {
+                                    kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                                        runCatching { BookRepo.healthDeep(s) }
+                                            .getOrElse { com.storm.shijuan.data.DeepHealthResult(false, "检测异常：${it.message}", com.storm.shijuan.data.SourceStatus.SITE_ERROR) }
+                                    } ?: com.storm.shijuan.data.DeepHealthResult(false, "检测超时（>15s）", com.storm.shijuan.data.SourceStatus.SITE_ERROR)
+                                } finally {
+                                    sem.release()
+                                }
+                                val elapsed = System.currentTimeMillis() - t0
+                                val res = SourceResult(s.id, s.name, rep.ok, emptyList(), rep.detail, ms = elapsed, status = rep.status, httpCode = rep.httpCode)
+                                withContext(Dispatchers.Main) {
+                                    checks = checks + (s.id to res)
+                                    checkProgress = (checkProgress.first + 1) to targets.size
+                                }
+                            }
+                        }.forEach { it.join() }
+                    }
+                    checking = false
                 }
             }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onBack != null) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+        }
+
+        if (isSelectionMode) {
+            val isAllSelected = allCustomIds.isNotEmpty() && selectedIds.size == allCustomIds.size
+            if (isMd2) {
+                Md2TopAppBar(
+                    title = if (selectedIds.isEmpty()) "选择要删除的书源" else "已选中 ${selectedIds.size} 项",
+                    subtitle = "长按或点击勾选自定义书源进行批量删除",
+                    navigationIcon = {
+                        IconButton(onClick = { isSelectionMode = false; selectedIds = emptySet() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "取消选择")
+                        }
+                    },
+                    actions = {
+                        val fg = md2BarContentColor()
+                        TextButton(onClick = { selectedIds = if (isAllSelected) emptySet() else allCustomIds }) {
+                            Text(if (isAllSelected) "全不选" else "全选", color = fg)
+                        }
+                        IconButton(
+                            onClick = { if (selectedIds.isNotEmpty()) showDeleteConfirmDialog = true },
+                            enabled = selectedIds.isNotEmpty(),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Delete,
+                                contentDescription = "批量删除",
+                                tint = fg.copy(alpha = if (selectedIds.isNotEmpty()) 1f else 0.35f),
+                            )
+                        }
+                    },
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = {
+                        isSelectionMode = false
+                        selectedIds = emptySet()
+                    }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "取消选择")
                     }
-                } else {
-                    DrawerButton(onClick = onOpenDrawer)
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("书源", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "已启用 ${enabled.size} / ${allSources.size}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (store.isDevModeEnabled) {
-                    var showSrcDevLog by remember { mutableStateOf(false) }
-                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                    TextButton(onClick = { showSrcDevLog = true }) {
-                        Text("日志", fontSize = 13.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (selectedIds.isEmpty()) "选择要删除的书源" else "已选中 ${selectedIds.size} 项",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "长按或点击勾选自定义书源进行批量删除",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    if (showSrcDevLog) {
-                        val rev = com.storm.shijuan.data.DevLog.revision
-                        val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
-                        AlertDialog(
-                            onDismissRequest = { showSrcDevLog = false },
-                            title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
-                            text = {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 160.dp, max = 380.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                ) {
-                                    Text(
-                                        if (logLines.isEmpty()) "暂无日志" else logLines.joinToString("\n"),
-                                        fontSize = 10.sp,
-                                        lineHeight = 14.sp,
-                                    )
-                                }
-                            },
-                            confirmButton = {
-                                TextButton(onClick = { showSrcDevLog = false }) { Text("关闭") }
-                            },
-                            dismissButton = {
-                                Row {
-                                    TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
-                                    TextButton(onClick = {
-                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
-                                    }) { Text("复制") }
-                                }
-                            },
+                    TextButton(onClick = {
+                        selectedIds = if (isAllSelected) emptySet() else allCustomIds
+                    }) {
+                        Text(if (isAllSelected) "全不选" else "全选")
+                    }
+                    IconButton(
+                        onClick = {
+                            if (selectedIds.isNotEmpty()) {
+                                showDeleteConfirmDialog = true
+                            }
+                        },
+                        enabled = selectedIds.isNotEmpty()
+                    ) {
+                        Icon(
+                            Icons.Rounded.Delete,
+                            contentDescription = "批量删除",
+                            tint = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                         )
                     }
                 }
-                IconButton(onClick = { showImportSheet = true }) {
-                    Icon(
-                        Icons.Rounded.Add,
-                        contentDescription = "添加或导入书源",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                FilledTonalButton(
-                    onClick = {
-                        if (checking) return@FilledTonalButton
-                        checking = true
-                        scope.launch {
-                            val targets = allSources.filter { it.apiKind != "zlib" }
-                            checkProgress = 0 to targets.size
-                            checks = emptyMap()
-                            val sem = kotlinx.coroutines.sync.Semaphore(6)
-                            coroutineScope {
-                                targets.map { s ->
-                                    launch(Dispatchers.IO) {
-                                        sem.acquire()
-                                        val t0 = System.currentTimeMillis()
-                                        val rep = try {
-                                            kotlinx.coroutines.withTimeoutOrNull(15_000L) {
-                                                runCatching { BookRepo.healthDeep(s) }
-                                                    .getOrElse { com.storm.shijuan.data.DeepHealthResult(false, "检测异常：${it.message}", com.storm.shijuan.data.SourceStatus.SITE_ERROR) }
-                                            } ?: com.storm.shijuan.data.DeepHealthResult(false, "检测超时（>15s）", com.storm.shijuan.data.SourceStatus.SITE_ERROR)
-                                        } finally {
-                                            sem.release()
-                                        }
-                                        val elapsed = System.currentTimeMillis() - t0
-                                        val res = SourceResult(s.id, s.name, rep.ok, emptyList(), rep.detail, ms = elapsed, status = rep.status, httpCode = rep.httpCode)
-                                        withContext(Dispatchers.Main) {
-                                            checks = checks + (s.id to res)
-                                            checkProgress = (checkProgress.first + 1) to targets.size
-                                        }
-                                    }
-                                }.forEach { it.join() }
-                            }
-                            checking = false
+            }
+        } else {
+            var showSrcDevLog by remember { mutableStateOf(false) }
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            if (showSrcDevLog) {
+                val rev = com.storm.shijuan.data.DevLog.revision
+                val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
+                AlertDialog(
+                    onDismissRequest = { showSrcDevLog = false },
+                    shape = adaptiveDialogShape(),
+                    containerColor = adaptiveDialogColor(),
+                    tonalElevation = adaptiveDialogTonalElevation(),
+                    title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
+                    text = {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 160.dp, max = 380.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(
+                                if (logLines.isEmpty()) "暂无日志" else logLines.joinToString("\n"),
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                            )
                         }
                     },
-                    enabled = !checking,
+                    confirmButton = {
+                        TextButton(onClick = { showSrcDevLog = false }) { Text("关闭") }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
+                            TextButton(onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                            }) { Text("复制") }
+                        }
+                    },
+                )
+            }
+
+            if (isMd2) {
+                Md2TopAppBar(
+                    title = "书源",
+                    subtitle = "已启用 ${enabled.size} / ${allSources.size}",
+                    navigationIcon = {
+                        if (onBack != null) Md2BackIconButton(onBack)
+                        else DrawerButton(onClick = onOpenDrawer)
+                    },
+                    actions = {
+                        val fg = md2BarContentColor()
+                        if (store.isDevModeEnabled) {
+                            TextButton(onClick = { showSrcDevLog = true }) {
+                                Text("日志", fontSize = 13.sp, color = fg)
+                            }
+                        }
+                        IconButton(onClick = { showImportSheet = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = "添加或导入书源", tint = fg)
+                        }
+                        TextButton(onClick = runHealthCheck, enabled = !checking) {
+                            if (checking) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = fg)
+                                Spacer(Modifier.width(4.dp))
+                                Text("${checkProgress.first}/${checkProgress.second}", fontSize = 12.sp, color = fg)
+                            } else {
+                                Text("体检", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg)
+                            }
+                        }
+                    },
+                )
+                Spacer(Modifier.height(6.dp))
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (checking) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        }
                     } else {
-                        Icon(Icons.Rounded.NetworkCheck, null, Modifier.size(17.dp))
+                        DrawerButton(onClick = onOpenDrawer)
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (checking) "检测中 ${checkProgress.first}/${checkProgress.second}" else "全部体检")
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("书源", style = MaterialTheme.typography.headlineLarge)
+                        Text(
+                            "已启用 ${enabled.size} / ${allSources.size}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (store.isDevModeEnabled) {
+                        TextButton(onClick = { showSrcDevLog = true }) {
+                            Text("日志", fontSize = 13.sp)
+                        }
+                    }
+                    IconButton(onClick = { showImportSheet = true }) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = "添加或导入书源",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    FilledTonalButton(
+                        onClick = runHealthCheck,
+                        enabled = !checking,
+                    ) {
+                        if (checking) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.NetworkCheck, null, Modifier.size(17.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (checking) "检测中 ${checkProgress.first}/${checkProgress.second}" else "全部体检")
+                    }
                 }
             }
         }
@@ -370,7 +445,8 @@ fun SourcesScreen(
     }
 
     if (showImportSheet) {
-        ModalBottomSheet(onDismissRequest = { showImportSheet = false }) {
+        val isMd2Sheet = LocalMd2Mode.current
+        AdaptiveModalBottomSheet(onDismissRequest = { showImportSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -387,8 +463,9 @@ fun SourcesScreen(
                 Spacer(Modifier.height(18.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = adaptiveShape(12.dp, 4.dp),
+                    color = if (isMd2Sheet) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
                     onClick = {
                         showImportSheet = false
                         onAddSource()
@@ -411,8 +488,9 @@ fun SourcesScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = adaptiveShape(12.dp, 4.dp),
+                    color = if (isMd2Sheet) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
                     onClick = {
                         showImportSheet = false
                         fileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
@@ -435,8 +513,9 @@ fun SourcesScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = adaptiveShape(12.dp, 4.dp),
+                    color = if (isMd2Sheet) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
                     onClick = {
                         showImportSheet = false
                         pasteText = ""
@@ -460,8 +539,9 @@ fun SourcesScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = adaptiveShape(12.dp, 4.dp),
+                    color = if (isMd2Sheet) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
                     onClick = {
                         showImportSheet = false
                         urlText = ""
@@ -485,8 +565,9 @@ fun SourcesScreen(
                 if (customCount > 0) {
                     Spacer(Modifier.height(10.dp))
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                        shape = adaptiveShape(12.dp, 4.dp),
+                        color = if (isMd2Sheet) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                        shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
                         onClick = {
                             showImportSheet = false
                             isSelectionMode = true
@@ -514,6 +595,9 @@ fun SourcesScreen(
     if (showPasteDialog) {
         AlertDialog(
             onDismissRequest = { showPasteDialog = false },
+            shape = adaptiveDialogShape(),
+            containerColor = adaptiveDialogColor(),
+            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("粘贴 JSON 书源") },
             text = {
                 Column {
@@ -523,6 +607,7 @@ fun SourcesScreen(
                         value = pasteText,
                         onValueChange = { pasteText = it },
                         placeholder = { Text("在此粘贴 JSON 内容...") },
+                        shape = if (LocalMd2Mode.current) Md2ButtonShape else OutlinedTextFieldDefaults.shape,
                         modifier = Modifier.fillMaxWidth().height(160.dp),
                         maxLines = 8,
                     )
@@ -552,7 +637,9 @@ fun SourcesScreen(
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
                         }
-                    }
+                    },
+                    shape = adaptiveButtonShape(),
+                    elevation = md2ButtonElevation(),
                 ) { Text("立即导入") }
             },
             dismissButton = {
@@ -564,6 +651,9 @@ fun SourcesScreen(
     if (showUrlDialog) {
         AlertDialog(
             onDismissRequest = { showUrlDialog = false },
+            shape = adaptiveDialogShape(),
+            containerColor = adaptiveDialogColor(),
+            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("网络书源订阅") },
             text = {
                 Column {
@@ -573,6 +663,7 @@ fun SourcesScreen(
                         value = urlText,
                         onValueChange = { urlText = it },
                         placeholder = { Text("https://example.com/sources.json") },
+                        shape = if (LocalMd2Mode.current) Md2ButtonShape else OutlinedTextFieldDefaults.shape,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
@@ -590,7 +681,9 @@ fun SourcesScreen(
                                 Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                             }
                         }
-                    }
+                    },
+                    shape = adaptiveButtonShape(),
+                    elevation = md2ButtonElevation(),
                 ) { Text("拉取并导入") }
             },
             dismissButton = {
@@ -616,6 +709,8 @@ private fun SourceCard(
 ) {
     val isCustom = src.status == "custom"
     val haptic = LocalHapticFeedback.current
+    val isMd2 = LocalMd2Mode.current
+    val cardShape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp)
 
     val needsVerify = check?.status == com.storm.shijuan.data.SourceStatus.ACCESS_RESTRICTED ||
         check?.status == com.storm.shijuan.data.SourceStatus.NEEDS_LOGIN ||
@@ -627,18 +722,18 @@ private fun SourceCard(
         if (isCustom) {
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(cardShape)
                 .clickable { onSelectToggle?.invoke() }
         } else {
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(cardShape)
         }
     } else {
         if (isCustom) {
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(cardShape)
                 .combinedClickable(
                     onClick = { /* 正常点击保持卡片内控件响应 */ },
                     onLongClick = {
@@ -649,7 +744,7 @@ private fun SourceCard(
         } else {
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(cardShape)
         }
     }
 
@@ -663,9 +758,10 @@ private fun SourceCard(
     }
 
     val cardBg = when {
-        isSelectionMode && isCustom && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        isSelectionMode && isCustom && isSelected ->
+            if (isMd2) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
         isSelectionMode && !isCustom -> MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
-        checkTint != null -> checkTint.copy(alpha = 0.16f)
+        checkTint != null -> checkTint.copy(alpha = if (isMd2) 0.10f else 0.16f)
         else -> MaterialTheme.colorScheme.surface
     }
 
@@ -676,10 +772,11 @@ private fun SourceCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = cardShape,
         color = cardBg,
         border = border,
         tonalElevation = 0.dp,
+        shadowElevation = if (isMd2) 2.dp else 0.dp,
         modifier = cardModifier,
     ) {
         Row(
@@ -744,7 +841,7 @@ private fun SourceCard(
                         onClick = onVerify,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier.height(32.dp),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = adaptiveButtonShape(8.dp),
                     ) {
                         Text(if (isLogin) "网页登录" else "网页验证", fontSize = 11.sp)
                     }
@@ -772,109 +869,122 @@ fun MineScreen(
     var prefs by remember { mutableStateOf(store.readerPrefs()) }
     var showClear by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val isMd2 = LocalMd2Mode.current
+    val surfaceShape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp)
+    val cardElevation = if (isMd2) 2.dp else 0.dp
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-    ) {
-        Spacer(Modifier.height(16.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            DrawerButton(onClick = onOpenDrawer)
-            Spacer(Modifier.width(12.dp))
-            Text("我的", style = MaterialTheme.typography.headlineLarge)
-        }
-        Spacer(Modifier.height(16.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatCard("书架", "$shelfCount", Modifier.weight(1f))
-            StatCard("书源", "$enabledCount", Modifier.weight(1f))
-            StatCard("版本", com.storm.shijuan.BuildConfig.VERSION_NAME, Modifier.weight(1f))
-        }
-
-        Spacer(Modifier.height(22.dp))
-        Text("阅读偏好", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.padding(16.dp)) {
-                Text("字号 ${prefs.fontSize.toInt()}", style = MaterialTheme.typography.bodyMedium)
-                AdaptiveSlider(
-                    value = prefs.fontSize,
-                    onValueChange = {
-                        prefs = prefs.copy(fontSize = it)
-                        store.saveReaderPrefs(prefs)
-                    },
-                    valueRange = 14f..30f,
-                    steps = 15,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text("行距 ${String.format("%.2f", prefs.lineHeight)}", style = MaterialTheme.typography.bodyMedium)
-                AdaptiveSlider(
-                    value = prefs.lineHeight,
-                    onValueChange = {
-                        prefs = prefs.copy(lineHeight = it)
-                        store.saveReaderPrefs(prefs)
-                    },
-                    valueRange = 1.2f..2.4f,
-                    steps = 11,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("翻页方式", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(6.dp))
-                PageTurnModeGrid(
-                    items = listOf(
-                        PAGE_MODE_SCROLL to "上下滚动",
-                        PAGE_MODE_SLIDE to "左右翻页",
-                        PAGE_MODE_MANGA to "日漫翻书",
-                        PAGE_MODE_CURL to "仿真翻书",
-                    ),
-                    selectedItem = prefs.pageMode,
-                    onSelect = {
-                        prefs = prefs.copy(pageMode = it)
-                        store.saveReaderPrefs(prefs)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        Spacer(Modifier.height(20.dp))
-        Text("数据", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        var showClearHistory by remember { mutableStateOf(false) }
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
-            Column {
-                ListRow("清空搜索历史") { showClearHistory = true }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                ListRow("清除离线缓存") { showClear = true }
-            }
-        }
-        if (showClearHistory) {
-            AdaptiveDialog(
-                onDismissRequest = { showClearHistory = false },
-                title = { Text("清空搜索历史？") },
-                text = { Text("确定要清空全部搜索历史记录吗？") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        showClearHistory = false
-                        store.clearHistory()
-                    }) { Text("清空") }
-                },
-                dismissButton = { TextButton(onClick = { showClearHistory = false }) { Text("取消") } },
+    Column(Modifier.fillMaxSize()) {
+        if (isMd2) {
+            Md2TopAppBar(
+                title = "我的",
+                navigationIcon = { DrawerButton(onClick = onOpenDrawer) },
             )
         }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .then(if (isMd2) Modifier else Modifier.statusBarsPadding())
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+        ) {
+            if (!isMd2) {
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DrawerButton(onClick = onOpenDrawer)
+                    Spacer(Modifier.width(12.dp))
+                    Text("我的", style = MaterialTheme.typography.headlineLarge)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
 
-        Spacer(Modifier.height(26.dp))
-        Text(
-            "拾卷 ${com.storm.shijuan.BuildConfig.VERSION_NAME}\n书源内容来自各公开站点，仅供个人阅读使用",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            lineHeight = 18.sp,
-        )
-        Spacer(Modifier.height(104.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("书架", "$shelfCount", Modifier.weight(1f))
+                StatCard("书源", "$enabledCount", Modifier.weight(1f))
+                StatCard("版本", com.storm.shijuan.BuildConfig.VERSION_NAME, Modifier.weight(1f))
+            }
+
+            Spacer(Modifier.height(22.dp))
+            Text("阅读偏好", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+
+            Surface(shape = surfaceShape, color = MaterialTheme.colorScheme.surface, shadowElevation = cardElevation) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("字号 ${prefs.fontSize.toInt()}", style = MaterialTheme.typography.bodyMedium)
+                    AdaptiveSlider(
+                        value = prefs.fontSize,
+                        onValueChange = {
+                            prefs = prefs.copy(fontSize = it)
+                            store.saveReaderPrefs(prefs)
+                        },
+                        valueRange = 14f..30f,
+                        steps = 15,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text("行距 ${String.format("%.2f", prefs.lineHeight)}", style = MaterialTheme.typography.bodyMedium)
+                    AdaptiveSlider(
+                        value = prefs.lineHeight,
+                        onValueChange = {
+                            prefs = prefs.copy(lineHeight = it)
+                            store.saveReaderPrefs(prefs)
+                        },
+                        valueRange = 1.2f..2.4f,
+                        steps = 11,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("翻页方式", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(6.dp))
+                    PageTurnModeGrid(
+                        items = listOf(
+                            PAGE_MODE_SCROLL to "上下滚动",
+                            PAGE_MODE_SLIDE to "左右翻页",
+                            PAGE_MODE_MANGA to "日漫翻书",
+                            PAGE_MODE_CURL to "仿真翻书",
+                        ),
+                        selectedItem = prefs.pageMode,
+                        onSelect = {
+                            prefs = prefs.copy(pageMode = it)
+                            store.saveReaderPrefs(prefs)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            Text("数据", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            var showClearHistory by remember { mutableStateOf(false) }
+            Surface(shape = surfaceShape, color = MaterialTheme.colorScheme.surface, shadowElevation = cardElevation) {
+                Column {
+                    ListRow("清空搜索历史") { showClearHistory = true }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ListRow("清除离线缓存") { showClear = true }
+                }
+            }
+            if (showClearHistory) {
+                AdaptiveDialog(
+                    onDismissRequest = { showClearHistory = false },
+                    title = { Text("清空搜索历史？") },
+                    text = { Text("确定要清空全部搜索历史记录吗？") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showClearHistory = false
+                            store.clearHistory()
+                        }) { Text("清空") }
+                    },
+                    dismissButton = { TextButton(onClick = { showClearHistory = false }) { Text("取消") } },
+                )
+            }
+
+            Spacer(Modifier.height(26.dp))
+            Text(
+                "拾卷 ${com.storm.shijuan.BuildConfig.VERSION_NAME}\n书源内容来自各公开站点，仅供个人阅读使用",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp,
+            )
+            Spacer(Modifier.height(104.dp))
+        }
     }
 
     if (showClear) {
@@ -895,7 +1005,13 @@ fun MineScreen(
 
 @Composable
 private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
+    val isMd2 = LocalMd2Mode.current
+    Surface(
+        modifier = modifier,
+        shape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = if (isMd2) 2.dp else 0.dp,
+    ) {
         Column(
             Modifier.padding(vertical = 14.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -908,18 +1024,28 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun SegmentedButton(selected: Boolean, onClick: () -> Unit, label: String) {
+    val isMd2 = LocalMd2Mode.current
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant,
+        shape = if (isMd2) Md2ButtonShape else RoundedCornerShape(8.dp),
+        color = when {
+            isMd2 && selected -> MaterialTheme.colorScheme.primary
+            isMd2 -> MaterialTheme.colorScheme.surface
+            selected -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+        border = if (isMd2 && !selected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
         onClick = onClick,
     ) {
         Text(
             label,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = when {
+                isMd2 && selected -> MaterialTheme.colorScheme.onPrimary
+                isMd2 -> MaterialTheme.colorScheme.onSurface
+                selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
     }
 }

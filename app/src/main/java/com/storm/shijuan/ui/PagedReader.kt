@@ -6,6 +6,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.View
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -649,14 +650,24 @@ fun <T> PageTurnModeGrid(
     modifier: Modifier = Modifier,
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val isMd2 = LocalMd2Mode.current
+    val outerShape = if (isMd2) RoundedCornerShape(4.dp) else RoundedCornerShape(16.dp)
+    val itemShape = if (isMd2) RoundedCornerShape(2.dp) else RoundedCornerShape(12.dp)
     FlowRow(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .clip(outerShape)
+            .background(
+                if (isMd2) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+            )
+            .then(
+                if (isMd2) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, outerShape)
+                else Modifier
+            )
+            .padding(if (isMd2) 3.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isMd2) 3.dp else 4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isMd2) 3.dp else 4.dp),
         maxItemsInEachRow = 4,
     ) {
         items.forEach { (key, label) ->
@@ -674,10 +685,10 @@ fun <T> PageTurnModeGrid(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(itemShape)
                     .then(
                         if (isSelected && isMiuix) {
-                            Modifier.shadow(1.5.dp, RoundedCornerShape(12.dp))
+                            Modifier.shadow(1.5.dp, itemShape)
                         } else Modifier
                     )
                     .background(pillBg)

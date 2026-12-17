@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -203,50 +204,10 @@ fun CacheScreen(
     val novelBytes = novels.sumOf { it.bytes }
     val activeCount = if (tab == 0) comics.size else novels.size
 
+    val isMd2 = LocalMd2Mode.current
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
-            // 顶部栏（仿 EhViewer）：←  下载(N)          [▶] [⋮]
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = {
-                        if (selectionMode) {
-                            selectedKeys = emptySet()
-                        } else {
-                            onBack()
-                        }
-                    },
-                ) {
-                    Icon(
-                        if (selectionMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
-                        if (selectionMode) "退出多选" else "返回",
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = if (selectionMode) "已选 ${selectedKeys.size} 项" else "下载($activeCount)",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = if (selectionMode) "点击勾选更多，右下角批量操作"
-                        else "漫画 ${comics.size}  小说 ${novels.size}  ${fmtBytes(comicBytes + novelBytes)}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (scanning) {
-                    CircularProgressIndicator(
-                        Modifier.padding(end = 8.dp).size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                }
+            val cacheMenuBlock: @Composable () -> Unit = {
                 if (!selectionMode) {
                     IconButton(onClick = { startAllCurrentTab() }) {
                         Icon(Icons.Rounded.PlayArrow, "全部开始下载")
@@ -258,6 +219,8 @@ fun CacheScreen(
                         DropdownMenu(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
+                            shape = adaptiveDialogShape(14.dp),
+                            containerColor = MaterialTheme.colorScheme.surface,
                         ) {
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp)) },
@@ -295,56 +258,172 @@ fun CacheScreen(
                     }
                 }
             }
-
-            // 圆角分段切换（点击或左右滑动页面均可联动切换）：漫画 | 小说
-            val segmentOuterShape = RoundedCornerShape(if (isMiuix) 18.dp else 24.dp)
-            val segmentInnerShape = RoundedCornerShape(if (isMiuix) 14.dp else 20.dp)
             val pageFraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-            Surface(
-                shape = segmentOuterShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-            ) {
-                BoxWithConstraints(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                ) {
-                    val halfW = maxWidth / 2f
-                    // 跟随手指滑动的指示底块
-                    Surface(
-                        shape = segmentInnerShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = if (!isMiuix) 2.dp else 0.dp,
-                        shadowElevation = if (isMiuix) 1.dp else 0.dp,
-                        modifier = Modifier
-                            .offset(x = halfW * pageFraction)
-                            .width(halfW)
-                            .height(34.dp),
-                    ) {}
 
-                    Row(Modifier.fillMaxWidth()) {
-                        listOf("漫画 (${comics.size})", "小说 (${novels.size})").forEachIndexed { idx, label ->
-                            val selected = tab == idx
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .clip(segmentInnerShape)
-                                    .combinedClickable(
-                                        onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+            if (isMd2) {
+                val barFg = md2BarContentColor()
+                val indicatorColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    MaterialTheme.colorScheme.primary
+                } else Color.White
+                Md2TopAppBar(
+                    title = if (selectionMode) "已选 ${selectedKeys.size} 项" else "下载($activeCount)",
+                    subtitle = if (selectionMode) "点击勾选更多，右下角批量操作"
+                    else "漫画 ${comics.size}  小说 ${novels.size}  ${fmtBytes(comicBytes + novelBytes)}",
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                if (selectionMode) selectedKeys = emptySet() else onBack()
+                            },
+                        ) {
+                            Icon(
+                                if (selectionMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                                if (selectionMode) "退出多选" else "返回",
+                            )
+                        }
+                    },
+                    actions = {
+                        if (scanning) {
+                            CircularProgressIndicator(
+                                Modifier.padding(end = 8.dp).size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = barFg,
+                            )
+                        }
+                        cacheMenuBlock()
+                    },
+                    bottomContent = {
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val halfW = maxWidth / 2f
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth().height(46.dp)) {
+                                    listOf("漫画 (${comics.size})", "小说 (${novels.size})").forEachIndexed { idx, label ->
+                                        val selected = tab == idx
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .combinedClickable(
+                                                    onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = barFg.copy(alpha = if (selected) 1f else 0.72f),
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(Modifier.fillMaxWidth().height(2.5.dp)) {
+                                    Box(
+                                        Modifier
+                                            .offset(x = halfW * pageFraction)
+                                            .width(halfW)
+                                            .fillMaxHeight()
+                                            .background(indicatorColor),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            } else {
+                // 顶部栏（仿 EhViewer）：←  下载(N)          [▶] [⋮]
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (selectionMode) {
+                                selectedKeys = emptySet()
+                            } else {
+                                onBack()
+                            }
+                        },
+                    ) {
+                        Icon(
+                            if (selectionMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                            if (selectionMode) "退出多选" else "返回",
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (selectionMode) "已选 ${selectedKeys.size} 项" else "下载($activeCount)",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (selectionMode) "点击勾选更多，右下角批量操作"
+                            else "漫画 ${comics.size}  小说 ${novels.size}  ${fmtBytes(comicBytes + novelBytes)}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (scanning) {
+                        CircularProgressIndicator(
+                            Modifier.padding(end = 8.dp).size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    cacheMenuBlock()
+                }
+
+                // 圆角分段切换（点击或左右滑动页面均可联动切换）：漫画 | 小说
+                val segmentOuterShape = RoundedCornerShape(if (isMiuix) 18.dp else 24.dp)
+                val segmentInnerShape = RoundedCornerShape(if (isMiuix) 14.dp else 20.dp)
+                Surface(
+                    shape = segmentOuterShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                ) {
+                    BoxWithConstraints(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                    ) {
+                        val halfW = maxWidth / 2f
+                        // 跟随手指滑动的指示底块
+                        Surface(
+                            shape = segmentInnerShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = if (!isMiuix) 2.dp else 0.dp,
+                            shadowElevation = if (isMiuix) 1.dp else 0.dp,
+                            modifier = Modifier
+                                .offset(x = halfW * pageFraction)
+                                .width(halfW)
+                                .height(34.dp),
+                        ) {}
+
+                        Row(Modifier.fillMaxWidth()) {
+                            listOf("漫画 (${comics.size})", "小说 (${novels.size})").forEachIndexed { idx, label ->
+                                val selected = tab == idx
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .clip(segmentInnerShape)
+                                        .combinedClickable(
+                                            onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -790,14 +869,15 @@ private fun EhFabLayout(
                         .offset { IntOffset(0, -distancePx) },
                 ) {
                     if (labelAlpha > 0.02f) {
+                        val isMd2 = LocalMd2Mode.current
                         Surface(
                             onClick = {
                                 action.onClick()
                                 if (action.autoClose) onDismiss()
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = if (isMd2) Md2ButtonShape else RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 3.dp,
+                            tonalElevation = if (isMd2) 0.dp else 3.dp,
                             shadowElevation = 3.dp,
                             modifier = Modifier.graphicsLayer {
                                 alpha = labelAlpha
@@ -814,16 +894,32 @@ private fun EhFabLayout(
                         }
                     }
 
+                    val isMd2Mini = LocalMd2Mode.current
                     SmallFloatingActionButton(
                         onClick = {
                             action.onClick()
                             if (action.autoClose) onDismiss()
                         },
-                        shape = if (isMiuix) RoundedCornerShape(14.dp) else FloatingActionButtonDefaults.smallShape,
-                        containerColor = if (action.isDestructive) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = if (action.isDestructive) MaterialTheme.colorScheme.onErrorContainer
-                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = when {
+                            isMd2Mini -> CircleShape
+                            isMiuix -> RoundedCornerShape(14.dp)
+                            else -> FloatingActionButtonDefaults.smallShape
+                        },
+                        containerColor = when {
+                            isMd2Mini && action.isDestructive -> MaterialTheme.colorScheme.error
+                            isMd2Mini -> MaterialTheme.colorScheme.surface
+                            action.isDestructive -> MaterialTheme.colorScheme.errorContainer
+                            else -> MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        contentColor = when {
+                            isMd2Mini && action.isDestructive -> Color.White
+                            isMd2Mini -> MaterialTheme.colorScheme.onSurface
+                            action.isDestructive -> MaterialTheme.colorScheme.onErrorContainer
+                            else -> MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = if (isMd2Mini) 4.dp else 6.dp,
+                        ),
                         modifier = Modifier.graphicsLayer {
                             alpha = clampedAlpha
                             scaleX = fabScale
@@ -837,11 +933,19 @@ private fun EhFabLayout(
         }
 
         // 主 FAB（最顶层）：+ 旋转到 ×
+        val isMd2Main = LocalMd2Mode.current
         FloatingActionButton(
             onClick = onMainClick,
-            shape = if (isMiuix) RoundedCornerShape(18.dp) else FloatingActionButtonDefaults.shape,
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shape = when {
+                isMd2Main -> CircleShape
+                isMiuix -> RoundedCornerShape(18.dp)
+                else -> FloatingActionButtonDefaults.shape
+            },
+            containerColor = if (isMd2Main) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+            contentColor = if (isMd2Main) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = if (isMd2Main) 6.dp else 6.dp,
+            ),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
@@ -871,7 +975,12 @@ private fun EhDownloadCard(
     onCardLongClick: () -> Unit,
     onActionClick: () -> Unit,
 ) {
-    val cardShape = RoundedCornerShape(if (isMiuix) 18.dp else 14.dp)
+    val isMd2 = LocalMd2Mode.current
+    val cardShape = when {
+        isMd2 -> Md2CardShape
+        isMiuix -> RoundedCornerShape(18.dp)
+        else -> RoundedCornerShape(14.dp)
+    }
     val watermarkColor = when (status) {
         EhDownloadStatus.DONE -> Color(0xFF22C55E)
         EhDownloadStatus.LOADING -> MaterialTheme.colorScheme.primary
@@ -881,12 +990,18 @@ private fun EhDownloadCard(
     Card(
         shape = cardShape,
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        colors = if (selected) {
-            CardDefaults.cardColors(
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isMd2) 2.dp else 0.dp),
+        colors = when {
+            isMd2 && selected -> CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+            )
+            isMd2 -> CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+            )
+            selected -> CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
             )
-        } else {
-            CardDefaults.cardColors()
+            else -> CardDefaults.cardColors()
         },
         modifier = Modifier
             .fillMaxWidth()
@@ -900,13 +1015,13 @@ private fun EhDownloadCard(
         // Card 内使用 Box：第 1 层是背景右下角超大裁切状态水印，第 2 层才是前景内容
         Box(Modifier.fillMaxSize()) {
             // ── 最底层（Z 轴最底端）：大尺寸右下角裁切状态水印（参考 Shizuku 图一） ──
-            if (isMiuix) {
+            if (isMiuix || isMd2) {
                 Canvas(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .offset(x = 12.dp, y = 14.dp)
                         .size(96.dp)
-                        .alpha(0.24f),
+                        .alpha(if (isMd2) 0.18f else 0.24f),
                 ) {
                     val strokePx = 7.dp.toPx()
                     val r = size.minDimension / 2f - strokePx / 2f

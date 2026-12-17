@@ -90,9 +90,10 @@ fun LocalTtsModelsScreen(
         }
     }
 
+    val isMd2 = LocalMd2Mode.current
     Scaffold(
         modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
-        containerColor = Color.Transparent,
+        containerColor = if (isMd2) MaterialTheme.colorScheme.background else Color.Transparent,
         topBar = {
             if (isMiuix) {
                 top.yukonga.miuix.kmp.basic.SmallTopAppBar(
@@ -104,6 +105,11 @@ fun LocalTtsModelsScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
                         }
                     },
+                )
+            } else if (isMd2) {
+                Md2TopAppBar(
+                    title = "本地离线语音包",
+                    navigationIcon = { Md2BackIconButton(onBack) },
                 )
             } else {
                 TopAppBar(
@@ -364,7 +370,7 @@ fun LocalTtsModelsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(adaptiveShape(10.dp, 2.dp))
                                     .clickable {
                                         localSid = sp.sid
                                         engineMode = "local_onnx"
@@ -393,6 +399,9 @@ fun LocalTtsModelsScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
+            shape = adaptiveDialogShape(),
+            containerColor = adaptiveDialogColor(),
+            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("删除本地语音模型？", fontWeight = FontWeight.Bold) },
             text = { Text("将移除已下载的离线 ONNX 模型文件（约 ${MobeiModelManager.installedSizeMb(ctx)} MB），若正在使用本地模式将自动切回系统 TTS。") },
             confirmButton = {
