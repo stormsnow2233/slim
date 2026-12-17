@@ -101,6 +101,7 @@ object TtsPlayer {
     private var activeUtteranceId: String = ""
     private var speakGeneration: Long = 0L
     private var consecutiveEmptyLocalSegments = 0
+    private var failedLocalRevision: Int = -1
     private var onChapterFinished: (() -> Unit)? = null
     private var loadJob: Job? = null
     private var synthJob: Job? = null
@@ -218,6 +219,7 @@ object TtsPlayer {
         isPlaying = false
         errorMsg = ""
         consecutiveEmptyLocalSegments = 0
+        failedLocalRevision = -1
         this.bookTitle = bookTitle
         this.chapterTitle = chapterTitle
         speed = store.ttsSpeed()
@@ -262,6 +264,7 @@ object TtsPlayer {
 
     fun setEngineMode(mode: String, store: Store) {
         val normalized = if (mode == "local_onnx") "local_onnx" else "system"
+        failedLocalRevision = -1
         if (engineMode == normalized) return
         engineMode = normalized
         store.setTtsEngineMode(normalized)
@@ -271,6 +274,7 @@ object TtsPlayer {
     }
 
     fun setLocalSpeakerSid(sid: Int, store: Store) {
+        failedLocalRevision = -1
         if (localSpeakerSid == sid) return
         localSpeakerSid = sid
         store.setTtsLocalSpeakerSid(sid)
@@ -391,11 +395,22 @@ object TtsPlayer {
         }
     }
 
+    private fun formatLocalLoadFallbackMessage(): String {
+        val raw = MobeiModelManager.lastLoadError.trim()
+        if (raw.isBlank()) return "本地 ONNX 语音模型未就绪，已自动回退系统语音"
+        val brief = raw.replace('\n', ' ').trim().take(72)
+        return "本地语音加载失败（$brief），已自动回退系统语音"
+    }
+
     private fun speakCurrent() {
         val seg = segments.getOrNull(currentIndex) ?: return
         currentGender = seg.gender
         currentText = seg.text
-        errorMsg = ""
+        val localRevision = MobeiModelManager.modelRevision
+        val reuseLocalFallbackNotice = engineMode == "local_onnx" && failedLocalRevision == localRevision
+        if (!reuseLocalFallbackNotice) {
+            errorMsg = ""
+        }
         activeStore?.saveTtsProgress(activeChapterKey, currentIndex)
         requestSystemAudioFocus()
         TtsMediaService.sync(appContext)
@@ -406,16 +421,21 @@ object TtsPlayer {
         runCatching { tts?.stop() }
 
         if (engineMode == "local_onnx") {
+            if (reuseLocalFallbackNotice) {
+                if (errorMsg.isBlank()) errorMsg = formatLocalLoadFallbackMessage()
+                speakWithSystemTts(seg)
+                return
+            }
             val ctx = appContext
             if (ctx != null) {
-                speakWithLocalOnnx(ctx, seg, gen)
+                speakWithLocalOnnx(ctx, seg, gen, localRevision)
                 return
             }
         }
         speakWithSystemTts(seg)
     }
 
-    private fun speakWithLocalOnnx(ctx: Context, seg: TtsSegment, gen: Long) {
+    private fun speakWithLocalOnnx(ctx: Context, seg: TtsSegment, gen: Long, revisionSnapshot: Int) {
         isBuffering = true
         synthJob = scope.launch {
             val engine = withContext(Dispatchers.IO) {
@@ -424,10 +444,12 @@ object TtsPlayer {
             if (!isPlaying || gen != speakGeneration) return@launch
             if (engine == null) {
                 isBuffering = false
-                errorMsg = "本地 ONNX 语音模型未就绪，已自动回退系统语音"
+                failedLocalRevision = revisionSnapshot
+                errorMsg = formatLocalLoadFallbackMessage()
                 speakWithSystemTts(seg)
                 return@launch
             }
+            failedLocalRevision = -1
 
             val baseSid = if (localSpeakerSid >= 0) localSpeakerSid else engine.defaultFemaleSid()
             val targetSid = engine.pickSpeakerForGender(baseSid, seg.gender)

@@ -603,5 +603,29 @@ class MobeiLocalOnnxEngineTest {
         assertTrue(segs.count { it.isParagraphEnd } == 2)
         assertTrue(segs.last().isParagraphEnd)
     }
+
+    @Test
+    fun createsSuxinSessionUnderBothAllOptAndBasicOptFallback() {
+        val suxinProbeDir = File("/tmp/tts_probe/suxin")
+        val modelFile = File(suxinProbeDir, "zh_en-suxin-light.int8-excldec.onnx")
+        assumeTrue("需要本地 Suxin ONNX 模型验证 OptLevel 会话创建", modelFile.exists())
+        val env = ai.onnxruntime.OrtEnvironment.getEnvironment()
+        MobeiLocalOnnxEngine.createSessionWithOptLevel(
+            env = env,
+            modelPath = modelFile.absolutePath,
+            threads = 2,
+            optLevel = ai.onnxruntime.OrtSession.SessionOptions.OptLevel.BASIC_OPT,
+        ).use { basicSess ->
+            assertTrue(basicSess.inputNames.contains("input"))
+        }
+        MobeiLocalOnnxEngine.createSessionWithFallback(
+            env = env,
+            modelPath = modelFile.absolutePath,
+            threads = 2,
+        ).use { fallbackSess ->
+            assertTrue(fallbackSess.inputNames.contains("input"))
+        }
+    }
 }
+
 

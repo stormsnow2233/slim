@@ -72,6 +72,8 @@ object MobeiModelManager {
         private set
     var modelRevision by mutableIntStateOf(0)
         private set
+    var lastLoadError by mutableStateOf("")
+        private set
 
     private val engineLock = Any()
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -177,14 +179,20 @@ object MobeiModelManager {
     }
 
     fun getOrLoadEngine(context: Context): MobeiLocalOnnxEngine? {
-        if (!isModelReady(context)) return null
+        if (!isModelReady(context)) {
+            lastLoadError = "本地语音模型文件不完整或尚未安装"
+            return null
+        }
         cachedEngine?.let { return it }
         synchronized(engineLock) {
             cachedEngine?.let { return it }
+            lastLoadError = ""
             return runCatching {
                 MobeiLocalOnnxEngine.open(modelDir(context)).also { cachedEngine = it }
             }.onFailure {
-                DevLog.e("MobeiOnnx", "加载本地 ONNX 引擎失败: ${it.message}")
+                val msg = it.message?.takeIf { m -> m.isNotBlank() } ?: it::class.java.simpleName
+                lastLoadError = msg
+                DevLog.e("MobeiOnnx", "加载本地 ONNX 引擎失败: $msg")
             }.getOrNull()
         }
     }
@@ -193,6 +201,7 @@ object MobeiModelManager {
         synchronized(engineLock) {
             runCatching { cachedEngine?.close() }
             cachedEngine = null
+            lastLoadError = ""
         }
     }
 
@@ -201,6 +210,7 @@ object MobeiModelManager {
         unloadEngine()
         runCatching { modelDir(context).deleteRecursively() }
         statusText = ""
+        lastLoadError = ""
         downloadProgress = 0f
         modelRevision++
     }
