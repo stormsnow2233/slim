@@ -545,35 +545,11 @@ object TtsPlayer {
         }
     }
 
-    private fun expressiveSpeedForSegment(baseSpeed: Float, seg: TtsSegment): Float {
-        val safeBase = baseSpeed.coerceIn(0.5f, 2.5f)
-        val trimmed = seg.text.trimEnd('”', '」', '』', '"', '’', '）', ')', ' ', '\t')
-        val factor = when {
-            trimmed.endsWith("……") || trimmed.endsWith("...") || trimmed.endsWith("——") -> 0.95f
-            (trimmed.endsWith("！") || trimmed.endsWith("!")) && trimmed.length <= 26 -> 1.03f
-            (trimmed.endsWith("？") || trimmed.endsWith("?")) && trimmed.length <= 28 -> 1.015f
-            else -> 1.0f
-        }
-        return (safeBase * factor).coerceIn(0.5f, 2.5f)
-    }
+    private fun expressiveSpeedForSegment(baseSpeed: Float, seg: TtsSegment): Float =
+        MobeiLocalOnnxEngine.expressiveSpeed(baseSpeed, seg)
 
-    private fun computeTailPauseMs(curr: TtsSegment, next: TtsSegment?, baseSpeed: Float): Int {
-        val trimmed = curr.text.trimEnd('”', '」', '』', '"', '’', '）', ')', ' ', '\t')
-        var pauseMs = when {
-            trimmed.endsWith("……") || trimmed.endsWith("...") || trimmed.endsWith("——") -> 300
-            trimmed.endsWith("！") || trimmed.endsWith("!") || trimmed.endsWith("？") || trimmed.endsWith("?") -> 220
-            trimmed.endsWith("。") || trimmed.endsWith(".") || trimmed.endsWith("；") || trimmed.endsWith(";") -> 165
-            else -> 95
-        }
-        if (curr.isParagraphEnd) {
-            pauseMs = maxOf(pauseMs + 110, 340)
-        }
-        if (next != null && next.gender != curr.gender) {
-            pauseMs = maxOf(pauseMs, 280)
-        }
-        val scale = (1.0f / baseSpeed.coerceIn(0.75f, 1.55f))
-        return (pauseMs * scale).toInt().coerceIn(70, 480)
-    }
+    private fun computeTailPauseMs(curr: TtsSegment, next: TtsSegment?, baseSpeed: Float): Int =
+        MobeiLocalOnnxEngine.recommendedPauseMs(curr, next, baseSpeed)
 
     private fun handleEmptyLocalSegment(seg: TtsSegment) {
         if (seg.text.any { it.isLetterOrDigit() }) {

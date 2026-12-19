@@ -21,7 +21,7 @@ import kotlin.math.tanh
  * 相比通用推理封装的针对性优化：
  * 1. 按需从 `voices.bin` 随机读取单条 1KB 风格向量并做小容量 LRU 缓存，避免常驻 52MB 内存；
  * 2. 专为手机端中大核调优线程数 + `ALL_OPT` 图优化；
- * 3. 输出音频自动做直流偏置消除、首尾静音裁剪、防爆音柔限幅与 5ms 淡入淡出，直接产出 16-bit PCM 流供 AudioTrack 零间隙播报。
+ * 3. 输出音频自动做直流偏置消除、轻度暖声均衡、响度平稳化、C1 连续软膝限幅与 8ms 余弦淡入淡出，直接产出 16-bit PCM 流。
  */
 class MobeiLocalOnnxEngine private constructor(
     private val modelDir: File,
@@ -111,6 +111,7 @@ class MobeiLocalOnnxEngine private constructor(
     fun speakerDisplayName(sid: Int): String =
         availableSpeakers.firstOrNull { it.sid == sid }?.displayName ?: Companion.speakerDisplayName(sid)
 
+    @JvmOverloads
     fun synthesizePcm16(
         text: String,
         sid: Int = defaultFemaleSid(),
@@ -595,6 +596,8 @@ class MobeiLocalOnnxEngine private constructor(
             }
         }
 
+        @JvmStatic
+        @JvmOverloads
         fun open(modelDir: File, threads: Int = defaultThreadCount()): MobeiLocalOnnxEngine {
             val voicesFile = File(modelDir, "voices.bin")
             val tokensFile = File(modelDir, "tokens.txt")
@@ -745,7 +748,41 @@ class MobeiLocalOnnxEngine private constructor(
             return File(dir, "model.onnx")
         }
 
-        private fun defaultThreadCount(): Int {
+        @JvmStatic
+        fun expressiveSpeed(baseSpeed: Float, segment: TtsSegment): Float {
+            val safeBase = baseSpeed.coerceIn(0.5f, 2.5f)
+            val trimmed = segment.text.trimEnd('”', '」', '』', '"', '’', '）', ')', ' ', '\t')
+            val factor = when {
+                trimmed.endsWith("……") || trimmed.endsWith("...") || trimmed.endsWith("——") -> 0.95f
+                (trimmed.endsWith("！") || trimmed.endsWith("!")) && trimmed.length <= 26 -> 1.03f
+                (trimmed.endsWith("？") || trimmed.endsWith("?")) && trimmed.length <= 28 -> 1.015f
+                else -> 1.0f
+            }
+            return (safeBase * factor).coerceIn(0.5f, 2.5f)
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun recommendedPauseMs(curr: TtsSegment, next: TtsSegment? = null, baseSpeed: Float = 1.0f): Int {
+            val trimmed = curr.text.trimEnd('”', '」', '』', '"', '’', '）', ')', ' ', '\t')
+            var pauseMs = when {
+                trimmed.endsWith("……") || trimmed.endsWith("...") || trimmed.endsWith("——") -> 300
+                trimmed.endsWith("！") || trimmed.endsWith("!") || trimmed.endsWith("？") || trimmed.endsWith("?") -> 220
+                trimmed.endsWith("。") || trimmed.endsWith(".") || trimmed.endsWith("；") || trimmed.endsWith(";") -> 165
+                else -> 95
+            }
+            if (curr.isParagraphEnd) {
+                pauseMs = maxOf(pauseMs + 110, 340)
+            }
+            if (next != null && next.gender != curr.gender) {
+                pauseMs = maxOf(pauseMs, 280)
+            }
+            val scale = 1.0f / baseSpeed.coerceIn(0.75f, 1.55f)
+            return (pauseMs * scale).toInt().coerceIn(70, 480)
+        }
+
+        @JvmStatic
+        fun defaultThreadCount(): Int {
             val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
             return minOf(4, maxOf(2, cores / 2))
         }
@@ -888,6 +925,7 @@ class MobeiLocalOnnxEngine private constructor(
             }
         }
 
+        @JvmStatic
         fun encodeWavBytes(pcm: ShortArray, sampleRate: Int): ByteArray {
             val dataLen = pcm.size * 2
             val out = ByteArrayOutputStream(44 + dataLen)
@@ -913,6 +951,7 @@ class MobeiLocalOnnxEngine private constructor(
             return out.toByteArray()
         }
 
+        @JvmStatic
         fun computePcm16MonoBufferBytes(sampleRate: Int, hwMinBytes: Int): Int {
             val safeRate = sampleRate.coerceAtLeast(8000)
             // 16-bit mono PCM 每帧 2 字节，至少保证 0.5 秒缓冲（= safeRate 字节），并严格按 4 字节边界向上对齐，避免 22050/2=11025 奇数引发 Invalid audio buffer size
