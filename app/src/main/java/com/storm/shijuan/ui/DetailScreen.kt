@@ -303,11 +303,9 @@ fun DetailScreen(
                                 tint = if (isMd2) LocalContentColor.current else MaterialTheme.colorScheme.onBackground,
                             )
                         }
-                        DropdownMenu(
+                        PrismDropdownMenu(
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false },
-                            shape = adaptiveDialogShape(14.dp),
-                            containerColor = MaterialTheme.colorScheme.surface,
                         ) {
                             if (!full.isLocalOrImported && !full.external) {
                                 DropdownMenuItem(
@@ -944,8 +942,9 @@ fun DetailScreen(
                 NovelDownloader.cachedIndices(full, toc)
             } else emptySet()
         }
-        AdaptiveModalBottomSheet(onDismissRequest = { showToc = false }) {
-            Column(Modifier.fillMaxHeight(0.86f)) {
+        val isPrismSheet = LocalAppThemeStyle.current == AppThemeStyle.Prism
+        val tocSheetContent: @Composable ColumnScope.() -> Unit = {
+            Column(Modifier.fillMaxHeight(if (isPrismSheet) 1f else 0.86f)) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = if (isMd2) 12.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -993,7 +992,10 @@ fun DetailScreen(
                         leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
                     )
                 }
-                LazyColumn(modifier = Modifier.weight(1f)) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    userScrollEnabled = LocalFlClashSheetScrollEnabled.current,
+                ) {
                     itemsIndexed(chapterList, key = { _, it -> it.url + it.index }) { idx, ch ->
                         val prevVol = chapterList.getOrNull(idx - 1)?.volume.orEmpty()
                         if (ch.volume.isNotBlank() && ch.volume != prevVol) {
@@ -1074,6 +1076,17 @@ fun DetailScreen(
                         }
                     }
                 }
+            }
+        }
+        if (isPrismSheet) {
+            FlClashModalBottomSheet(
+                onDismissRequest = { showToc = false },
+                contentScroll = false,
+                content = tocSheetContent,
+            )
+        } else {
+            AdaptiveModalBottomSheet(onDismissRequest = { showToc = false }) {
+                tocSheetContent()
             }
         }
     }

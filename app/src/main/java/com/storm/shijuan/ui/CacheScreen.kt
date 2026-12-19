@@ -216,11 +216,9 @@ fun CacheScreen(
                         IconButton(onClick = { showMoreMenu = true }) {
                             Icon(Icons.Rounded.MoreVert, "更多选项")
                         }
-                        DropdownMenu(
+                        PrismDropdownMenu(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
-                            shape = adaptiveDialogShape(14.dp),
-                            containerColor = MaterialTheme.colorScheme.surface,
                         ) {
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp)) },

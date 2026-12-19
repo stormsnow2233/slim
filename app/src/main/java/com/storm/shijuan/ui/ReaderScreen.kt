@@ -1455,10 +1455,14 @@ fun ReaderScreen(
     // ── 设置面板 ──
     if (showSettings) {
         val isMd2 = LocalMd2Mode.current
-        AdaptiveModalBottomSheet(onDismissRequest = { showSettings = false }) {
+        val isPrismSheet = LocalAppThemeStyle.current == AppThemeStyle.Prism
+        val settingsSheetContent: @Composable ColumnScope.() -> Unit = {
             Column(
                 Modifier
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(
+                        rememberScrollState(),
+                        enabled = LocalFlClashSheetScrollEnabled.current,
+                    )
                     .padding(horizontal = 22.dp)
                     .padding(top = if (isMd2) 18.dp else 0.dp, bottom = 30.dp)
             ) {
@@ -1617,13 +1621,29 @@ fun ReaderScreen(
                 }
             }
         }
+        if (isPrismSheet) {
+            FlClashModalBottomSheet(
+                onDismissRequest = { showSettings = false },
+                contentScroll = false,
+                content = settingsSheetContent,
+            )
+        } else {
+            AdaptiveModalBottomSheet(onDismissRequest = { showSettings = false }) {
+                settingsSheetContent()
+            }
+        }
     }
 
     // ── 目录 ──
     if (showToc) {
         val isMd2 = LocalMd2Mode.current
-        AdaptiveModalBottomSheet(onDismissRequest = { showToc = false }) {
-            Column(Modifier.fillMaxHeight(0.85f).padding(top = if (isMd2) 12.dp else 0.dp)) {
+        val isPrismSheet = LocalAppThemeStyle.current == AppThemeStyle.Prism
+        val tocSheetContent: @Composable ColumnScope.() -> Unit = {
+            Column(
+                Modifier
+                    .fillMaxHeight(if (isPrismSheet) 1f else 0.85f)
+                    .padding(top = if (isMd2) 12.dp else 0.dp)
+            ) {
                 Text(
                     "目录 ${currentChapters.size} 章",
                     style = MaterialTheme.typography.titleLarge,
@@ -1632,7 +1652,11 @@ fun ReaderScreen(
                 LaunchedEffect(Unit) {
                     runCatching { tocState.scrollToItem(index) }
                 }
-                LazyColumn(state = tocState, modifier = Modifier.weight(1f)) {
+                LazyColumn(
+                    state = tocState,
+                    userScrollEnabled = LocalFlClashSheetScrollEnabled.current,
+                    modifier = Modifier.weight(1f),
+                ) {
                     items(chapters, key = { it.url + it.index }) { ch ->
                         Column(
                             Modifier
@@ -1665,6 +1689,17 @@ fun ReaderScreen(
                         }
                     }
                 }
+            }
+        }
+        if (isPrismSheet) {
+            FlClashModalBottomSheet(
+                onDismissRequest = { showToc = false },
+                contentScroll = false,
+                content = tocSheetContent,
+            )
+        } else {
+            AdaptiveModalBottomSheet(onDismissRequest = { showToc = false }) {
+                tocSheetContent()
             }
         }
     }

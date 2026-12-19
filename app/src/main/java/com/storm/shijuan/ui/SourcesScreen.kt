@@ -446,7 +446,7 @@ fun SourcesScreen(
 
     if (showImportSheet) {
         val isMd2Sheet = LocalMd2Mode.current
-        AdaptiveModalBottomSheet(onDismissRequest = { showImportSheet = false }) {
+        val sheetContent: @Composable ColumnScope.() -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -589,6 +589,17 @@ fun SourcesScreen(
                     }
                 }
             }
+        }
+        if (LocalAppThemeStyle.current == AppThemeStyle.Prism) {
+            FlClashModalBottomSheet(
+                onDismissRequest = { showImportSheet = false },
+                content = sheetContent,
+            )
+        } else {
+            AdaptiveModalBottomSheet(
+                onDismissRequest = { showImportSheet = false },
+                content = sheetContent,
+            )
         }
     }
 

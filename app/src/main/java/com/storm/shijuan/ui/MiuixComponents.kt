@@ -122,66 +122,12 @@ fun AdaptiveSwitch(
             modifier = modifier,
             enabled = enabled
         )
-    } else if (LocalMd2Mode.current) {
-        val trackColor by animateColorAsState(
-            targetValue = if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
-            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
-            label = "md2-switch-track",
-        )
-        val thumbColor by animateColorAsState(
-            targetValue = if (checked) MaterialTheme.colorScheme.primary
-            else Color(0xFFFAFAFA),
-            label = "md2-switch-thumb",
-        )
-        val thumbOffset by animateDpAsState(
-            targetValue = if (checked) 16.dp else 0.dp,
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 580f),
-            label = "md2-switch-offset",
-        )
-        Box(
-            modifier = modifier
-                .size(width = 36.dp, height = 24.dp)
-                .then(
-                    if (onCheckedChange != null && enabled) {
-                        Modifier.toggleable(
-                            value = checked,
-                            role = Role.Switch,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onValueChange = onCheckedChange,
-                        )
-                    } else Modifier
-                ),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(14.dp)
-                    .clip(CircleShape)
-                    .background(trackColor),
-            )
-            Box(
-                modifier = Modifier
-                    .offset(x = thumbOffset)
-                    .size(20.dp)
-                    .shadow(2.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(thumbColor),
-            )
-        }
     } else {
-        Switch(
+        PrismSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = modifier,
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
         )
     }
 }
@@ -328,27 +274,7 @@ fun MiuixCardGroup(
             content = content
         )
     } else {
-        val md2 = LocalMd2Mode.current
-        val expressive = LocalM3ExpressiveEnabled.current
-        val cardShape = when {
-            md2 -> RoundedCornerShape(4.dp)
-            expressive -> MaterialTheme.shapes.large
-            else -> RoundedCornerShape(16.dp)
-        }
-        Surface(
-            modifier = modifier
-                .fillMaxWidth()
-                .clip(cardShape),
-            shape = cardShape,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = if (expressive && !md2) 2.dp else 0.dp,
-            shadowElevation = if (md2) 2.dp else 0.dp
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                content = content
-            )
-        }
+        PrismCardGroup(modifier = modifier, content = content)
     }
 }
 
@@ -402,73 +328,15 @@ fun MiuixPreferenceItem(
             } else null
         )
     } else {
-        val isMd2 = LocalMd2Mode.current
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(horizontal = 16.dp, vertical = if (isMd2) 14.dp else 13.dp)
-        ) {
-            if (icon != null) {
-                if (isMd2) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (iconTint == MaterialTheme.colorScheme.primary) MaterialTheme.colorScheme.onSurfaceVariant else iconTint,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(Modifier.width(20.dp))
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(iconBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                }
-            }
-
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (subtitle.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 16.sp
-                    )
-                }
-            }
-
-            if (endAction != null) {
-                Spacer(Modifier.width(8.dp))
-                endAction()
-            } else if (onClick != null && !isMd2) {
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
+        PrismPreferenceItem(
+            title = title,
+            subtitle = subtitle,
+            icon = icon,
+            iconTint = iconTint,
+            iconBg = iconBg,
+            onClick = onClick,
+            endAction = endAction,
+        )
     }
 }
 
@@ -504,15 +372,21 @@ fun MiuixSwitchPreference(
  */
 @Composable
 fun MiuixDivider(hasIcon: Boolean = true) {
-    val isMd2 = LocalMd2Mode.current
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isMd2) 0.7f else 0.35f),
-        modifier = if (isMd2) Modifier else Modifier.padding(start = if (hasIcon) 66.dp else 16.dp, end = 16.dp)
-    )
+    if (LocalAppThemeStyle.current == AppThemeStyle.MiuiX) {
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            modifier = Modifier.padding(start = if (hasIcon) 66.dp else 16.dp, end = 16.dp)
+        )
+    } else {
+        HorizontalDivider(
+            color = prismDividerColor(),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp)
+        )
+    }
 }
 
 /**
- * MiuiX 风格分组标题
+ * 分组标题：MiuiX 用 HyperOS SmallTitle，Prism/FlClash 用中性小标题。
  */
 @Composable
 fun MiuixSectionHeader(title: String) {
@@ -526,9 +400,9 @@ fun MiuixSectionHeader(title: String) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp)
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp)
         )
     }
 }
@@ -592,8 +466,7 @@ fun AdaptiveSlider(
             },
         )
     } else {
-        val isMd2 = LocalMd2Mode.current
-        Slider(
+        PrismSlider(
             value = value,
             onValueChange = wrappedOnValueChange,
             modifier = modifier,
@@ -605,29 +478,6 @@ fun AdaptiveSlider(
                 lastVibratedStep = value.roundToInt()
                 onValueChangeFinished?.invoke()
             },
-            interactionSource = interactionSource,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = if (isMd2) MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-            ),
-            thumb = {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.size(if (isMd2) 14.dp else 20.dp)
-                ) {}
-            },
-            track = { sliderState ->
-                SliderDefaults.Track(
-                    sliderState = sliderState,
-                    modifier = Modifier.height(if (isMd2) 3.dp else 5.dp),
-                    thumbTrackGapSize = 0.dp,
-                    drawStopIndicator = null
-                )
-            }
         )
     }
 }
@@ -665,7 +515,7 @@ fun AdaptiveLinearProgressIndicator(
     progress: () -> Float,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    trackColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
     val animatedProgress by animateFloatAsState(
@@ -699,15 +549,16 @@ fun AdaptiveLinearProgressIndicator(
     } else {
         LinearProgressIndicator(
             progress = progress,
-            modifier = modifier.clip(RoundedCornerShape(3.dp)),
+            modifier = modifier.clip(CircleShape),
             color = color,
-            trackColor = trackColor
+            trackColor = trackColor,
+            strokeCap = StrokeCap.Round,
         )
     }
 }
 
 /**
- * MiuiX 悬浮药丸分段选择器（HyperOS 控制中心 / 设置风格）
+ * 分段选择器：MiuiX 是带阴影的 HyperOS 白药丸；Prism/FlClash 是 inset 轨道 + primary 实心选中块。
  */
 @Composable
 fun <T> MiuixSegmentedPicker(
@@ -716,26 +567,21 @@ fun <T> MiuixSegmentedPicker(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isMd2 = LocalMd2Mode.current
-    val outerShape = if (isMd2) RoundedCornerShape(4.dp) else RoundedCornerShape(22.dp)
-    val itemShape = if (isMd2) RoundedCornerShape(2.dp) else RoundedCornerShape(18.dp)
+    val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val outerShape = if (isMiuix) RoundedCornerShape(22.dp) else CircleShape
+    val itemShape = if (isMiuix) RoundedCornerShape(18.dp) else CircleShape
     Row(
         modifier = modifier
             .clip(outerShape)
             .background(
-                if (isMd2) MaterialTheme.colorScheme.surface
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+                if (isMiuix) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+                else prismInsetColor()
             )
-            .then(
-                if (isMd2) Modifier.border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), outerShape)
-                else Modifier
-            )
-            .padding(if (isMd2) 2.dp else 3.dp),
+            .padding(if (isMiuix) 3.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEach { (key, label) ->
             val isSelected = selectedItem == key
-            val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
 
             val pillBg = when {
                 !isSelected -> Color.Transparent
@@ -759,13 +605,13 @@ fun <T> MiuixSegmentedPicker(
                     )
                     .background(pillBg)
                     .clickable { onSelect(key) }
-                    .padding(horizontal = if (isMd2) 12.dp else 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                     color = textColor
                 )
             }
@@ -778,7 +624,7 @@ fun <T> MiuixSegmentedPicker(
  */
 @Composable
 fun Modifier.adaptiveOverScroll(): Modifier =
-    if (LocalAppThemeStyle.current == AppThemeStyle.MiuiX && !LocalEinkMode.current) {
+    if (!LocalEinkMode.current && LocalAppThemeStyle.current == AppThemeStyle.MiuiX) {
         this.overScrollVertical()
     } else {
         this

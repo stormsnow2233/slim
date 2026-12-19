@@ -370,6 +370,7 @@ fun ShelfScreen(
                                     Column(
                                         modifier = Modifier
                                             .width(88.dp)
+                                            .animateItem()
                                             .combinedClickable(
                                                 onClick = { onOpenNovelRecord(rec) },
                                                 onLongClick = { onRemoveNovelRecord(rec.book) },
@@ -462,6 +463,7 @@ fun ShelfScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateItem()
                                 .padding(vertical = 6.dp)
                                 .then(
                                     if (isLiquidGlass) Modifier.liquidGlass(enabled = true, shape = RoundedCornerShape(16.dp), elevation = 6.dp).padding(10.dp)
@@ -524,6 +526,28 @@ fun ShelfScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                    }
+                                    if (menuForNovel == item) {
+                                        PrismDropdownMenu(
+                                            expanded = true,
+                                            onDismissRequest = { menuForNovel = null },
+                                            width = 160.dp,
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("查看详情") },
+                                                onClick = {
+                                                    menuForNovel = null
+                                                    onOpenNovel(item)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("从书架移除", color = MaterialTheme.colorScheme.error) },
+                                                onClick = {
+                                                    menuForNovel = null
+                                                    confirmRemoveNovel = item
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -603,6 +627,7 @@ fun ShelfScreen(
                                     Column(
                                         modifier = Modifier
                                             .width(88.dp)
+                                            .animateItem()
                                             .clickable { onOpenComicRecord(rec) }
                                     ) {
                                         BookCover(
@@ -670,6 +695,7 @@ fun ShelfScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateItem()
                                 .padding(vertical = 6.dp)
                                 .then(
                                     if (isLiquidGlass) Modifier.liquidGlass(enabled = true, shape = RoundedCornerShape(16.dp), elevation = 6.dp).padding(10.dp)
@@ -734,6 +760,28 @@ fun ShelfScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                    }
+                                    if (menuForComic == c) {
+                                        PrismDropdownMenu(
+                                            expanded = true,
+                                            onDismissRequest = { menuForComic = null },
+                                            width = 160.dp,
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("查看详情") },
+                                                onClick = {
+                                                    menuForComic = null
+                                                    onOpenComic(c)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("从书架移除", color = MaterialTheme.colorScheme.error) },
+                                                onClick = {
+                                                    menuForComic = null
+                                                    confirmRemoveComic = c
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -981,56 +1029,6 @@ fun ShelfScreen(
                 },
                 dismissButton = {},
             )
-        }
-
-        /* ════════════════ 小说长按操作菜单 ════════════════ */
-        menuForNovel?.let { item ->
-            DropdownMenu(
-                expanded = true,
-                onDismissRequest = { menuForNovel = null },
-                shape = adaptiveDialogShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-            ) {
-                DropdownMenuItem(
-                    text = { Text("查看详情") },
-                    onClick = {
-                        menuForNovel = null
-                        onOpenNovel(item)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("从书架移除", color = MaterialTheme.colorScheme.error) },
-                    onClick = {
-                        menuForNovel = null
-                        confirmRemoveNovel = item
-                    },
-                )
-            }
-        }
-
-        /* ════════════════ 漫画长按操作菜单 ════════════════ */
-        menuForComic?.let { comic ->
-            DropdownMenu(
-                expanded = true,
-                onDismissRequest = { menuForComic = null },
-                shape = adaptiveDialogShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-            ) {
-                DropdownMenuItem(
-                    text = { Text("查看详情") },
-                    onClick = {
-                        menuForComic = null
-                        onOpenComic(comic)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("从书架移除", color = MaterialTheme.colorScheme.error) },
-                    onClick = {
-                        menuForComic = null
-                        confirmRemoveComic = comic
-                    },
-                )
-            }
         }
 
         /* ════════════════ 移除确认对话框 ════════════════ */

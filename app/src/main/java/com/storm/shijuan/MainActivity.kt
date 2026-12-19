@@ -12,9 +12,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -34,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -67,9 +71,9 @@ class MainActivity : ComponentActivity() {
             val isLiquidGlass = store.isLiquidGlassEnabled
             val isEinkMode = store.isEinkModeEnabled
             val isEinkDark = store.isEinkDarkBackground
-            val isM3Expressive = store.isM3ExpressiveEnabled
-            val isMd2Mode = store.isMd2Enabled
-            val md2Active = style == AppThemeStyle.Classic.id && isMd2Mode && !isEinkMode
+            val isM3Expressive = false
+            val isMd2Mode = false
+            val md2Active = false
             ShijuanTheme(
                 style = style,
                 dark = dark,
@@ -254,6 +258,13 @@ fun ShijuanApp(store: Store) {
         )
     }
 
+    val isPrismTheme = LocalAppThemeStyle.current == AppThemeStyle.Prism
+    val drawerOpenProgress by animateFloatAsState(
+        targetValue = if (drawerState.targetValue == DrawerValue.Open) 1f else 0f,
+        animationSpec = tween(260, easing = PrismMotion.EmphasizedEasing),
+        label = "drawerOpen",
+    )
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         // 主界面允许从屏幕左边缘轻划拉出侧边栏
@@ -282,6 +293,13 @@ fun ShijuanApp(store: Store) {
         Column(
             Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    if (isPrismTheme) {
+                        val drawerScale = 1f - 0.055f * drawerOpenProgress
+                        scaleX = drawerScale
+                        scaleY = drawerScale
+                    }
+                }
                 .then(
                     if (showOfflineBar) Modifier.consumeWindowInsets(WindowInsets.statusBars)
                     else Modifier
@@ -295,6 +313,7 @@ fun ShijuanApp(store: Store) {
                 val isLiquidGlass = LocalLiquidGlassEnabled.current
                 val isEinkMode = LocalEinkMode.current
                 val isMiuixStyle = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+                val isPrismStyle = LocalAppThemeStyle.current == AppThemeStyle.Prism
                 val miuixEasing = remember { top.yukonga.miuix.kmp.anim.DecelerateEasing(1.5f) }
                 AnimatedContent(
                     targetState = route,
@@ -302,6 +321,21 @@ fun ShijuanApp(store: Store) {
                     transitionSpec = {
                         if (isEinkMode) {
                             EnterTransition.None togetherWith ExitTransition.None
+                        } else if (isPrismStyle) {
+                            val initialDepth = routeDepth(initialState)
+                            val targetDepth = routeDepth(targetState)
+                            val direction = when {
+                                targetDepth > initialDepth -> 1f
+                                targetDepth < initialDepth -> -1f
+                                else -> 0f
+                            }
+                            val enter = fadeIn(tween(220, delayMillis = 60, easing = PrismMotion.EmphasizedEasing)) +
+                                slideInHorizontally(tween(300, easing = PrismMotion.EmphasizedEasing)) { fullWidth -> (fullWidth * direction / 12f).toInt() } +
+                                scaleIn(initialScale = 0.98f, animationSpec = tween(300, easing = PrismMotion.EmphasizedEasing))
+                            val exit = fadeOut(tween(120, easing = PrismMotion.EmphasizedEasing)) +
+                                slideOutHorizontally(tween(300, easing = PrismMotion.EmphasizedEasing)) { fullWidth -> -(fullWidth * direction / 12f).toInt() } +
+                                scaleOut(targetScale = 0.98f, animationSpec = tween(300, easing = PrismMotion.EmphasizedEasing))
+                            enter togetherWith exit
                         } else {
                             val initialDepth = routeDepth(initialState)
                             val targetDepth = routeDepth(targetState)
@@ -331,6 +365,14 @@ fun ShijuanApp(store: Store) {
                             transitionSpec = {
                                 if (isEinkMode) {
                                     EnterTransition.None togetherWith ExitTransition.None
+                                } else if (isPrismStyle) {
+                                    val direction = if (targetState.ordinal > initialState.ordinal) 1f else -1f
+                                    (fadeIn(tween(200, delayMillis = 60, easing = PrismMotion.EmphasizedEasing)) +
+                                        slideInHorizontally(tween(300, easing = PrismMotion.EmphasizedEasing)) { fullWidth -> (fullWidth * direction / 10f).toInt() } +
+                                        scaleIn(initialScale = 0.98f, animationSpec = tween(300, easing = PrismMotion.EmphasizedEasing))) togetherWith
+                                        (fadeOut(tween(110, easing = PrismMotion.EmphasizedEasing)) +
+                                            slideOutHorizontally(tween(300, easing = PrismMotion.EmphasizedEasing)) { fullWidth -> -(fullWidth * direction / 12f).toInt() } +
+                                            scaleOut(targetScale = 0.98f, animationSpec = tween(300, easing = PrismMotion.EmphasizedEasing)))
                                 } else {
                                     val dur = if (isMiuixStyle) 210 else 260
                                     val ease = if (isMiuixStyle) miuixEasing else FastOutSlowInEasing

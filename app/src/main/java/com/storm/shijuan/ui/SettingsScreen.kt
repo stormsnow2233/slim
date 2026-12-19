@@ -201,75 +201,25 @@ fun SettingsScreen(
                     onClick = onOpenTheme,
                 )
                 MiuixDivider(hasIcon = true)
-                var classicTapCount by remember { mutableIntStateOf(0) }
-                var classicLastTapTime by remember { mutableLongStateOf(0L) }
-                var showMd2Dialog by remember { mutableStateOf(false) }
                 Column(Modifier.padding(16.dp)) {
                     Text("主题风格", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ThemeStyleCard(
                             modifier = Modifier.weight(1f),
-                            title = if (store.isMd2Enabled) "经典 MD2" else "经典书卷",
-                            paletteColors = if (store.isMd2Enabled) {
-                                listOf(Color(0xFFFAFAFA), Color(0xFF009688), Color(0xFFFF5722))
-                            } else {
-                                listOf(Color(0xFFF8F3EA), Color(0xFF9C4A2F), Color(0xFF5C7A5A))
-                            },
-                            selected = store.currentThemeStyle == AppThemeStyle.Classic.id,
-                            onClick = {
-                                store.setAppThemeStyle(AppThemeStyle.Classic.id)
-                                if (!store.isMd2Enabled) {
-                                    val now = System.currentTimeMillis()
-                                    classicTapCount = if (now - classicLastTapTime <= 1800L) classicTapCount + 1 else 1
-                                    classicLastTapTime = now
-                                    if (classicTapCount >= 3) {
-                                        classicTapCount = 0
-                                        store.saveMd2Unlocked(true)
-                                        store.saveMd2Enabled(true)
-                                        showMd2Dialog = true
-                                    }
-                                } else {
-                                    classicTapCount = 0
-                                }
-                            },
+                            title = "Prism",
+                            paletteColors = listOf(Color(0xFFF0F3FA), Color(0xFF4F6EF7), Color(0xFF0F172A)),
+                            selected = store.currentThemeStyle == AppThemeStyle.Prism.id,
+                            onClick = { store.setAppThemeStyle(AppThemeStyle.Prism.id) },
                         )
                         ThemeStyleCard(
                             modifier = Modifier.weight(1f),
                             title = "MiuiX 极简",
                             paletteColors = listOf(Color(0xFFF7F7F7), Color(0xFF3482FF), Color(0xFF00C4B4)),
-                            selected = store.currentThemeStyle != AppThemeStyle.Classic.id,
-                            onClick = {
-                                classicTapCount = 0
-                                store.setAppThemeStyle(AppThemeStyle.MiuiX.id)
-                            },
+                            selected = store.currentThemeStyle == AppThemeStyle.MiuiX.id,
+                            onClick = { store.setAppThemeStyle(AppThemeStyle.MiuiX.id) },
                         )
                     }
-                }
-                if (store.isMd2Unlocked) {
-                    MiuixDivider(hasIcon = true)
-                    MiuixSwitchPreference(
-                        title = "经典 Material Design 2",
-                        subtitle = "经典主题保持安卓 6/7 复古风格",
-                        icon = Icons.Rounded.History,
-                        checked = store.isMd2Enabled,
-                        onCheckedChange = { store.saveMd2Enabled(it) },
-                    )
-                }
-                if (showMd2Dialog) {
-                    AlertDialog(
-                        onDismissRequest = { showMd2Dialog = false },
-                        shape = adaptiveDialogShape(),
-                        containerColor = adaptiveDialogColor(),
-                        tonalElevation = adaptiveDialogTonalElevation(),
-                        title = { Text("经典永不过时！", fontWeight = FontWeight.Bold) },
-                        text = { Text("已切换为更加经典的 Material Design 2 风格（Android 6/7 复古质感），并已在设置中开启对应开关。") },
-                        confirmButton = {
-                            TextButton(onClick = { showMd2Dialog = false }) {
-                                Text("确定")
-                            }
-                        },
-                    )
                 }
             }
 
@@ -949,16 +899,6 @@ fun ExperimentalSettingsScreen(
         ) {
             MiuixSectionHeader("网络与渲染")
             MiuixCardGroup {
-                if (store.currentThemeStyle == AppThemeStyle.Classic.id) {
-                    MiuixSwitchPreference(
-                        title = "Material 3 Expressive",
-                        subtitle = "开启新版 MD3 动效与大圆角",
-                        icon = Icons.Rounded.Palette,
-                        checked = store.isM3ExpressiveEnabled,
-                        onCheckedChange = { store.saveM3ExpressiveEnabled(it) },
-                    )
-                    MiuixDivider(hasIcon = true)
-                }
                 MiuixSwitchPreference(
                     title = "公告通知铃铛",
                     subtitle = "在书架右上角显示公告铃铛",
@@ -1458,10 +1398,10 @@ private fun ThemeSettingsCard(
     isLiquidGlass: Boolean = true,
     onLiquidGlassChange: (Boolean) -> Unit = {},
 ) {
-    val isClassic = currentStyle == AppThemeStyle.Classic.id
-    val isMd2 = LocalMd2Mode.current
+    val isClassic = currentStyle == AppThemeStyle.Prism.id
+    val isMd2 = false
     val effectiveSeed = customSeedColor?.let { Color(it) }
-        ?: if (isClassic) (if (isMd2) Color(0xFF009688) else Color(0xFF9C4A2F)) else Color(0xFF3482FF)
+        ?: if (isClassic) PrismDefaultSeed else Color(0xFF3482FF)
     val selectedPreset = ThemePresets.list.firstOrNull { it.color.toArgb() == effectiveSeed.toArgb() }
     val effectiveHex = remember(effectiveSeed) { ThemeColorGenerator.colorToHex(effectiveSeed) }
 
@@ -1507,8 +1447,7 @@ private fun ThemeSettingsCard(
                         ) {
                             Text(
                                 text = when {
-                                    isClassic && isMd2 -> "Material 2 协议"
-                                    isClassic -> "Material 协议"
+                                    isClassic -> "Prism 协议"
                                     else -> "MiuiX 协议"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
@@ -1521,7 +1460,7 @@ private fun ThemeSettingsCard(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = if (isClassic) {
-                            "以当前选定色为基准，依照 Google Material 协议自动拓展全套色阶"
+                            "以当前选定色为基准，依照 Prism 纸感协议自动拓展全套色阶"
                         } else {
                             "以当前选定色为基准，依照小米 MiuiX 规范自动拓展点睛与通透色阶"
                         },
@@ -1778,16 +1717,15 @@ private fun ThemeSettingsCard(
                 2 -> true
                 else -> androidx.compose.foundation.isSystemInDarkTheme()
             }
-            val previewScheme = remember(effectiveSeed, isClassic, isDarkCurrent, isMd2) {
+            val previewScheme = remember(effectiveSeed, isClassic, isDarkCurrent) {
                 when {
-                    isClassic && isMd2 -> ThemeColorGenerator.generateMd2Scheme(effectiveSeed, isDarkCurrent)
-                    isClassic -> ThemeColorGenerator.generateMaterialScheme(effectiveSeed, isDarkCurrent)
+                    isClassic -> PrismColors.scheme(effectiveSeed, isDarkCurrent, PrismColorStyle.Vivid)
                     else -> ThemeColorGenerator.generateMiuixScheme(effectiveSeed, isDarkCurrent).first
                 }
             }
 
             Text(
-                text = "${when { isClassic && isMd2 -> "Material Design 2"; isClassic -> "Google Material 协议"; else -> "MiuiX 极简协议" }} 衍生色谱：",
+                text = "${when { isClassic -> "Prism 协议"; else -> "MiuiX 极简协议" }} 衍生色谱：",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1874,16 +1812,25 @@ private fun ThemeStyleCard(
     onClick: () -> Unit,
 ) {
     val isMd2 = LocalMd2Mode.current
-    val cardShape = RoundedCornerShape(if (isMd2) 4.dp else 14.dp)
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism
+    val cardShape = RoundedCornerShape(if (isPrism) 16.dp else if (isMd2) 4.dp else 14.dp)
     val borderColor by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, label = "styleBorder")
-    val containerBg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), label = "styleBackground")
+    val containerBg by animateColorAsState(
+        when {
+            isPrism && selected -> prismCardColor()
+            isPrism -> MaterialTheme.colorScheme.surfaceContainerHigh
+            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
+        label = "styleBackground",
+    )
 
     Surface(
         modifier = modifier
             .clip(cardShape)
             .clickable(onClick = onClick),
         shape = cardShape,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        border = if (isPrism) null else BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
         color = containerBg,
         shadowElevation = if (isMd2) 2.dp else 0.dp,
     ) {
@@ -1910,17 +1857,37 @@ private fun ThemeStyleCard(
                                 .size(14.dp)
                                 .clip(CircleShape)
                                 .background(c)
-                                .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), CircleShape)
+                                .then(
+                                    if (isPrism) Modifier
+                                    else Modifier.border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), CircleShape)
+                                )
                         )
                     }
                 }
                 if (selected) {
-                    Icon(
-                        Icons.Rounded.CheckCircle,
-                        contentDescription = "已选中",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (isPrism) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = "已选中",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    } else {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = "已选中",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -1928,8 +1895,8 @@ private fun ThemeStyleCard(
                 text = title,
                 fontSize = 20.sp,
                 lineHeight = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                fontWeight = if (isPrism) FontWeight.Medium else FontWeight.Bold,
+                color = if (selected && !isPrism) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
             )
         }
     }

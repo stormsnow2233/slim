@@ -29,11 +29,11 @@ import com.storm.shijuan.R
 
 // ── 主题风格枚举 ──
 enum class AppThemeStyle(val id: Int, val title: String, val subtitle: String) {
-    Classic(0, "经典书卷", "国风暖玉"),
+    Prism(0, "Prism", "无界丝滑"),
     MiuiX(1, "MiuiX 极简", "澎湃蔚蓝");
 
     companion object {
-        fun fromId(id: Int): AppThemeStyle = entries.find { it.id == id } ?: Classic
+        fun fromId(id: Int): AppThemeStyle = entries.find { it.id == id } ?: Prism
     }
 }
 
@@ -48,7 +48,7 @@ enum class AppThemeMode(val id: Int, val title: String) {
     }
 }
 
-val LocalAppThemeStyle = compositionLocalOf { AppThemeStyle.Classic }
+val LocalAppThemeStyle = compositionLocalOf { AppThemeStyle.Prism }
 val LocalAppThemeSeedColor = compositionLocalOf<Color?> { null }
 val LocalEinkMode = compositionLocalOf { false }
 val LocalEinkDark = compositionLocalOf { false }
@@ -399,8 +399,8 @@ fun ShijuanTheme(
 ) {
     val themeStyle = AppThemeStyle.fromId(style)
     val effectiveDark = if (isEinkMode) isEinkDark else dark
-    val md2Active = themeStyle == AppThemeStyle.Classic && isMd2Mode && !isEinkMode
-    val (colors, miuixColors) = remember(themeStyle, effectiveDark, customSeedColor, isEinkMode, isEinkDark, md2Active) {
+    val md2Active = false
+    val (colors, miuixColors) = remember(themeStyle, effectiveDark, customSeedColor, isEinkMode, isEinkDark) {
         if (isEinkMode) {
             if (isEinkDark) {
                 val mColors = top.yukonga.miuix.kmp.theme.darkColorScheme().copy(
@@ -432,12 +432,8 @@ fun ShijuanTheme(
         } else if (customSeedColor != null) {
             val seed = Color(customSeedColor)
             when (themeStyle) {
-                AppThemeStyle.Classic -> {
-                    val m3Scheme = if (md2Active) {
-                        ThemeColorGenerator.generateMd2Scheme(seed, effectiveDark)
-                    } else {
-                        ThemeColorGenerator.generateMaterialScheme(seed, effectiveDark)
-                    }
+                AppThemeStyle.Prism -> {
+                    val m3Scheme = PrismColors.scheme(seed, effectiveDark, PrismColorStyle.Vivid)
                     val baseMiuix = if (effectiveDark) top.yukonga.miuix.kmp.theme.darkColorScheme() else top.yukonga.miuix.kmp.theme.lightColorScheme()
                     val mColors = baseMiuix.copy(
                         primary = m3Scheme.primary,
@@ -458,11 +454,7 @@ fun ShijuanTheme(
             }
         } else {
             val m3Scheme = when (themeStyle) {
-                AppThemeStyle.Classic -> when {
-                    md2Active -> if (effectiveDark) Md2DarkColors else Md2LightColors
-                    effectiveDark -> ClassicDarkColors
-                    else -> ClassicLightColors
-                }
+                AppThemeStyle.Prism -> PrismColors.scheme(PrismDefaultSeed, effectiveDark, PrismColorStyle.Vivid)
                 AppThemeStyle.MiuiX -> if (effectiveDark) MiuixDarkColors else MiuixLightColors
             }
             val mColors = if (effectiveDark) top.yukonga.miuix.kmp.theme.darkColorScheme()
@@ -496,21 +488,10 @@ fun ShijuanTheme(
             }
         }
     }
-    val expressiveActive = themeStyle == AppThemeStyle.Classic && isM3Expressive && !isEinkMode && !md2Active
-    val md2Shapes = remember {
-        Shapes(
-            extraSmall = RoundedCornerShape(2.dp),
-            small = RoundedCornerShape(4.dp),
-            medium = RoundedCornerShape(4.dp),
-            large = RoundedCornerShape(4.dp),
-            extraLarge = RoundedCornerShape(6.dp),
-        )
-    }
+    val expressiveActive = false
     val activeShapes = when {
         themeStyle == AppThemeStyle.MiuiX -> MiuixShapes
-        md2Active -> md2Shapes
-        expressiveActive -> ExpressiveShapes
-        else -> Shapes()
+        else -> PrismShapes
     }
     CompositionLocalProvider(
         LocalAppThemeStyle provides themeStyle,
@@ -518,8 +499,8 @@ fun ShijuanTheme(
         LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode && !md2Active),
         LocalEinkMode provides isEinkMode,
         LocalEinkDark provides isEinkDark,
-        LocalM3ExpressiveEnabled provides expressiveActive,
-        LocalMd2Mode provides md2Active,
+        LocalM3ExpressiveEnabled provides false,
+        LocalMd2Mode provides false,
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = currentFontFamily),
     ) {
         MaterialTheme(
@@ -535,9 +516,8 @@ fun ShijuanTheme(
                 textStyles = miuixTextStyles,
             ) {
                 CompositionLocalProvider(
-                    androidx.compose.foundation.LocalIndication provides
-                        if (themeStyle == AppThemeStyle.MiuiX) androidx.compose.foundation.LocalIndication.current
-                        else materialIndication
+                    // FlClash 使用标准 Material ripple；Prism 不再禁用 indication。
+                    androidx.compose.foundation.LocalIndication provides materialIndication
                 ) {
                     androidx.compose.foundation.layout.Box {
                         content()
