@@ -23,10 +23,10 @@ import json
 import shutil
 import hashlib
 import ctypes
-from ctypes import wintypes
 import subprocess
 import urllib.request
 import urllib.error
+import urllib.parse
 
 # 项目路径配置
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -39,33 +39,36 @@ REPO = "stormsnow2233/slim"
 PROXY_URL = "http://127.0.0.1:50001"
 
 
-# --- 1. Windows 凭据管理器读取 GitHub Token ---
-class CREDENTIAL(ctypes.Structure):
-    _fields_ = [
-        ('Flags', wintypes.DWORD),
-        ('Type', wintypes.DWORD),
-        ('TargetName', wintypes.LPWSTR),
-        ('Comment', wintypes.LPWSTR),
-        ('LastWritten', wintypes.FILETIME),
-        ('CredentialBlobSize', wintypes.DWORD),
-        ('CredentialBlob', ctypes.POINTER(ctypes.c_byte)),
-        ('Persist', wintypes.DWORD),
-        ('AttributeCount', wintypes.DWORD),
-        ('Attributes', ctypes.c_void_p),
-        ('TargetAlias', wintypes.LPWSTR),
-        ('UserName', wintypes.LPWSTR),
-    ]
+# --- 1. 跨平台读取 GitHub Token（Windows 凭据管理器 / Linux ~/.git-credentials / GITHUB_TOKEN） ---
+def _read_windows_github_token():
+    if sys.platform != "win32":
+        return None
+    from ctypes import wintypes
 
-PCREDENTIAL = ctypes.POINTER(CREDENTIAL)
-advapi32 = ctypes.WinDLL('advapi32', use_last_error=True)
-CredReadW = advapi32.CredReadW
-CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(PCREDENTIAL)]
-CredReadW.restype = wintypes.BOOL
-CredFree = advapi32.CredFree
-CredFree.argtypes = [ctypes.c_void_p]
+    class CREDENTIAL(ctypes.Structure):
+        _fields_ = [
+            ('Flags', wintypes.DWORD),
+            ('Type', wintypes.DWORD),
+            ('TargetName', wintypes.LPWSTR),
+            ('Comment', wintypes.LPWSTR),
+            ('LastWritten', wintypes.FILETIME),
+            ('CredentialBlobSize', wintypes.DWORD),
+            ('CredentialBlob', ctypes.POINTER(ctypes.c_byte)),
+            ('Persist', wintypes.DWORD),
+            ('AttributeCount', wintypes.DWORD),
+            ('Attributes', ctypes.c_void_p),
+            ('TargetAlias', wintypes.LPWSTR),
+            ('UserName', wintypes.LPWSTR),
+        ]
 
-def get_github_token():
-    """从 Windows 凭据管理器提取 GitHub Token 或 PAT"""
+    PCREDENTIAL = ctypes.POINTER(CREDENTIAL)
+    advapi32 = ctypes.WinDLL('advapi32', use_last_error=True)
+    CredReadW = advapi32.CredReadW
+    CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(PCREDENTIAL)]
+    CredReadW.restype = wintypes.BOOL
+    CredFree = advapi32.CredFree
+    CredFree.argtypes = [ctypes.c_void_p]
+
     targets = [
         'git:https://stormsnow2233@github.com',
         'GitHub - https://api.github.com/stormsnow2233',
@@ -83,8 +86,34 @@ def get_github_token():
                 token = raw_bytes.decode('utf-8', errors='ignore').strip()
             if token and len(token) > 10:
                 return token
-    # 环境变量备选
-    return os.environ.get("GITHUB_TOKEN")
+    return None
+
+
+def _read_git_credentials_token():
+    cred_path = os.path.expanduser("~/.git-credentials")
+    if not os.path.isfile(cred_path):
+        return None
+    try:
+        with open(cred_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or "github.com" not in line:
+                    continue
+                parsed = urllib.parse.urlparse(line)
+                if parsed.password and len(parsed.password) > 10:
+                    return urllib.parse.unquote(parsed.password)
+    except Exception:
+        return None
+    return None
+
+
+def get_github_token():
+    """跨平台提取 GitHub Token 或 PAT"""
+    return (
+        os.environ.get("GITHUB_TOKEN")
+        or _read_windows_github_token()
+        or _read_git_credentials_token()
+    )
 
 
 def get_network_opener():
@@ -121,8 +150,8 @@ def parse_app_version():
 def build_apk():
     """调用 Gradle 构建正式包"""
     print("[编译] 正在执行 assembleRelease ...")
-    gradlew = os.path.join(PROJECT_DIR, "gradlew.bat")
-    res = subprocess.run([gradlew, "assembleRelease"], cwd=PROJECT_DIR)
+    gradlew = os.path.join(PROJECT_DIR, "gradlew.bat" if sys.platform == "win32" else "gradlew")
+    res = subprocess.run([gradlew, "assembleRelease", "--no-daemon"], cwd=PROJECT_DIR)
     if res.returncode != 0:
         print("[错误] Gradle 构建失败！")
         sys.exit(1)
@@ -171,7 +200,7 @@ def main():
     # 2. 检查 Git 凭据
     token = get_github_token()
     if not token:
-        print("[错误] 无法获取 GitHub Token，请确保 Windows 凭据管理器已保存 GitHub 凭据或设置 GITHUB_TOKEN 环境变量。")
+        print("[错误] 无法获取 GitHub Token，请配置 GITHUB_TOKEN 环境变量、~/.git-credentials 或 Windows 凭据管理器。")
         sys.exit(1)
     print(f"[凭据] 成功获取 GitHub 授权令牌 (长度: {len(token)})")
 
@@ -185,18 +214,22 @@ def main():
 
     # 4. 创建或更新 GitHub Release
     opener = get_network_opener()
-    release_name = f"{tag_name} (Build {version_code}) - MiuiX 侧栏修复 · 漠北 TTS 声调变调与音质升级"
+    release_name = f"{tag_name} (Build {version_code}) - 长按选句划线与书摘卡片 · 漠北引擎热加载提速 3 倍"
     release_body = f"""### 拾卷 {tag_name} (Build {version_code}) 更新日志
 
-#### 1. 主题侧边栏修复
-- **恢复 MiuiX 主题专属经典侧栏**：修复 MiuiX 主题下误触发 Prism 伪液态玻璃悬浮侧栏的问题，恢复原本的圆角主色高亮、右侧对勾图标与底部固定「设置」；伪液态玻璃悬浮侧栏现严格仅限 **Prism 主题**生效。
+#### 1. 阅读器长按选句、划线与书摘卡片分享
+- **全模式长按精准选句**：上下滚动、左右分页、日漫、仿真翻页均支持长按正文唤出悬浮操作菜单，一键「复制」「分享」「划线 / 取消划线」，并支持单手前后扩选与选整段。
+- **持久化正文划线**：划线记录按书按章自动保存，正文呈现暖色底纹与下划线，切换字号或阅读模式依然精准匹配。
+- **高清书摘卡片工坊**：点击「分享」直达书摘卡片，内置 6 套配色主题 + 自定义相册配图、4 种字体风格、3 档字号、对齐/出处/「拾卷」印章开关，一键保存 1080p 高清 PNG 到相册或系统分享。
 
-#### 2. 漠北本地 TTS 引擎语音前端与音质升级（同步 `mobei-tts` 最新优化）
-- **“地”字通用状语消歧**：放开中文四字成语与双音节副词后的轻声 `de` 消歧（如「悄无声息地」「警觉地」「默默地」不再误读成 `dì`），同时保留名词黑名单（「原地」「地上」「草地」等仍准确读 `dì`）。
-- **全局普通话连续三声连读变调**：新增句内连续上声（三声）自动变调规则（`3+3 -> 2+3`、`3+3+3 -> 2+2+3`、`3+3+3+3 -> 2+3+2+3`），大幅改善「冷冷地」「缓缓」「握紧手中」「我得赶紧」等三声连读清晰度，并升级二进制词典缓存（`v2`）自动生效。
-- **苏心轻语声学平衡优化**：将 `suxin-light` 推理参数调优至黄金平衡点（`noise_scale = 0.55`、`noise_w = 0.72`、`length_scale = 1.04`）搭配 `+1.2 dB @ 4800 Hz` 温和空气感补偿，显著减轻长句后半段的发干与沙哑机器腔。
+#### 2. 漠北离线语音引擎升级
+- **热加载大幅提速（最高 3 倍）**：新增 ONNX 优化计算图本地缓存（`.mobei_cache/*.opt.onnx`）与词典/模型双线程并行加载，显著缩短听书启动耗时。
+- **语气风格与试听**：本地语音模型页新增「沉稳 / 自然 / 表现力」三种语气预设，并支持选定音色后直接一键试听。
 
-#### 3. 安装包资产与安全校验
+#### 3. 界面架构精简
+- 彻底清理已废弃的 MD2 主题代码，全量统一 Prism 弹窗与悬浮抽屉样式，并修复图标弃用告警。
+
+#### 4. 安装包资产与安全校验
 - **官方标准安装包**：`{target_apk_name}`
 - **文件大小**：{apk_size} 字节 ({apk_mb:.2f} MB)
 - **SHA-256 校验码**：`{apk_sha256}`
