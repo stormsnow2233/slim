@@ -8,6 +8,7 @@ import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -44,9 +46,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -206,7 +211,7 @@ class PageView(context: Context) : View(context) {
         key: Any,
         title: String,
         titlePaint: TextPaint,
-        body: String,
+        body: CharSequence,
         bodyPaint: TextPaint,
         width: Int,
         spacingMult: Float,
@@ -220,7 +225,7 @@ class PageView(context: Context) : View(context) {
     fun render(
         title: String,
         titlePaint: TextPaint,
-        body: String,
+        body: CharSequence,
         bodyPaint: TextPaint,
         width: Int,
         spacingMult: Float,
@@ -242,6 +247,16 @@ class PageView(context: Context) : View(context) {
                 .build()
         }.getOrNull()
         invalidate()
+    }
+
+    /** 根据触摸坐标反查命中的正文字符下标（用于长按选句） */
+    fun getCharOffsetAt(x: Float, y: Float): Int {
+        val layout = bodyLayout ?: return 0
+        if (layout.text.isEmpty()) return 0
+        val adjY = (y - paddingTop - titleBlock).toInt().coerceIn(0, (layout.height - 1).coerceAtLeast(0))
+        val line = layout.getLineForVertical(adjY)
+        val adjX = (x - paddingLeft).coerceAtLeast(0f)
+        return layout.getOffsetForHorizontal(line, adjX).coerceIn(0, layout.text.length - 1)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -268,12 +283,15 @@ fun PagedChapter(
     modifier: Modifier = Modifier,
     initialPage: Int = 0,
     hasNextChapter: Boolean,
+    highlights: List<String> = emptyList(),
+    activeSelection: ActiveReaderSelection? = null,
     onPagerReady: (ReaderPagerHandle, Int) -> Unit,
     onPageChanged: (Int) -> Unit,
     onNextChapter: () -> Unit,
     onImageClick: (String) -> Unit = {},
     onPagesContent: (List<String>) -> Unit = {},
     onCenterTap: () -> Unit = {},
+    onTextLongPress: (pageIndex: Int, pageText: String, charOffset: Int, anchorYFraction: Float) -> Unit = { _, _, _, _ -> },
 ) {
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
@@ -355,6 +373,13 @@ fun PagedChapter(
         val einkMode = LocalEinkMode.current
         val isCurlMode = prefs.pageMode == PAGE_MODE_CURL && !einkMode
         val isMangaRtl = prefs.pageMode == PAGE_MODE_MANGA
+        val isDarkPaper = remember(colors.bg) { ThemeColorGenerator.calculateLuminance(colors.bg) < 0.45f }
+        val highlightBgInt = if (isDarkPaper) 0x4CD4A84F else 0x44E8A838
+        val selectionBgInt = if (isDarkPaper) 0x667C9BFF else 0x554F6EF7
+        val textLongPressState = rememberUpdatedState(onTextLongPress)
+        val highlightsState = rememberUpdatedState(highlights)
+        val activeSelectionState = rememberUpdatedState(activeSelection)
+        val haptic = LocalHapticFeedback.current
 
         if (isCurlMode) {
             val reportPage = rememberUpdatedState(onPageChanged)
@@ -372,6 +397,34 @@ fun PagedChapter(
                     onPagerReady(curlView.pagerHandle, pages.size)
                     onPagesContent(pages.map { if (it is PageSlice.Text) it.content else "" })
                 }
+                LaunchedEffect(curlView, highlights, activeSelection) {
+                    curlView.invalidatePageCache()
+                    curlView.invalidate()
+                }
+                val handleCurlLongPress: (Int, Float, Float) -> Unit = { pageIdx, x, y ->
+                    val slice = pages.getOrNull(pageIdx)
+                    if (slice is PageSlice.Text && slice.content.isNotBlank() && wPx > 0f) {
+                        val tBlock = if (!slice.showTitle || title.isBlank()) 0 else titleH
+                        val bodyLayout = runCatching {
+                            StaticLayout.Builder.obtain(slice.content, 0, slice.content.length, bodyPaint, wPx.toInt())
+                                .setLineSpacing(0f, prefs.lineHeight)
+                                .setIncludePad(false)
+                                .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY)
+                                .setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE)
+                                .build()
+                        }.getOrNull()
+                        val charOffset = if (bodyLayout != null && slice.content.isNotEmpty()) {
+                            val adjY = (y - tBlock).toInt().coerceIn(0, (bodyLayout.height - 1).coerceAtLeast(0))
+                            val line = bodyLayout.getLineForVertical(adjY)
+                            bodyLayout.getOffsetForHorizontal(line, x.coerceAtLeast(0f))
+                                .coerceIn(0, slice.content.length - 1)
+                        } else {
+                            0
+                        }
+                        val yFrac = (y / hPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        textLongPressState.value(pageIdx, slice.content, charOffset, yFrac)
+                    }
+                }
                 val providePageBitmap: (Int, Int, Int) -> android.graphics.Bitmap? = { pageIndex, w, h ->
                     val onImgReady = {
                         curlView.invalidatePageCache()
@@ -384,6 +437,8 @@ fun PagedChapter(
                             curlImageLoader.request(adj.url, w, h, emptyMap(), onImgReady)
                         }
                     }
+                    val sel = activeSelectionState.value
+                    val selRange = if (sel != null && sel.pageIndex == pageIndex) sel.range else null
                     renderPageSliceToBitmap(
                         slice = pages.getOrNull(pageIndex),
                         title = title,
@@ -395,6 +450,10 @@ fun PagedChapter(
                         textColorInt = colors.text.toArgb(),
                         width = w,
                         height = h,
+                        highlights = highlightsState.value,
+                        activeSelectionRange = selRange,
+                        highlightBgInt = highlightBgInt,
+                        selectionBgInt = selectionBgInt,
                         imageLoader = curlImageLoader,
                         onImageReady = onImgReady,
                     )
@@ -408,6 +467,7 @@ fun PagedChapter(
                             this.onPageSettled = { page -> reportPage.value(page.coerceIn(0, pages.lastIndex)) }
                             this.onNextChapterRequested = { nextChapter.value() }
                             this.onCenterTap = { centerTap.value() }
+                            this.onLongPress = handleCurlLongPress
                             this.onMiddleTap = { pageIndex, normY ->
                                 val slice = pages.getOrNull(pageIndex)
                                 if (slice is PageSlice.Image && normY in 0.16f..0.84f) {
@@ -437,6 +497,7 @@ fun PagedChapter(
                         v.onPageSettled = { page -> reportPage.value(page.coerceIn(0, pages.lastIndex)) }
                         v.onNextChapterRequested = { nextChapter.value() }
                         v.onCenterTap = { centerTap.value() }
+                        v.onLongPress = handleCurlLongPress
                         v.onMiddleTap = { pageIndex, normY ->
                             val slice = pages.getOrNull(pageIndex)
                             if (slice is PageSlice.Image && normY in 0.16f..0.84f) {
@@ -502,22 +563,55 @@ fun PagedChapter(
                 ) {
                     when (page) {
                         is PageSlice.Text -> {
-                            AndroidView(
-                                factory = { ctx -> PageView(ctx) },
-                                update = { v ->
-                                    v.renderIfChanged(
-                                        key = listOf(page, title, bodyPaint, titlePaint, wPx, prefs.lineHeight, gapPx),
-                                        title = if (page.showTitle) title else "",
-                                        titlePaint = titlePaint,
-                                        body = page.content,
-                                        bodyPaint = bodyPaint,
-                                        width = wPx.toInt(),
-                                        spacingMult = prefs.lineHeight,
-                                        titleGapPx = gapPx,
-                                    )
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            val pageViewRef = remember(i) { mutableStateOf<PageView?>(null) }
+                            val selRange = if (activeSelection != null && activeSelection.pageIndex == i) {
+                                activeSelection.range
+                            } else {
+                                null
+                            }
+                            val spannedBody = remember(page.content, highlights, selRange, highlightBgInt, selectionBgInt) {
+                                ReaderTextSelection.buildSpannable(
+                                    text = page.content,
+                                    highlights = highlights,
+                                    activeSelection = selRange,
+                                    highlightBg = highlightBgInt,
+                                    selectionBg = selectionBgInt,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(page.content, i) {
+                                        detectTapGestures(
+                                            onLongPress = { offset ->
+                                                if (page.content.isNotBlank()) {
+                                                    val charIdx = pageViewRef.value?.getCharOffsetAt(offset.x, offset.y) ?: 0
+                                                    val yFrac = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    textLongPressState.value(i, page.content, charIdx, yFrac)
+                                                }
+                                            },
+                                        )
+                                    },
+                            ) {
+                                AndroidView(
+                                    factory = { ctx -> PageView(ctx).also { pageViewRef.value = it } },
+                                    update = { v ->
+                                        pageViewRef.value = v
+                                        v.renderIfChanged(
+                                            key = listOf(page, title, bodyPaint, titlePaint, wPx, prefs.lineHeight, gapPx, highlights, selRange, highlightBgInt, selectionBgInt),
+                                            title = if (page.showTitle) title else "",
+                                            titlePaint = titlePaint,
+                                            body = spannedBody,
+                                            bodyPaint = bodyPaint,
+                                            width = wPx.toInt(),
+                                            spacingMult = prefs.lineHeight,
+                                            titleGapPx = gapPx,
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                         is PageSlice.Image -> {
                             Box(
@@ -711,6 +805,10 @@ private fun renderPageSliceToBitmap(
     textColorInt: Int,
     width: Int,
     height: Int,
+    highlights: List<String> = emptyList(),
+    activeSelectionRange: IntRange? = null,
+    highlightBgInt: Int = 0x44E8A838,
+    selectionBgInt: Int = 0x554F6EF7,
     imageLoader: CurlBitmapLoader? = null,
     onImageReady: (() -> Unit)? = null,
 ): android.graphics.Bitmap? {
@@ -744,8 +842,15 @@ private fun renderPageSliceToBitmap(
                     .build()
             }.getOrNull()
             val titleBlock = (titleLayout?.height ?: 0) + if (titleLayout != null) titleGapPx else 0
+            val spannedBody = ReaderTextSelection.buildSpannable(
+                text = slice.content,
+                highlights = highlights,
+                activeSelection = activeSelectionRange,
+                highlightBg = highlightBgInt,
+                selectionBg = selectionBgInt,
+            )
             val bodyLayout = runCatching {
-                StaticLayout.Builder.obtain(slice.content, 0, slice.content.length, bodyPaint, width)
+                StaticLayout.Builder.obtain(spannedBody, 0, spannedBody.length, bodyPaint, width)
                     .setLineSpacing(0f, spacingMult)
                     .setIncludePad(false)
                     .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY)

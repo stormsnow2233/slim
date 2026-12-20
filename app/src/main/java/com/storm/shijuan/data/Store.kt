@@ -269,6 +269,67 @@ class Store(val context: Context) {
         return chapterProgressCache[bookUrl]?.get(chapterIndex)?.second ?: 0
     }
 
+    // ── 阅读器正文划线（按书 URL 聚合保存各章划线句段） ──
+
+    private fun bookHighlightKey(bookUrl: String): String {
+        val md = java.security.MessageDigest.getInstance("MD5")
+        val bytes = md.digest(bookUrl.toByteArray(Charsets.UTF_8))
+        return "hl_" + bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    @Synchronized
+    fun loadChapterHighlights(bookUrl: String, chapterIndex: Int): List<String> {
+        if (bookUrl.isBlank()) return emptyList()
+        val raw = sp.getString(bookHighlightKey(bookUrl), null) ?: return emptyList()
+        return runCatching {
+            val root = org.json.JSONObject(raw)
+            val arr = root.optJSONArray(chapterIndex.toString()) ?: return@runCatching emptyList()
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveChapterHighlights(bookUrl: String, chapterIndex: Int, highlights: List<String>) {
+        if (bookUrl.isBlank()) return
+        val key = bookHighlightKey(bookUrl)
+        val root = runCatching {
+            sp.getString(key, null)?.let { org.json.JSONObject(it) } ?: org.json.JSONObject()
+        }.getOrDefault(org.json.JSONObject())
+        val cleaned = highlights.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(200)
+        if (cleaned.isEmpty()) {
+            root.remove(chapterIndex.toString())
+        } else {
+            val arr = JSONArray()
+            cleaned.forEach { arr.put(it) }
+            root.put(chapterIndex.toString(), arr)
+        }
+        if (root.length() == 0) {
+            sp.edit().remove(key).apply()
+        } else {
+            sp.edit().putString(key, root.toString()).apply()
+        }
+    }
+
+    /** 切换某段文字的划线状态，返回更新后的本章划线列表 */
+    @Synchronized
+    fun toggleChapterHighlight(bookUrl: String, chapterIndex: Int, quote: String): Pair<Boolean, List<String>> {
+        val normalized = quote.trim()
+        if (bookUrl.isBlank() || normalized.isBlank()) {
+            return false to loadChapterHighlights(bookUrl, chapterIndex)
+        }
+        val current = loadChapterHighlights(bookUrl, chapterIndex).toMutableList()
+        val existingIdx = current.indexOfFirst { it == normalized || it.contains(normalized) || normalized.contains(it) }
+        val added = if (existingIdx >= 0) {
+            current.removeAt(existingIdx)
+            false
+        } else {
+            current.add(normalized)
+            true
+        }
+        saveChapterHighlights(bookUrl, chapterIndex, current)
+        return added to current
+    }
+
     /** 清理旧版本遗留的每章一个键的 p_*_* 与 s_*_* 孤儿键，给 SharedPreferences 彻底瘦身 */
     private fun cleanupLegacyProgressKeys() {
         runCatching {

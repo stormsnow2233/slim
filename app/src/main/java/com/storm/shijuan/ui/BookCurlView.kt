@@ -82,6 +82,7 @@ class BookCurlView(context: Context) : View(context) {
     var onCenterTap: (() -> Unit)? = null
     var onMiddleTap: ((pageIndex: Int, normY: Float) -> Boolean)? = null
     var onDoubleTap: (() -> Unit)? = null
+    var onLongPress: ((pageIndex: Int, x: Float, y: Float) -> Unit)? = null
 
     private var viewW = 0
     private var viewH = 0
@@ -136,6 +137,13 @@ class BookCurlView(context: Context) : View(context) {
     private var lastTapX = 0f
     private var lastTapY = 0f
     private var pendingSingleTap: Runnable? = null
+    private var pendingLongPress: Runnable? = null
+    private var longPressTriggered = false
+
+    private fun cancelPendingLongPress() {
+        pendingLongPress?.let { removeCallbacks(it) }
+        pendingLongPress = null
+    }
 
     private val shadowDrawableRight = GradientDrawable(
         GradientDrawable.Orientation.LEFT_RIGHT,
@@ -171,6 +179,7 @@ class BookCurlView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         pendingSingleTap?.let { removeCallbacks(it) }
         pendingSingleTap = null
+        cancelPendingLongPress()
         velocityTracker?.recycle()
         velocityTracker = null
         super.onDetachedFromWindow()
@@ -271,6 +280,7 @@ class BookCurlView(context: Context) : View(context) {
         if (event.pointerCount >= 2 || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             pendingSingleTap?.let { removeCallbacks(it) }
             pendingSingleTap = null
+            cancelPendingLongPress()
             if (isDragging) {
                 isDragging = false
                 dragDir = DragDir.NONE
@@ -292,6 +302,20 @@ class BookCurlView(context: Context) : View(context) {
                 touchPt.set(event.x, event.y)
                 isDragging = false
                 dragDir = DragDir.NONE
+                longPressTriggered = false
+                cancelPendingLongPress()
+                if (onLongPress != null) {
+                    val lp = Runnable {
+                        pendingLongPress = null
+                        if (!isDragging && !isAnimating) {
+                            longPressTriggered = true
+                            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                            onLongPress?.invoke(currentPage, startPt.x, startPt.y)
+                        }
+                    }
+                    pendingLongPress = lp
+                    postDelayed(lp, ViewConfiguration.getLongPressTimeout().toLong())
+                }
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
@@ -302,6 +326,8 @@ class BookCurlView(context: Context) : View(context) {
                 if (!isDragging && hypot(dx, dy) > touchSlop) {
                     pendingSingleTap?.let { removeCallbacks(it) }
                     pendingSingleTap = null
+                    cancelPendingLongPress()
+                    if (longPressTriggered) return true
                     if (dx < 0f) {
                         val maxPage = if (hasNextChapterPlaceholder) totalPages else totalPages - 1
                         if (currentPage < maxPage) {
@@ -334,11 +360,17 @@ class BookCurlView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                cancelPendingLongPress()
                 parent?.requestDisallowInterceptTouchEvent(false)
                 velocityTracker?.computeCurrentVelocity(1000)
                 val vx = velocityTracker?.xVelocity ?: 0f
                 velocityTracker?.recycle()
                 velocityTracker = null
+
+                if (longPressTriggered) {
+                    longPressTriggered = false
+                    return true
+                }
 
                 if (isDragging) {
                     isDragging = false

@@ -62,13 +62,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.util.lerp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +122,12 @@ fun ReaderScreen(
     var showBar by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
+    var showQuoteCard by remember { mutableStateOf(false) }
+    var quoteCardInitialText by remember { mutableStateOf<String?>(null) }
+    var activeSelection by remember { mutableStateOf<ActiveReaderSelection?>(null) }
+    var chapterHighlights by remember(currentBook.url, index) {
+        mutableStateOf(store.loadChapterHighlights(currentBook.url, index))
+    }
     // 源站这本看不了时（章节页出错/收费），一键搜同名书换源
     var altLoading by remember { mutableStateOf(false) }
     var altBooks by remember { mutableStateOf<List<Book>>(emptyList()) }
@@ -440,6 +451,12 @@ fun ReaderScreen(
         if (!TtsPlayer.isActive) ttsSheetMode = 0
     }
 
+    LaunchedEffect(index, currentPage) {
+        activeSelection = null
+    }
+    BackHandler(enabled = activeSelection != null) {
+        activeSelection = null
+    }
     BackHandler(enabled = TtsPlayer.isActive && ttsSheetMode > 0) {
         ttsSheetMode = 0
     }
@@ -450,6 +467,10 @@ fun ReaderScreen(
 
     // 翻页模式下的边缘点击：先翻页，翻到头才切章（日漫模式左右方向对调）
     fun handleTap(x: Float, width: Int) {
+        if (activeSelection != null) {
+            activeSelection = null
+            return
+        }
         if (loading && (x < width * 0.30f || x > width * 0.70f)) return
         if (prefs.isPaged) {
             val isManga = prefs.pageMode == PAGE_MODE_MANGA
@@ -693,6 +714,8 @@ fun ReaderScreen(
                                 initialPage = targetPageForChapter,
                                 modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 8.dp),
                                 hasNextChapter = index < currentChapters.lastIndex,
+                                highlights = chapterHighlights,
+                                activeSelection = activeSelection,
                                 onPagerReady = { p, count ->
                                     pagerState = p
                                     pageCount = count
@@ -712,7 +735,23 @@ fun ReaderScreen(
                                 onNextChapter = { switchChapter(index + 1) },
                                 onImageClick = { previewImageUrl = it },
                                 onPagesContent = { pageContents = it },
-                                onCenterTap = { showBar = !showBar },
+                                onCenterTap = {
+                                    if (activeSelection != null) activeSelection = null
+                                    else showBar = !showBar
+                                },
+                                onTextLongPress = { pageIdx, pageText, charOffset, yFrac ->
+                                    val range = ReaderTextSelection.findSentenceRange(pageText, charOffset)
+                                    if (range != null) {
+                                        showBar = false
+                                        activeSelection = ActiveReaderSelection(
+                                            sourceText = pageText,
+                                            range = range,
+                                            pageIndex = pageIdx,
+                                            paragraphIndex = -1,
+                                            anchorYFraction = yFrac,
+                                        )
+                                    }
+                                },
                             )
                         }
                         Text(
@@ -743,7 +782,27 @@ fun ReaderScreen(
                     ) {
                         Spacer(Modifier.height(10.dp))
                         ChapterTitle(effectiveTitle, chapter?.volume.orEmpty(), prefs, theme)
-                        BodyText(effectiveText, prefs, theme, onImageClick = { previewImageUrl = it })
+                        BodyText(
+                            text = effectiveText,
+                            prefs = prefs,
+                            theme = theme,
+                            highlights = chapterHighlights,
+                            activeSelection = activeSelection,
+                            onImageClick = { previewImageUrl = it },
+                            onParagraphLongPress = { paraIdx, paraText, charOffset, yFrac ->
+                                val range = ReaderTextSelection.findSentenceRange(paraText, charOffset)
+                                if (range != null) {
+                                    showBar = false
+                                    activeSelection = ActiveReaderSelection(
+                                        sourceText = paraText,
+                                        range = range,
+                                        pageIndex = -1,
+                                        paragraphIndex = paraIdx,
+                                        anchorYFraction = yFrac,
+                                    )
+                                }
+                            },
+                        )
                         Spacer(Modifier.height(24.dp))
                         FootNav(index, currentChapters.size, theme) { }
                         Spacer(Modifier.height(60.dp))
@@ -1690,6 +1749,80 @@ fun ReaderScreen(
         }
     }
 
+    // ── 长按正文悬浮文本选择菜单（复制 / 分享书摘卡片 / 划线） ──
+    val currentSel = activeSelection
+    val selText = currentSel?.selectedText.orEmpty()
+    val isSelHighlighted = remember(selText, chapterHighlights) {
+        ReaderTextSelection.isAlreadyHighlighted(selText, chapterHighlights)
+    }
+    val canExpandPrev = remember(currentSel) {
+        currentSel != null && ReaderTextSelection.expandPrevSentence(currentSel.sourceText, currentSel.range) != currentSel.range
+    }
+    val canExpandNext = remember(currentSel) {
+        currentSel != null && ReaderTextSelection.expandNextSentence(currentSel.sourceText, currentSel.range) != currentSel.range
+    }
+    ReaderSelectionMenu(
+        visible = currentSel != null && selText.isNotBlank(),
+        isHighlighted = isSelHighlighted,
+        canExpandPrev = canExpandPrev,
+        canExpandNext = canExpandNext,
+        anchorYFraction = currentSel?.anchorYFraction ?: 0.5f,
+        onCopy = {
+            if (selText.isNotBlank()) {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("shijuan_quote", selText))
+                Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
+            }
+            activeSelection = null
+        },
+        onShare = {
+            if (selText.isNotBlank()) {
+                quoteCardInitialText = selText
+                activeSelection = null
+                showQuoteCard = true
+            }
+        },
+        onToggleHighlight = {
+            if (selText.isNotBlank()) {
+                val (added, updated) = store.toggleChapterHighlight(currentBook.url, index, selText)
+                chapterHighlights = updated
+                Toast.makeText(ctx, if (added) "已划线" else "已取消划线", Toast.LENGTH_SHORT).show()
+            }
+            activeSelection = null
+        },
+        onExpandPrev = {
+            currentSel?.let { sel ->
+                activeSelection = sel.copy(range = ReaderTextSelection.expandPrevSentence(sel.sourceText, sel.range))
+            }
+        },
+        onExpandNext = {
+            currentSel?.let { sel ->
+                activeSelection = sel.copy(range = ReaderTextSelection.expandNextSentence(sel.sourceText, sel.range))
+            }
+        },
+        onExpandParagraph = {
+            currentSel?.let { sel ->
+                activeSelection = sel.copy(range = ReaderTextSelection.expandParagraph(sel.sourceText, sel.range))
+            }
+        },
+        onDismiss = { activeSelection = null },
+    )
+
+    val quoteRawText = content?.text
+    if (showQuoteCard && !quoteRawText.isNullOrBlank()) {
+        QuoteCardSheet(
+            chapterContent = quoteRawText,
+            bookName = currentBook.name,
+            author = currentBook.author,
+            chapterName = content?.title?.ifBlank { null } ?: chapter?.name.orEmpty(),
+            initialQuote = quoteCardInitialText,
+            onDismiss = {
+                showQuoteCard = false
+                quoteCardInitialText = null
+            },
+        )
+    }
+
     // ── 轻小说插图全屏缩放预览（参考 MewX 双击缩放与手势操作） ──
     if (previewImageUrl != null) {
         ImageViewerDialog(previewImageUrl!!) { previewImageUrl = null }
@@ -1751,15 +1884,24 @@ private fun BodyText(
     text: String,
     prefs: ReaderPrefs,
     theme: ReaderTheme,
-    onImageClick: (String) -> Unit = {}
+    highlights: List<String> = emptyList(),
+    activeSelection: ActiveReaderSelection? = null,
+    onImageClick: (String) -> Unit = {},
+    onParagraphLongPress: (paraIdx: Int, paraText: String, charOffset: Int, anchorYFraction: Float) -> Unit = { _, _, _, _ -> },
 ) {
     val paragraphs = remember(text) {
         text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
     }
     val imgRegex = remember { Regex("^<!--image-->([\\s\\S]*?)<!--image-->$") }
+    val isDarkPaper = remember(theme.bg) { ThemeColorGenerator.calculateLuminance(theme.bg) < 0.45f }
+    val highlightBg = if (isDarkPaper) Color(0x4CD4A84F) else Color(0x44E8A838)
+    val selectionBg = if (isDarkPaper) Color(0x667C9BFF) else Color(0x554F6EF7)
+    val haptic = LocalHapticFeedback.current
+    val screenHeightPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val longPressState = rememberUpdatedState(onParagraphLongPress)
 
     Column {
-        paragraphs.forEach { p ->
+        paragraphs.forEachIndexed { paraIdx, p ->
             val match = imgRegex.find(p)
             if (match != null) {
                 val imgUrl = match.groupValues[1].trim()
@@ -1801,12 +1943,46 @@ private fun BodyText(
                     }
                 }
             } else {
+                val displayText = if (prefs.indent) "　　$p" else p
+                val selRange = if (activeSelection != null && activeSelection.paragraphIndex == paraIdx) {
+                    activeSelection.range
+                } else {
+                    null
+                }
+                val annotated = remember(displayText, highlights, selRange, highlightBg, selectionBg) {
+                    ReaderTextSelection.buildAnnotated(
+                        text = displayText,
+                        highlights = highlights,
+                        activeSelection = selRange,
+                        highlightBg = highlightBg,
+                        selectionBg = selectionBg,
+                    )
+                }
+                val layoutResultRef = remember(paraIdx) { mutableStateOf<TextLayoutResult?>(null) }
+                val topInWindowPx = remember(paraIdx) { mutableFloatStateOf(0f) }
                 Text(
-                    text = if (prefs.indent) "　　$p" else p,
+                    text = annotated,
                     color = theme.text,
                     fontSize = prefs.fontSize.sp,
                     lineHeight = (prefs.fontSize * prefs.lineHeight).sp,
-                    modifier = Modifier.padding(bottom = (prefs.fontSize * 0.45f).dp),
+                    onTextLayout = { layoutResultRef.value = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = (prefs.fontSize * 0.45f).dp)
+                        .onGloballyPositioned { coords ->
+                            topInWindowPx.floatValue = coords.positionInWindow().y
+                        }
+                        .pointerInput(displayText, paraIdx) {
+                            detectTapGestures(
+                                onLongPress = { offset ->
+                                    val charIdx = layoutResultRef.value?.getOffsetForPosition(offset)
+                                        ?.coerceIn(0, (displayText.length - 1).coerceAtLeast(0)) ?: 0
+                                    val yFrac = ((topInWindowPx.floatValue + offset.y) / screenHeightPx).coerceIn(0f, 1f)
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    longPressState.value(paraIdx, displayText, charIdx, yFrac)
+                                },
+                            )
+                        },
                 )
             }
         }
