@@ -639,98 +639,114 @@ private fun SectionDrawer(
         if (showJm) Section.entries else Section.entries.filter { it != Section.JM }
     }
 
-    if (isMd2 || isEink) {
+    if (isMiuix || isMd2 || isEink) {
         ModalDrawerSheet(
             drawerShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp),
             modifier = Modifier.width(312.dp),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                if (isMd2) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(if (isDark) Color(0xFF212121) else MaterialTheme.colorScheme.primary)
-                            .statusBarsPadding()
-                            .padding(start = 24.dp, end = 20.dp, top = 24.dp, bottom = 20.dp)
-                    ) {
-                        Text(
-                            "拾卷",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "看小说，也看漫画",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.85f),
-                        )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (isMd2) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isDark) Color(0xFF212121) else MaterialTheme.colorScheme.primary)
+                                .statusBarsPadding()
+                                .padding(start = 24.dp, end = 20.dp, top = 24.dp, bottom = 20.dp)
+                        ) {
+                            Text(
+                                "拾卷",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "看小说，也看漫画",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.85f),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    } else {
+                        Spacer(Modifier.statusBarsPadding())
+                        Spacer(Modifier.height(16.dp))
+                        Column(Modifier.padding(start = 28.dp, end = 20.dp)) {
+                            Text("拾卷", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            Text("看小说，也看漫画", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.height(20.dp))
                     }
-                    Spacer(Modifier.height(8.dp))
-                } else {
-                    Spacer(Modifier.statusBarsPadding())
-                    Spacer(Modifier.height(16.dp))
-                    Column(Modifier.padding(start = 28.dp, end = 20.dp)) {
-                        Text("拾卷", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                        Text("看小说，也看漫画", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.height(20.dp))
-                }
 
-                sections.forEach { s ->
-                    val on = s == current
-                    val itemShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
-                    val itemBg = if (!on) Color.Transparent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    sections.forEach { s ->
+                        val on = s == current
+                        val itemShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
+                        val itemBg = when {
+                            !on -> Color.Transparent
+                            isMiuix -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .background(itemBg)
+                                .clickable { onPick(s) }
+                                .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = s.icon,
+                                contentDescription = s.label,
+                                tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Text(
+                                text = s.label,
+                                fontSize = 20.sp,
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (on && isMiuix) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "已选择",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
+                    Spacer(Modifier.height(10.dp))
+
                     Row(
                         modifier = Modifier
                             .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
                             .fillMaxWidth()
-                            .clip(itemShape)
-                            .background(itemBg)
-                            .clickable { onPick(s) }
+                            .clip(if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
+                            .clickable { onOpenCache() }
                             .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = s.icon,
-                            contentDescription = s.label,
-                            tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                            modifier = Modifier.size(24.dp),
-                        )
+                        Icon(Icons.Rounded.FolderOpen, "下载", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(16.dp))
-                        Text(
-                            text = s.label,
-                            fontSize = 20.sp,
-                            fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
-                            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Text("下载", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
-                        .fillMaxWidth()
-                        .clip(if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
-                        .clickable { onOpenCache() }
-                        .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.FolderOpen, "下载", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(16.dp))
-                    Text("下载", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                }
-
-                Spacer(Modifier.weight(1f, fill = false))
                 HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
                 Spacer(Modifier.height(8.dp))
 
@@ -754,7 +770,7 @@ private fun SectionDrawer(
         return
     }
 
-    // ── Prism / MiuiX：FlClash 同款「伪液态玻璃」悬浮胶囊侧栏（像素级玻璃遮罩 + 柔和配色） ──
+    // ── 仅 Prism 主题：FlClash 同款「伪液态玻璃」悬浮胶囊侧栏（像素级玻璃遮罩 + 柔和配色） ──
     val primary = MaterialTheme.colorScheme.primary
     val activeAccent = if (isDark) {
         androidx.compose.ui.graphics.lerp(primary, Color.White, 0.14f)
@@ -1049,14 +1065,6 @@ private fun SectionDrawer(
                                         color = activeAccent,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    if (isMiuix) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "已选择",
-                                            tint = activeAccent,
-                                            modifier = Modifier.size(19.dp),
-                                        )
-                                    }
                                 }
                             }
                         }

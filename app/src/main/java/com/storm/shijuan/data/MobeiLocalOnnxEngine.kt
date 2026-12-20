@@ -696,11 +696,11 @@ class MobeiLocalOnnxEngine private constructor(
                 val nSpeakersMeta = meta["n_speakers"]?.toIntOrNull() ?: 1
                 val metaNoiseScale = meta["noise_scale"]?.toFloatOrNull() ?: 0.667f
                 val metaNoiseW = meta["noise_w"]?.toFloatOrNull() ?: 0.8f
-                val noiseScale = if (isPrimarySuxin) 0.30f else metaNoiseScale.coerceAtMost(0.50f)
-                val lengthScale = meta["length_scale"]?.toFloatOrNull() ?: 1.0f
-                val noiseW = if (isPrimarySuxin) 0.44f else metaNoiseW.coerceAtMost(0.62f)
-                val maleNoiseScale = if (isMaleSuxin) 0.30f else 0.48f
-                val maleNoiseW = if (isMaleSuxin) 0.44f else 0.60f
+                val noiseScale = if (isPrimarySuxin) 0.55f else metaNoiseScale.coerceAtMost(0.50f)
+                val lengthScale = if (isPrimarySuxin) 1.04f else (meta["length_scale"]?.toFloatOrNull() ?: 1.0f)
+                val noiseW = if (isPrimarySuxin) 0.72f else metaNoiseW.coerceAtMost(0.62f)
+                val maleNoiseScale = if (isMaleSuxin) 0.55f else 0.48f
+                val maleNoiseW = if (isMaleSuxin) 0.72f else 0.60f
 
                 val speakers = when {
                     secondaryFile != null && isPrimarySuxin -> listOf(
@@ -835,7 +835,7 @@ class MobeiLocalOnnxEngine private constructor(
                     applyShelfBiquad(work, sampleRate, freqHz = 5200.0, gainDb = -1.8, highShelf = true)
                 }
                 ToneProfile.SUXIN_SOFT_AIR -> {
-                    applyShelfBiquad(work, sampleRate, freqHz = 5800.0, gainDb = -1.4, highShelf = true)
+                    applyShelfBiquad(work, sampleRate, freqHz = 4800.0, gainDb = 1.2, highShelf = true)
                 }
                 ToneProfile.NEUTRAL -> Unit
             }

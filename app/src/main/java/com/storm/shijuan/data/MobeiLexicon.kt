@@ -150,7 +150,10 @@ class MobeiLexicon private constructor(
                 "地" -> {
                     val isRedup = prev1 != null && prev2 != null && prev1 == prev2 && MobeiTextNormalizer.isCjk(prev1)
                     val isAdvPrefix = ADVERBIAL_DE_PREFIXES.any { prevCtx.endsWith(it) }
-                    if (isRedup || isAdvPrefix) resolvePhones("d", "e", "5") else null
+                    val isGeneralAdvDe = prev1 != null && next1 != null &&
+                        MobeiTextNormalizer.isCjk(prev1) && MobeiTextNormalizer.isCjk(next1) &&
+                        prev1 !in NOUN_DI_PREV_CHARS && next1 !in NOUN_DI_NEXT_CHARS
+                    if (isRedup || isAdvPrefix || isGeneralAdvDe) resolvePhones("d", "e", "5") else null
                 }
                 "得" -> {
                     val modalBlockedPrev = prev1 != null && prev1 in "值觉记舍懒显变免省恨巴获求赢懂"
@@ -248,7 +251,22 @@ class MobeiLexicon private constructor(
                     } else if (isPiper && len == 1) {
                         val contextual = resolveContextualOverride(i, w)
                         val emitArr = contextual ?: found
-                        for (tid in emitArr) appendId(tid.toLong())
+                        val nextW = words.getOrNull(i + 1)
+                        val isTone3Redup = contextual == null && w.length == 1 && MobeiTextNormalizer.isCjk(w[0]) &&
+                            nextW == w && emitArr.any { it == 66 }
+                        if (isTone3Redup) {
+                            var sandhiDone = false
+                            for (tid in emitArr) {
+                                if (!sandhiDone && tid == 66) {
+                                    appendId(65L)
+                                    sandhiDone = true
+                                } else {
+                                    appendId(tid.toLong())
+                                }
+                            }
+                        } else {
+                            for (tid in emitArr) appendId(tid.toLong())
+                        }
                     } else {
                         for (tid in found) appendId(tid.toLong())
                     }
@@ -312,6 +330,36 @@ class MobeiLexicon private constructor(
                 }
                 i++
             }
+        }
+
+        if (isPiper) {
+            // 通用普通话连续上声（三声 66）变调：句内不被标点隔开的连续三声按韵律分组变为二声（65）
+            val run = ArrayList<Int>(8)
+            fun flushTone3Run() {
+                val k = run.size
+                if (k == 2) {
+                    ids[run[0]] = 65L
+                } else if (k == 3) {
+                    ids[run[0]] = 65L
+                    ids[run[1]] = 65L
+                } else if (k == 4) {
+                    ids[run[0]] = 65L
+                    ids[run[2]] = 65L
+                } else if (k >= 5) {
+                    for (m in 0 until k - 1) {
+                        if (m % 2 == 0 || m == k - 2) ids[run[m]] = 65L
+                    }
+                }
+                run.clear()
+            }
+            for (pos in ids.indices) {
+                val tid = ids[pos]
+                when (tid) {
+                    66L -> run.add(pos)
+                    64L, 65L, 67L, 68L, 69L, 70L, 71L, 72L -> flushTone3Run()
+                }
+            }
+            flushTone3Run()
         }
 
         // 确保句末保留停顿标点以稳定语音收尾
@@ -430,7 +478,7 @@ class MobeiLexicon private constructor(
 
             val cacheFile = File(
                 zhLexiconFile.parentFile,
-                if (isPiper) ".mobei_piper_lex_v1.bin" else ".mobei_kokoro_lex_v1.bin"
+                if (isPiper) ".mobei_piper_lex_v2.bin" else ".mobei_kokoro_lex_v1.bin"
             )
             val cached = runCatching {
                 tryLoadBinaryCache(cacheFile, tokensFile, zhLexiconFile, enLexiconFile, isPiper)
@@ -751,8 +799,15 @@ class MobeiLexicon private constructor(
         private val ADVERBIAL_DE_PREFIXES = setOf(
             "猛", "逐渐", "渐渐", "不停", "不断", "不住", "不由", "拼命", "迅速", "飞快", "径直",
             "冷静", "平静", "温柔", "惊愕", "疑惑", "愤怒", "无奈", "失望", "下意识",
-            "不动声色", "若无其事", "情不自禁", "不由自主", "小心翼翼",
+            "警觉", "警惕", "悄无声息", "缓缓", "轻声", "低声", "沉声", "急忙", "连忙", "小心", "仔细",
+            "不动声色", "若无其事", "情不自禁", "不由自主", "小心翼翼", "毫不犹豫", "若有所思",
         )
+
+        private const val NOUN_DI_PREV_CHARS =
+            "天大土原本外内各两此某圣禁宝绝空平草雪山湿荒野沙泥水陆盆场阵基墓腹余境田一满遍落倒跪趴躺坐贴扫拖擦种耕翻占圈卖买租批在到离驻守"
+
+        private const val NOUN_DI_NEXT_CHARS =
+            "面方下上表层球图震主狱牢位理盘界势窖洞铁标名租皮契基雷瓜毯步点区道"
 
         private const val VERB_COMPLEMENT_PREV_CHARS =
             "跑走说笑哭喊叫看听写做打吓惊气急累疼痛慌忙抓站坐飞吃喝长变显滑摔热冷好坏快慢高低多少远近亮暗懂惨重轻稳准"
@@ -773,7 +828,11 @@ class MobeiLexicon private constructor(
             "渐渐地" to arrayOf("j", "ian", "4", "j", "ian", "4", "d", "e", "5"),
             "慢慢地" to arrayOf("m", "an", "4", "m", "an", "4", "d", "e", "5"),
             "轻轻地" to arrayOf("q", "ing", "1", "q", "ing", "1", "d", "e", "5"),
-            "冷冷地" to arrayOf("l", "eng", "3", "l", "eng", "3", "d", "e", "5"),
+            "冷冷地" to arrayOf("l", "eng", "2", "l", "eng", "3", "d", "e", "5"),
+            "缓缓" to arrayOf("h", "uan", "2", "h", "uan", "3"),
+            "缓缓地" to arrayOf("h", "uan", "2", "h", "uan", "3", "d", "e", "5"),
+            "紧紧地" to arrayOf("j", "in", "2", "j", "in", "3", "d", "e", "5"),
+            "狠狠地" to arrayOf("h", "en", "2", "h", "en", "3", "d", "e", "5"),
             "悄悄地" to arrayOf("q", "iao", "1", "q", "iao", "1", "d", "e", "5"),
             "静静地" to arrayOf("j", "ing", "4", "j", "ing", "4", "d", "e", "5"),
             "不停地" to arrayOf("b", "u", "4", "t", "ing", "2", "d", "e", "5"),
