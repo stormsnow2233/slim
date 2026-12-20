@@ -1016,20 +1016,10 @@ class Store(val context: Context) {
         sp.edit().putInt("app_theme_mode", mode).apply()
     }
 
-    // ── 经典 Material Design 2 (Android 6/7) 开关 ──
-    var isMd2Unlocked by mutableStateOf(sp.getBoolean("md2_unlocked", false))
-        private set
-    var isMd2Enabled by mutableStateOf(sp.getBoolean("md2_enabled", false))
-        private set
-
-    fun saveMd2Unlocked(unlocked: Boolean) {
-        isMd2Unlocked = unlocked
-        sp.edit().putBoolean("md2_unlocked", unlocked).apply()
-    }
-
-    fun saveMd2Enabled(enabled: Boolean) {
-        isMd2Enabled = enabled
-        sp.edit().putBoolean("md2_enabled", enabled).apply()
+    // ── 漠北本地 TTS 语气风格预设（calm / natural / expressive） ──
+    fun ttsToneStyle(): String = sp.getString("tts_tone_style", "natural").orEmpty().ifBlank { "natural" }
+    fun setTtsToneStyle(style: String) {
+        sp.edit().putString("tts_tone_style", style).apply()
     }
 
     // ── 调色盘自定义种子颜色 ──

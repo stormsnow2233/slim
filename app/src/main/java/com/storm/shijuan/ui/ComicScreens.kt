@@ -256,65 +256,35 @@ fun ComicScreen(
         else hits.firstOrNull { it.sourceId == picked }?.list ?: emptyList()
     }
 
-    val isMd2 = LocalMd2Mode.current
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
     Column(Modifier.fillMaxSize()) {
-        if (isMd2) {
-            Md2TopAppBar(
-                title = "漫画",
-                navigationIcon = { DrawerButton(onClick = onOpenDrawer) },
-                actions = {
-                    IconButton(onClick = {
-                        if (query.isBlank()) tick++ else searchToken++
-                    }) {
-                        Icon(Icons.Rounded.Refresh, "刷新")
-                    }
-                },
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DrawerButton(onClick = onOpenDrawer)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "漫画",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.height(10.dp))
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DrawerButton(onClick = onOpenDrawer)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "漫画",
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            Spacer(Modifier.height(6.dp))
         }
 
-        if (isMd2) {
-            Md2ToolbarSearchField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = "搜漫画名，回车开始",
-                onSearch = { searchToken++ },
-                onClear = {
-                    query = ""
-                    error = ""
-                    tick++
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            )
-        } else {
+        Spacer(Modifier.height(6.dp))
+
+        run {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text("搜漫画名，回车开始") },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = if (isPrism) prismShape(16.dp) else RoundedCornerShape(14.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
                     searchToken++
@@ -377,9 +347,8 @@ fun ComicScreen(
             var showComicDevLog by remember { mutableStateOf(false) }
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
             Surface(
-                shape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp),
-                color = if (isMd2) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shadowElevation = if (isMd2) 2.dp else 0.dp,
+                shape = if (isPrism) prismShape(16.dp) else RoundedCornerShape(14.dp),
+                color = if (isPrism) prismCardColor() else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 4.dp),
@@ -432,11 +401,8 @@ fun ComicScreen(
             if (showComicDevLog) {
                 val rev = com.storm.shijuan.data.DevLog.revision
                 val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
-                AlertDialog(
+                AdaptiveDialog(
                     onDismissRequest = { showComicDevLog = false },
-                    shape = adaptiveDialogShape(),
-                    containerColor = adaptiveDialogColor(),
-                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
                     text = {
                         Column(
@@ -476,7 +442,6 @@ fun ComicScreen(
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = { if (query.isBlank()) tick++ else searchToken++ },
-                        shape = adaptiveButtonShape(),
                     ) {
                         Text("重试")
                     }
@@ -733,17 +698,17 @@ private fun DownloadPanel(
             OutlinedButton(
                 onClick = onOpenCache,
                 modifier = Modifier.fillMaxWidth(),
-                shape = adaptiveButtonShape(12.dp),
+                shape = RoundedCornerShape(12.dp),
             ) {
                 Text("下载管理 (占用 / 进度 / 删除)", fontSize = 12.sp)
             }
         }
         items(tasks, key = { it.key }) { t ->
-            val isMd2Card = LocalMd2Mode.current
+            val isPrismCard = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
             Card(
-                shape = adaptiveShape(14.dp, 4.dp),
-                colors = if (isMd2Card) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface) else CardDefaults.cardColors(),
-                elevation = if (isMd2Card) CardDefaults.cardElevation(defaultElevation = 2.dp) else CardDefaults.cardElevation(),
+                shape = if (isPrismCard) prismShape(16.dp) else RoundedCornerShape(14.dp),
+                colors = if (isPrismCard) CardDefaults.cardColors(containerColor = prismCardColor()) else CardDefaults.cardColors(),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -751,7 +716,7 @@ private fun DownloadPanel(
                             cover = t.comic.cover,
                             name = t.comic.name,
                             modifier = Modifier.width(46.dp).aspectRatio(0.74f),
-                            corner = adaptiveCorner(8.dp, 2.dp),
+                            corner = 8.dp,
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -972,8 +937,7 @@ fun ComicDetailScreen(
                         Button(
                             onClick = { if (chapters.isNotEmpty()) onRead(full, chapters, startIdx, record?.pageIndex ?: 0) },
                             enabled = chapters.isNotEmpty(),
-                            shape = adaptiveButtonShape(10.dp),
-                            elevation = md2ButtonElevation(),
+                            shape = RoundedCornerShape(10.dp),
                         ) {
                             Text(
                                 when {
@@ -1010,7 +974,7 @@ fun ComicDetailScreen(
                                         shelfTick++
                                         onShelfChanged()
                                     },
-                                    shape = adaptiveButtonShape(10.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp),
                                 ) {
                                     Text(if (inShelf) "已加入书架" else "加入书架", fontSize = 12.sp)
@@ -1025,7 +989,7 @@ fun ComicDetailScreen(
                                     }
                                 },
                                 enabled = chapters.isNotEmpty() && !loading && Offline.isOnline(ctx),
-                                shape = adaptiveButtonShape(10.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             ) {
                                 val online = Offline.isOnline(ctx)
@@ -1102,11 +1066,8 @@ fun ComicDetailScreen(
                 }
             }
             item {
-                if (cacheDialog) AlertDialog(
+                if (cacheDialog) AdaptiveDialog(
                     onDismissRequest = { cacheDialog = false },
-                    shape = adaptiveDialogShape(),
-                    containerColor = adaptiveDialogColor(),
-                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("选择缓存方式") },
                     text = { Text("分卷下载可勾选或取消勾选章节（取消已缓存话数会删除本地缓存），全卷下载全部章节，更新下载只下载最新一话。") },
                     confirmButton = {
@@ -1117,11 +1078,8 @@ fun ComicDetailScreen(
                         }
                     },
                 )
-                if (chapterPicker) AlertDialog(
+                if (chapterPicker) AdaptiveDialog(
                     onDismissRequest = { chapterPicker = false },
-                    shape = adaptiveDialogShape(),
-                    containerColor = adaptiveDialogColor(),
-                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("选择章节（已缓存 ${cachedSet.size} 话）") },
                     text = {
                         LazyColumn(Modifier.heightIn(max = 480.dp)) {
@@ -1171,13 +1129,10 @@ fun ComicDetailScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = { tick++ },
-                                shape = adaptiveButtonShape(),
                             ) { Text("重试") }
                             if (onSearchSimilar != null) {
                                 Button(
                                     onClick = { onSearchSimilar(comic.name) },
-                                    shape = adaptiveButtonShape(),
-                                    elevation = md2ButtonElevation(),
                                 ) {
                                     Text("在其他源搜索")
                                 }
@@ -1450,21 +1405,12 @@ fun ComicReaderScreen(
 
     val comicBarView = androidx.compose.ui.platform.LocalView.current
     val comicBarCtx = androidx.compose.ui.platform.LocalContext.current
-    val comicIsMd2 = LocalMd2Mode.current
     val comicOuterBg = MaterialTheme.colorScheme.background
     val comicOuterSurface = MaterialTheme.colorScheme.surface
-    val comicOuterPrimary = MaterialTheme.colorScheme.primary
-    val comicBarColor = md2BarBackgroundColor()
-    val comicOuterLightStatus = remember(comicOuterBg, comicOuterPrimary, comicIsMd2) {
-        val outerDark = ThemeColorGenerator.calculateLuminance(comicOuterBg) < 0.5f
-        val md2DarkToolbar = comicIsMd2 && !outerDark && ThemeColorGenerator.calculateLuminance(comicOuterPrimary) <= 0.55f
-        !outerDark && !md2DarkToolbar
+    val comicOuterLightStatus = remember(comicOuterBg) {
+        ThemeColorGenerator.calculateLuminance(comicOuterBg) >= 0.5f
     }
-    val comicReaderLightStatus = if (chrome && comicIsMd2) {
-        ThemeColorGenerator.calculateLuminance(comicBarColor) > 0.55f
-    } else {
-        ThemeColorGenerator.calculateLuminance(comicOuterSurface) > 0.55f
-    }
+    val comicReaderLightStatus = ThemeColorGenerator.calculateLuminance(comicOuterSurface) > 0.55f
     if (!comicBarView.isInEditMode) {
         DisposableEffect(comicReaderLightStatus, comicOuterLightStatus) {
             val window = (comicBarCtx as? android.app.Activity)?.window
@@ -1787,7 +1733,7 @@ fun ComicReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 14.dp)
-                    .background(Color(0xB3000000), adaptiveShape(16.dp, 2.dp))
+                    .background(Color(0xB3000000), RoundedCornerShape(16.dp))
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1817,12 +1763,10 @@ fun ComicReaderScreen(
             exit = if (einkMode) androidx.compose.animation.ExitTransition.None else fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            val isMd2Chrome = LocalMd2Mode.current
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = if (isMd2Chrome) md2BarBackgroundColor() else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                contentColor = if (isMd2Chrome) md2BarContentColor() else MaterialTheme.colorScheme.onSurface,
-                shadowElevation = if (isMd2Chrome) 4.dp else 0.dp,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
                 Row(
                     Modifier
@@ -1837,7 +1781,7 @@ fun ComicReaderScreen(
                     Column(Modifier.weight(1f)) {
                         Text(
                             activeComic.name,
-                            fontSize = if (isMd2Chrome) 18.sp else 14.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1852,11 +1796,7 @@ fun ComicReaderScreen(
                                 if (fromCache) append(" 本地")
                             },
                             fontSize = 11.sp,
-                            color = if (isMd2Chrome) {
-                                md2BarContentColor().copy(alpha = 0.78f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1871,11 +1811,9 @@ fun ComicReaderScreen(
             exit = if (einkMode) androidx.compose.animation.ExitTransition.None else fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            val isMd2Chrome = LocalMd2Mode.current
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = if (isMd2Chrome) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                shadowElevation = if (isMd2Chrome) 8.dp else 0.dp,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             ) {
                 Column(
                     Modifier
@@ -1934,18 +1872,15 @@ fun ComicReaderScreen(
                         OutlinedButton(
                             onClick = { switchComicChapter(index - 1) },
                             enabled = index > 0,
-                            shape = adaptiveButtonShape(),
                             modifier = Modifier.weight(1f),
                         ) { Text("上一话") }
                         OutlinedButton(
                             onClick = { showSettings = true },
-                            shape = adaptiveButtonShape(10.dp),
+                            shape = RoundedCornerShape(10.dp),
                         ) { Text("设置", fontSize = 12.sp) }
                         Button(
                             onClick = { switchComicChapter(index + 1) },
                             enabled = index < activeChapters.size - 1,
-                            shape = adaptiveButtonShape(),
-                            elevation = md2ButtonElevation(),
                             modifier = Modifier.weight(1f),
                         ) { Text("下一话") }
                     }
@@ -1955,11 +1890,8 @@ fun ComicReaderScreen(
     }
 
     if (showSettings) {
-        AlertDialog(
+        AdaptiveDialog(
             onDismissRequest = { showSettings = false },
-            shape = adaptiveDialogShape(20.dp),
-            containerColor = adaptiveDialogColor(),
-            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("阅读设置", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column {
@@ -2009,12 +1941,8 @@ fun ComicReaderScreen(
     }
 
     if (showSourceSwitcher) {
-        val isMd2Dialog = LocalMd2Mode.current
-        AlertDialog(
+        AdaptiveDialog(
             onDismissRequest = { showSourceSwitcher = false },
-            shape = adaptiveDialogShape(20.dp),
-            containerColor = adaptiveDialogColor(),
-            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("切换漫画源", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(Modifier.fillMaxWidth()) {
@@ -2034,8 +1962,8 @@ fun ComicReaderScreen(
                         LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(altComics, key = { it.sourceId + "|" + it.url }) { cand ->
                                 Surface(
-                                    shape = adaptiveShape(12.dp, 4.dp),
-                                    color = if (isMd2Dialog) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         showSourceSwitcher = false
                                         loading = true

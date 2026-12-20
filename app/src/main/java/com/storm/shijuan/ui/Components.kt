@@ -34,42 +34,80 @@ fun AdaptiveDialog(
     title: @Composable () -> Unit,
     text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit,
-    dismissButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit = {},
 ) {
-    if (LocalAppThemeStyle.current != AppThemeStyle.MiuiX) {
-        AlertDialog(
-            onDismissRequest = onDismissRequest,
-            shape = adaptiveDialogShape(24.dp),
-            containerColor = adaptiveDialogColor(),
-            tonalElevation = adaptiveDialogTonalElevation(),
-            title = title,
-            text = text,
-            confirmButton = confirmButton,
-            dismissButton = dismissButton,
-        )
-    } else {
-        val show = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
-        top.yukonga.miuix.kmp.extra.SuperDialog(
-            show = show,
-            onDismissRequest = onDismissRequest,
-        ) {
-            androidx.compose.runtime.CompositionLocalProvider(
-                LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+    val style = LocalAppThemeStyle.current
+    val isEink = LocalEinkMode.current
+    when {
+        style == AppThemeStyle.MiuiX -> {
+            val show = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+            top.yukonga.miuix.kmp.extra.SuperDialog(
+                show = show,
+                onDismissRequest = onDismissRequest,
             ) {
-                title()
-                Spacer(Modifier.height(18.dp))
-                text()
-                Spacer(Modifier.height(20.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalContentColor provides MaterialTheme.colorScheme.onSurface,
                 ) {
-                    dismissButton()
-                    confirmButton()
+                    title()
+                    Spacer(Modifier.height(18.dp))
+                    text()
+                    Spacer(Modifier.height(20.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        dismissButton()
+                        confirmButton()
+                    }
                 }
             }
         }
+        style == AppThemeStyle.Prism && !isEink -> {
+            PrismDialog(
+                onDismissRequest = onDismissRequest,
+                title = title,
+                text = text,
+                confirmButton = confirmButton,
+                dismissButton = dismissButton,
+            )
+        }
+        else -> {
+            AlertDialog(
+                onDismissRequest = onDismissRequest,
+                shape = RoundedCornerShape(24.dp),
+                title = title,
+                text = text,
+                confirmButton = confirmButton,
+                dismissButton = dismissButton,
+            )
+        }
+    }
+}
+
+/** 通用底部表单：Prism 下采用 FlClash 浮卡式抽屉，其他主题使用标准 ModalBottomSheet。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdaptiveModalBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentScroll: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    if (isPrism) {
+        FlClashModalBottomSheet(
+            onDismissRequest = onDismissRequest,
+            modifier = modifier,
+            contentScroll = contentScroll,
+            content = content,
+        )
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismissRequest,
+            modifier = modifier,
+            content = content,
+        )
     }
 }
 
@@ -87,8 +125,7 @@ fun BookCover(
         Color(0xFF4F6B78), Color(0xFF8A6A3A), Color(0xFF6A5A78),
     )
     val color = if (einkMode) Color(0xFF333333) else palette[Math.abs(name.hashCode()) % palette.size]
-    val effectiveCorner = if (LocalMd2Mode.current) corner.coerceAtMost(2.dp) else corner
-    val shape = RoundedCornerShape(effectiveCorner)
+    val shape = RoundedCornerShape(corner)
     val grayscaleFilter = remember(einkMode) {
         if (einkMode) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
     }
@@ -151,7 +188,7 @@ fun ThinProgress(progress: Float, modifier: Modifier = Modifier) {
     val einkMode = LocalEinkMode.current
     val target = progress.coerceIn(0f, 1f)
     val p by if (einkMode) androidx.compose.runtime.rememberUpdatedState(target) else animateFloatAsState(target, label = "p")
-    val barShape = if (LocalMd2Mode.current) RoundedCornerShape(0.dp) else RoundedCornerShape(2.dp)
+    val barShape = RoundedCornerShape(2.dp)
     Box(
         modifier = modifier
             .height(3.dp)

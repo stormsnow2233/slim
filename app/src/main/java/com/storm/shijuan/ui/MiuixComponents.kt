@@ -538,14 +538,6 @@ fun AdaptiveLinearProgressIndicator(
                     .background(color)
             )
         }
-    } else if (LocalMd2Mode.current) {
-        LinearProgressIndicator(
-            progress = progress,
-            modifier = modifier,
-            color = color,
-            trackColor = trackColor,
-            strokeCap = StrokeCap.Butt,
-        )
     } else {
         LinearProgressIndicator(
             progress = progress,

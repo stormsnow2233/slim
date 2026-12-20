@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material3.*
@@ -177,58 +178,40 @@ fun CustomSourceEditScreen(
         }
     }
 
-    val isMd2 = LocalMd2Mode.current
-    val md2CardColors = if (isMd2) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface) else CardDefaults.cardColors()
-    val md2CardElevation = CardDefaults.cardElevation(defaultElevation = if (isMd2) 2.dp else 0.dp)
-    val cardShape = if (isMd2) Md2CardShape else RoundedCornerShape(18.dp)
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    val cardColors = if (isPrism) CardDefaults.cardColors(containerColor = prismCardColor()) else CardDefaults.cardColors()
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val cardShape = if (isPrism) prismShape(20.dp) else RoundedCornerShape(18.dp)
 
     Column(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .then(if (isMd2) Modifier else Modifier.statusBarsPadding())
+            .statusBarsPadding()
     ) {
-        if (isMd2) {
-            Md2TopAppBar(
-                title = if (initial == null) "添加书源" else "编辑书源",
-                subtitle = "填名称和网址就能用，规则可以留空",
-                navigationIcon = { Md2BackIconButton(onBack) },
-                actions = {
-                    val fg = md2BarContentColor()
-                    IconButton(onClick = { showImport = true }) {
-                        Icon(Icons.Rounded.ContentPaste, "粘贴导入", tint = fg)
-                    }
-                    TextButton(onClick = { save() }) {
-                        Text("保存", fontWeight = FontWeight.SemiBold, color = fg)
-                    }
-                },
-            )
-            Spacer(Modifier.height(10.dp))
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 8.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "返回") }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (initial == null) "添加书源" else "编辑书源",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "填名称和网址就能用，规则可以留空",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = { showImport = true }) {
-                    Icon(Icons.Rounded.ContentPaste, "粘贴导入", tint = MaterialTheme.colorScheme.primary)
-                }
-                TextButton(onClick = { save() }) { Text("保存", fontWeight = FontWeight.SemiBold) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (initial == null) "添加书源" else "编辑书源",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "填名称和网址就能用，规则可以留空",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+            IconButton(onClick = { showImport = true }) {
+                Icon(Icons.Rounded.ContentPaste, "粘贴导入", tint = MaterialTheme.colorScheme.primary)
+            }
+            TextButton(onClick = { save() }) { Text("保存", fontWeight = FontWeight.SemiBold) }
         }
 
         Column(
@@ -239,7 +222,7 @@ fun CustomSourceEditScreen(
         ) {
 
             // ── 基本信息 ──
-            Card(shape = cardShape, colors = md2CardColors, elevation = md2CardElevation, modifier = Modifier.fillMaxWidth()) {
+            Card(shape = cardShape, colors = cardColors, elevation = cardElevation, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text("基本信息", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(10.dp))
@@ -254,26 +237,22 @@ fun CustomSourceEditScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("utf-8" to "UTF-8（大多数站）", "gbk" to "GBK（老站）").forEach { (v, label) ->
                             val on = charset == v
-                            if (isMd2) {
-                                AdaptiveFilterChip(selected = on, onClick = { charset = v }, label = label)
-                            } else {
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        .clickable { charset = v }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        label,
-                                        fontSize = 12.sp,
-                                        color = if (on) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                            Box(
+                                Modifier
+                                    .clip(if (isPrism) prismShape(12.dp) else RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceVariant
                                     )
-                                }
+                                    .clickable { charset = v }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    color = if (on) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
@@ -283,7 +262,7 @@ fun CustomSourceEditScreen(
             Spacer(Modifier.height(12.dp))
 
             // ── 搜索 ──
-            Card(shape = cardShape, colors = md2CardColors, elevation = md2CardElevation, modifier = Modifier.fillMaxWidth()) {
+            Card(shape = cardShape, colors = cardColors, elevation = cardElevation, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text("搜索", style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -298,7 +277,7 @@ fun CustomSourceEditScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(
                             onClick = { probe() },
-                            shape = adaptiveButtonShape(12.dp),
+                            shape = if (isPrism) prismShape(12.dp) else RoundedCornerShape(12.dp),
                             enabled = !probeLoading,
                         ) {
                             if (probeLoading) {
@@ -309,26 +288,22 @@ fun CustomSourceEditScreen(
                         }
                         listOf("GET" to "GET", "POST" to "POST").forEach { (v, label) ->
                             val on = method == v
-                            if (isMd2) {
-                                AdaptiveFilterChip(selected = on, onClick = { method = v }, label = label)
-                            } else {
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        .clickable { method = v }
-                                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                                ) {
-                                    Text(
-                                        label,
-                                        fontSize = 12.sp,
-                                        color = if (on) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                            Box(
+                                Modifier
+                                    .clip(if (isPrism) prismShape(12.dp) else RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceVariant
                                     )
-                                }
+                                    .clickable { method = v }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    color = if (on) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
@@ -342,8 +317,7 @@ fun CustomSourceEditScreen(
                     Button(
                         onClick = { runTest() },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = adaptiveButtonShape(12.dp),
-                        elevation = md2ButtonElevation(),
+                        shape = if (isPrism) prismShape(14.dp) else RoundedCornerShape(12.dp),
                         enabled = !testing,
                     ) {
                         if (testing) {
@@ -358,7 +332,7 @@ fun CustomSourceEditScreen(
                     result?.let { r ->
                         Spacer(Modifier.height(10.dp))
                         Surface(
-                            shape = adaptiveShape(10.dp, 4.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = if (resultOk) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
                             else MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
                             modifier = Modifier.fillMaxWidth(),
@@ -379,7 +353,7 @@ fun CustomSourceEditScreen(
             Spacer(Modifier.height(12.dp))
 
             // ── 高级规则 ──
-            Card(shape = cardShape, colors = md2CardColors, elevation = md2CardElevation, modifier = Modifier.fillMaxWidth()) {
+            Card(shape = cardShape, colors = cardColors, elevation = cardElevation, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Row(
                         Modifier.fillMaxWidth().clickable { advanced = !advanced },
@@ -437,7 +411,7 @@ fun CustomSourceEditScreen(
             Spacer(Modifier.height(12.dp))
 
             // ── 分享 / 删除 ──
-            Card(shape = cardShape, colors = md2CardColors, elevation = md2CardElevation, modifier = Modifier.fillMaxWidth()) {
+            Card(shape = cardShape, colors = cardColors, elevation = cardElevation, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     OutlinedButton(
                         onClick = {
@@ -450,7 +424,7 @@ fun CustomSourceEditScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = adaptiveButtonShape(12.dp),
+                        shape = if (isPrism) prismShape(12.dp) else RoundedCornerShape(12.dp),
                     ) { Text("复制这个源（JSON，可分享给别人）", fontSize = 13.sp) }
 
                     if (initial != null) {
@@ -507,11 +481,8 @@ private fun ImportDialog(
     var text by remember { mutableStateOf("") }
     var err by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    AdaptiveDialog(
         onDismissRequest = onDismiss,
-        shape = adaptiveDialogShape(),
-        containerColor = adaptiveDialogColor(),
-        tonalElevation = adaptiveDialogTonalElevation(),
         title = { Text("粘贴导入书源") },
         text = {
             Column {
@@ -527,7 +498,7 @@ private fun ImportDialog(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp),
                     placeholder = { Text("{\"name\":\"...\",\"base\":\"https://...\"}", fontSize = 12.sp) },
                     textStyle = MaterialTheme.typography.bodySmall,
-                    shape = adaptiveShape(12.dp, 4.dp),
+                    shape = RoundedCornerShape(12.dp),
                 )
                 Spacer(Modifier.height(8.dp))
                 Row {
@@ -569,7 +540,7 @@ private fun SrcField(
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyMedium,
-        shape = adaptiveShape(12.dp, 4.dp),
+        shape = RoundedCornerShape(12.dp),
     )
 }
 

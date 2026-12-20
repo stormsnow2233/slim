@@ -250,7 +250,7 @@ class MobeiLocalOnnxEngineTest {
                 if (lexSrc != null) lexSrc.copyTo(this, overwrite = true)
                 else writeText("你好 n i h a o\n世界 h a o\n")
             }
-            val cacheFile = File(dir, ".mobei_piper_lex_v1.bin")
+            val cacheFile = File(dir, ".mobei_piper_lex_v2.bin")
             assertTrue(!cacheFile.exists())
 
             val t0 = System.nanoTime()
@@ -393,8 +393,8 @@ class MobeiLocalOnnxEngineTest {
             val chunks = lex.tokenizeToChunks("你好")
             assertEquals(1, chunks.size)
             assertTrue(
-                "Suxin 分组补零应在声调后单次插 0 而不重复 0,0: ${chunks[0].toList()}",
-                chunks[0].contentEquals(longArrayOf(1L, 10L, 39L, 66L, 0L, 14L, 32L, 66L, 0L, 2L))
+                "Suxin 分组补零应在声调后单次插 0 而不重复 0,0（你好触发三声变调 66->65）: ${chunks[0].toList()}",
+                chunks[0].contentEquals(longArrayOf(1L, 10L, 39L, 65L, 0L, 14L, 32L, 66L, 0L, 2L))
             )
             // 第一 -> dì yī (64)，不看 -> bú kàn (65)
             val sandhiChunks = lex.tokenizeToChunks("第一不看")

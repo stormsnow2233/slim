@@ -121,8 +121,6 @@ fun SourcesScreen(
                         selectedIds = emptySet()
                         Toast.makeText(context, "已删除 $count 个自定义书源", Toast.LENGTH_SHORT).show()
                     },
-                    shape = adaptiveButtonShape(),
-                    elevation = md2ButtonElevation(),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
                     Text("确认删除", color = MaterialTheme.colorScheme.onError)
@@ -162,12 +160,11 @@ fun SourcesScreen(
         )
     }
 
-    val isMd2 = LocalMd2Mode.current
     Column(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .then(if (isMd2) Modifier else Modifier.statusBarsPadding())
+            .statusBarsPadding()
     ) {
         val runHealthCheck = {
             if (!checking) {
@@ -206,33 +203,7 @@ fun SourcesScreen(
 
         if (isSelectionMode) {
             val isAllSelected = allCustomIds.isNotEmpty() && selectedIds.size == allCustomIds.size
-            if (isMd2) {
-                Md2TopAppBar(
-                    title = if (selectedIds.isEmpty()) "选择要删除的书源" else "已选中 ${selectedIds.size} 项",
-                    subtitle = "长按或点击勾选自定义书源进行批量删除",
-                    navigationIcon = {
-                        IconButton(onClick = { isSelectionMode = false; selectedIds = emptySet() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "取消选择")
-                        }
-                    },
-                    actions = {
-                        val fg = md2BarContentColor()
-                        TextButton(onClick = { selectedIds = if (isAllSelected) emptySet() else allCustomIds }) {
-                            Text(if (isAllSelected) "全不选" else "全选", color = fg)
-                        }
-                        IconButton(
-                            onClick = { if (selectedIds.isNotEmpty()) showDeleteConfirmDialog = true },
-                            enabled = selectedIds.isNotEmpty(),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Delete,
-                                contentDescription = "批量删除",
-                                tint = fg.copy(alpha = if (selectedIds.isNotEmpty()) 1f else 0.35f),
-                            )
-                        }
-                    },
-                )
-            } else {
+            run {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -285,11 +256,8 @@ fun SourcesScreen(
             if (showSrcDevLog) {
                 val rev = com.storm.shijuan.data.DevLog.revision
                 val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
-                AlertDialog(
+                AdaptiveDialog(
                     onDismissRequest = { showSrcDevLog = false },
-                    shape = adaptiveDialogShape(),
-                    containerColor = adaptiveDialogColor(),
-                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
                     text = {
                         Column(
@@ -319,37 +287,7 @@ fun SourcesScreen(
                 )
             }
 
-            if (isMd2) {
-                Md2TopAppBar(
-                    title = "书源",
-                    subtitle = "已启用 ${enabled.size} / ${allSources.size}",
-                    navigationIcon = {
-                        if (onBack != null) Md2BackIconButton(onBack)
-                        else DrawerButton(onClick = onOpenDrawer)
-                    },
-                    actions = {
-                        val fg = md2BarContentColor()
-                        if (store.isDevModeEnabled) {
-                            TextButton(onClick = { showSrcDevLog = true }) {
-                                Text("日志", fontSize = 13.sp, color = fg)
-                            }
-                        }
-                        IconButton(onClick = { showImportSheet = true }) {
-                            Icon(Icons.Rounded.Add, contentDescription = "添加或导入书源", tint = fg)
-                        }
-                        TextButton(onClick = runHealthCheck, enabled = !checking) {
-                            if (checking) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = fg)
-                                Spacer(Modifier.width(4.dp))
-                                Text("${checkProgress.first}/${checkProgress.second}", fontSize = 12.sp, color = fg)
-                            } else {
-                                Text("体检", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg)
-                            }
-                        }
-                    },
-                )
-                Spacer(Modifier.height(6.dp))
-            } else {
+            run {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -445,7 +383,6 @@ fun SourcesScreen(
     }
 
     if (showImportSheet) {
-        val isMd2Sheet = LocalMd2Mode.current
         val sheetContent: @Composable ColumnScope.() -> Unit = {
             Column(
                 modifier = Modifier
@@ -463,9 +400,8 @@ fun SourcesScreen(
                 Spacer(Modifier.height(18.dp))
 
                 Surface(
-                    shape = adaptiveShape(12.dp, 4.dp),
-                    color = if (isMd2Sheet) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     onClick = {
                         showImportSheet = false
                         onAddSource()
@@ -488,9 +424,8 @@ fun SourcesScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Surface(
-                    shape = adaptiveShape(12.dp, 4.dp),
-                    color = if (isMd2Sheet) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     onClick = {
                         showImportSheet = false
                         fileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
@@ -513,9 +448,8 @@ fun SourcesScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Surface(
-                    shape = adaptiveShape(12.dp, 4.dp),
-                    color = if (isMd2Sheet) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     onClick = {
                         showImportSheet = false
                         pasteText = ""
@@ -539,9 +473,8 @@ fun SourcesScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Surface(
-                    shape = adaptiveShape(12.dp, 4.dp),
-                    color = if (isMd2Sheet) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     onClick = {
                         showImportSheet = false
                         urlText = ""
@@ -565,9 +498,8 @@ fun SourcesScreen(
                 if (customCount > 0) {
                     Spacer(Modifier.height(10.dp))
                     Surface(
-                        shape = adaptiveShape(12.dp, 4.dp),
-                        color = if (isMd2Sheet) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
-                        shadowElevation = if (isMd2Sheet) 2.dp else 0.dp,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
                         onClick = {
                             showImportSheet = false
                             isSelectionMode = true
@@ -604,11 +536,8 @@ fun SourcesScreen(
     }
 
     if (showPasteDialog) {
-        AlertDialog(
+        AdaptiveDialog(
             onDismissRequest = { showPasteDialog = false },
-            shape = adaptiveDialogShape(),
-            containerColor = adaptiveDialogColor(),
-            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("粘贴 JSON 书源") },
             text = {
                 Column {
@@ -618,7 +547,6 @@ fun SourcesScreen(
                         value = pasteText,
                         onValueChange = { pasteText = it },
                         placeholder = { Text("在此粘贴 JSON 内容...") },
-                        shape = if (LocalMd2Mode.current) Md2ButtonShape else OutlinedTextFieldDefaults.shape,
                         modifier = Modifier.fillMaxWidth().height(160.dp),
                         maxLines = 8,
                     )
@@ -649,8 +577,6 @@ fun SourcesScreen(
                             }
                         }
                     },
-                    shape = adaptiveButtonShape(),
-                    elevation = md2ButtonElevation(),
                 ) { Text("立即导入") }
             },
             dismissButton = {
@@ -660,11 +586,8 @@ fun SourcesScreen(
     }
 
     if (showUrlDialog) {
-        AlertDialog(
+        AdaptiveDialog(
             onDismissRequest = { showUrlDialog = false },
-            shape = adaptiveDialogShape(),
-            containerColor = adaptiveDialogColor(),
-            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("网络书源订阅") },
             text = {
                 Column {
@@ -674,7 +597,6 @@ fun SourcesScreen(
                         value = urlText,
                         onValueChange = { urlText = it },
                         placeholder = { Text("https://example.com/sources.json") },
-                        shape = if (LocalMd2Mode.current) Md2ButtonShape else OutlinedTextFieldDefaults.shape,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
@@ -693,8 +615,6 @@ fun SourcesScreen(
                             }
                         }
                     },
-                    shape = adaptiveButtonShape(),
-                    elevation = md2ButtonElevation(),
                 ) { Text("拉取并导入") }
             },
             dismissButton = {
@@ -720,8 +640,8 @@ private fun SourceCard(
 ) {
     val isCustom = src.status == "custom"
     val haptic = LocalHapticFeedback.current
-    val isMd2 = LocalMd2Mode.current
-    val cardShape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp)
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    val cardShape = if (isPrism) prismShape(16.dp) else RoundedCornerShape(14.dp)
 
     val needsVerify = check?.status == com.storm.shijuan.data.SourceStatus.ACCESS_RESTRICTED ||
         check?.status == com.storm.shijuan.data.SourceStatus.NEEDS_LOGIN ||
@@ -770,9 +690,9 @@ private fun SourceCard(
 
     val cardBg = when {
         isSelectionMode && isCustom && isSelected ->
-            if (isMd2) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
         isSelectionMode && !isCustom -> MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
-        checkTint != null -> checkTint.copy(alpha = if (isMd2) 0.10f else 0.16f)
+        checkTint != null -> checkTint.copy(alpha = 0.16f)
         else -> MaterialTheme.colorScheme.surface
     }
 
@@ -787,7 +707,6 @@ private fun SourceCard(
         color = cardBg,
         border = border,
         tonalElevation = 0.dp,
-        shadowElevation = if (isMd2) 2.dp else 0.dp,
         modifier = cardModifier,
     ) {
         Row(
@@ -852,7 +771,7 @@ private fun SourceCard(
                         onClick = onVerify,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier.height(32.dp),
-                        shape = adaptiveButtonShape(8.dp),
+                        shape = RoundedCornerShape(8.dp),
                     ) {
                         Text(if (isLogin) "网页登录" else "网页验证", fontSize = 11.sp)
                     }
@@ -880,31 +799,22 @@ fun MineScreen(
     var prefs by remember { mutableStateOf(store.readerPrefs()) }
     var showClear by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val isMd2 = LocalMd2Mode.current
-    val surfaceShape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp)
-    val cardElevation = if (isMd2) 2.dp else 0.dp
+    val surfaceShape = RoundedCornerShape(14.dp)
+    val cardElevation = 0.dp
 
     Column(Modifier.fillMaxSize()) {
-        if (isMd2) {
-            Md2TopAppBar(
-                title = "我的",
-                navigationIcon = { DrawerButton(onClick = onOpenDrawer) },
-            )
-        }
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (isMd2) Modifier else Modifier.statusBarsPadding())
+                .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
         ) {
-            if (!isMd2) {
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    DrawerButton(onClick = onOpenDrawer)
-                    Spacer(Modifier.width(12.dp))
-                    Text("我的", style = MaterialTheme.typography.headlineLarge)
-                }
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DrawerButton(onClick = onOpenDrawer)
+                Spacer(Modifier.width(12.dp))
+                Text("我的", style = MaterialTheme.typography.headlineLarge)
             }
             Spacer(Modifier.height(16.dp))
 
@@ -1016,12 +926,10 @@ fun MineScreen(
 
 @Composable
 private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    val isMd2 = LocalMd2Mode.current
     Surface(
         modifier = modifier,
-        shape = if (isMd2) Md2CardShape else RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = if (isMd2) 2.dp else 0.dp,
     ) {
         Column(
             Modifier.padding(vertical = 14.dp).fillMaxWidth(),
@@ -1035,28 +943,16 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun SegmentedButton(selected: Boolean, onClick: () -> Unit, label: String) {
-    val isMd2 = LocalMd2Mode.current
     Surface(
-        shape = if (isMd2) Md2ButtonShape else RoundedCornerShape(8.dp),
-        color = when {
-            isMd2 && selected -> MaterialTheme.colorScheme.primary
-            isMd2 -> MaterialTheme.colorScheme.surface
-            selected -> MaterialTheme.colorScheme.primaryContainer
-            else -> MaterialTheme.colorScheme.surfaceVariant
-        },
-        border = if (isMd2 && !selected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
         onClick = onClick,
     ) {
         Text(
             label,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             style = MaterialTheme.typography.labelMedium,
-            color = when {
-                isMd2 && selected -> MaterialTheme.colorScheme.onPrimary
-                isMd2 -> MaterialTheme.colorScheme.onSurface
-                selected -> MaterialTheme.colorScheme.onPrimaryContainer
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

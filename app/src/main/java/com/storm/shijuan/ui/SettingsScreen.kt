@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -154,11 +156,9 @@ fun SettingsScreen(
                         },
                     )
                 } else {
-                    val isMd2 = LocalMd2Mode.current
                     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                     Surface(
-                        color = if (isMd2) (if (isDark) Color(0xFF212121) else MaterialTheme.colorScheme.primary) else Color.Transparent,
-                        shadowElevation = if (isMd2) 4.dp else 0.dp,
+                        color = Color.Transparent,
                     ) {
                         TopAppBar(
                             title = {
@@ -175,8 +175,8 @@ fun SettingsScreen(
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
                                 containerColor = Color.Transparent,
-                                titleContentColor = if (isMd2) Color.White else MaterialTheme.colorScheme.onSurface,
-                                navigationIconContentColor = if (isMd2) Color.White else MaterialTheme.colorScheme.onSurface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                             )
                         )
                     }
@@ -384,11 +384,8 @@ fun SettingsScreen(
                     },
                 )
                 if (showTtsEngineDialog) {
-                    AlertDialog(
+                    AdaptiveDialog(
                         onDismissRequest = { showTtsEngineDialog = false },
-                        shape = adaptiveDialogShape(),
-                        containerColor = adaptiveDialogColor(),
-                        tonalElevation = adaptiveDialogTonalElevation(),
                         title = { Text("转文字引擎", fontWeight = FontWeight.Bold) },
                         text = {
                             Column(
@@ -401,7 +398,7 @@ fun SettingsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(adaptiveShape(12.dp, 4.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             if (localModelReady) {
                                                 ttsEngineMode = "local_onnx"
@@ -440,7 +437,7 @@ fun SettingsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(adaptiveShape(10.dp, 4.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             showTtsEngineDialog = false
                                             onOpenLocalTtsModels()
@@ -471,7 +468,7 @@ fun SettingsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(adaptiveShape(12.dp, 4.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             ttsEngineMode = "system"
                                             store.setTtsEngineMode("system")
@@ -575,11 +572,8 @@ fun SettingsScreen(
                     onClick = { showClearHistoryConfirm = true }
                 )
                 if (showClearHistoryConfirm) {
-                    AlertDialog(
+                    AdaptiveDialog(
                         onDismissRequest = { showClearHistoryConfirm = false },
-                        shape = adaptiveDialogShape(),
-                        containerColor = adaptiveDialogColor(),
-                        tonalElevation = adaptiveDialogTonalElevation(),
                         title = { Text("清空搜索历史") },
                         text = { Text("确定要清空全部搜索历史记录吗？") },
                         confirmButton = {
@@ -684,11 +678,8 @@ fun SettingsScreen(
                 val dateText = remember(backup.exportedAt) {
                     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(backup.exportedAt))
                 }
-                AlertDialog(
+                AdaptiveDialog(
                     onDismissRequest = { pendingBackup = null },
-                    shape = adaptiveDialogShape(),
-                    containerColor = adaptiveDialogColor(),
-                    tonalElevation = adaptiveDialogTonalElevation(),
                     title = { Text("恢复 .shijuan 书架备份") },
                     text = {
                         Text(
@@ -865,28 +856,20 @@ fun ExperimentalSettingsScreen(
 ) {
     var showLogDialog by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    val isMd2 = LocalMd2Mode.current
 
     Scaffold(
         topBar = {
-            if (isMd2) {
-                Md2TopAppBar(
-                    title = "实验性功能",
-                    navigationIcon = { Md2BackIconButton(onBack) },
-                )
-            } else {
-                TopAppBar(
-                    title = { Text("实验性功能", fontWeight = FontWeight.SemiBold) },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                    ),
-                )
-            }
+            TopAppBar(
+                title = { Text("实验性功能", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { pad ->
@@ -918,7 +901,7 @@ fun ExperimentalSettingsScreen(
                 MiuixSwitchPreference(
                     title = "电子书模式 (Kindle 墨水屏)",
                     subtitle = "极简黑白墨水屏，关闭动画省电",
-                    icon = Icons.Rounded.MenuBook,
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
                     checked = store.isEinkModeEnabled,
                     onCheckedChange = { store.saveEinkModeEnabled(it) },
                 )
@@ -990,11 +973,8 @@ fun ExperimentalSettingsScreen(
     if (showLogDialog) {
         val rev = com.storm.shijuan.data.DevLog.revision
         val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
-        AlertDialog(
+        AdaptiveDialog(
             onDismissRequest = { showLogDialog = false },
-            shape = adaptiveDialogShape(),
-            containerColor = adaptiveDialogColor(),
-            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
             text = {
                 Column(
@@ -1037,7 +1017,6 @@ fun AboutScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
-    val isMd2 = LocalMd2Mode.current
     val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
     val appIcon = remember(ctx) {
         runCatching {
@@ -1067,7 +1046,7 @@ fun AboutScreen(
 
     Scaffold(
         modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
-        containerColor = if (isMd2) MaterialTheme.colorScheme.background else Color.Transparent,
+        containerColor = Color.Transparent,
         topBar = {
             if (isMiuix) {
                 top.yukonga.miuix.kmp.basic.SmallTopAppBar(
@@ -1079,11 +1058,6 @@ fun AboutScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                         }
                     },
-                )
-            } else if (isMd2) {
-                Md2TopAppBar(
-                    title = "关于",
-                    navigationIcon = { Md2BackIconButton(onBack) },
                 )
             } else {
                 TopAppBar(
@@ -1111,7 +1085,7 @@ fun AboutScreen(
                 modifier = Modifier
                     .size(88.dp)
                     .graphicsLayer { scaleX = iconScale; scaleY = iconScale }
-                    .clip(adaptiveShape(22.dp, 12.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .pointerInput(jmEnabled) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
@@ -1174,7 +1148,7 @@ fun AboutScreen(
                 } else {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
-                        shape = adaptiveShape(22.dp, 4.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1241,7 +1215,7 @@ fun AboutScreen(
                                 )
                             }
                             Icon(
-                                Icons.Rounded.KeyboardArrowRight,
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             )
@@ -1322,7 +1296,7 @@ fun AboutScreen(
                             )
                         }
                         Icon(
-                            Icons.Rounded.KeyboardArrowRight,
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = "打开仓库",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                             modifier = Modifier.size(18.dp),
@@ -1337,7 +1311,7 @@ fun AboutScreen(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(160.dp)
-                    .clip(adaptiveShape(20.dp, 4.dp)),
+                    .clip(RoundedCornerShape(20.dp)),
             )
             Spacer(Modifier.height(20.dp))
             TextButton(
@@ -1361,14 +1335,12 @@ fun AboutScreen(
 @Composable
 fun ThemeSettingsScreen(store: Store, onBack: () -> Unit) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
-    val isMd2 = LocalMd2Mode.current
     val miuixScrollBehavior = top.yukonga.miuix.kmp.basic.MiuixScrollBehavior()
     Scaffold(
         modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
-        containerColor = if (isMd2) MaterialTheme.colorScheme.background else Color.Transparent,
+        containerColor = Color.Transparent,
         topBar = {
             if (isMiuix) top.yukonga.miuix.kmp.basic.SmallTopAppBar(title = "主题", color = Color.Transparent, scrollBehavior = miuixScrollBehavior, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } })
-            else if (isMd2) Md2TopAppBar(title = "主题", navigationIcon = { Md2BackIconButton(onBack) })
             else TopAppBar(title = { Text("主题") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent))
         },
     ) { padding ->
@@ -1399,7 +1371,6 @@ private fun ThemeSettingsCard(
     onLiquidGlassChange: (Boolean) -> Unit = {},
 ) {
     val isClassic = currentStyle == AppThemeStyle.Prism.id
-    val isMd2 = false
     val effectiveSeed = customSeedColor?.let { Color(it) }
         ?: if (isClassic) PrismDefaultSeed else Color(0xFF3482FF)
     val selectedPreset = ThemePresets.list.firstOrNull { it.color.toArgb() == effectiveSeed.toArgb() }
@@ -1422,10 +1393,8 @@ private fun ThemeSettingsCard(
 
     MiuixCardGroup {
         Column(modifier = Modifier.padding(16.dp)) {
-            if (!isMd2) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                Spacer(Modifier.height(14.dp))
-            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            Spacer(Modifier.height(14.dp))
 
             // ── 调色盘与协议色彩衍生 ──
             Row(
@@ -1441,7 +1410,7 @@ private fun ThemeSettingsCard(
                         )
                         Spacer(Modifier.width(8.dp))
                         Surface(
-                            shape = adaptiveShape(6.dp, 2.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.padding(vertical = 2.dp)
                         ) {
@@ -1531,7 +1500,7 @@ private fun ThemeSettingsCard(
             OutlinedButton(
                 onClick = { showCustomPicker = !showCustomPicker },
                 modifier = Modifier.fillMaxWidth(),
-                shape = adaptiveButtonShape(12.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Rounded.Palette, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
@@ -1547,8 +1516,8 @@ private fun ThemeSettingsCard(
                 Column {
                 Spacer(Modifier.height(14.dp))
                 Surface(
-                    shape = adaptiveShape(14.dp, 4.dp),
-                    color = if (isMd2) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1557,7 +1526,7 @@ private fun ThemeSettingsCard(
                     ) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = adaptiveShape(10.dp, 4.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = effectiveSeed.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, effectiveSeed.copy(alpha = 0.45f))
                         ) {
@@ -1633,7 +1602,7 @@ private fun ThemeSettingsCard(
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = adaptiveShape(10.dp, 4.dp)
+                                    shape = RoundedCornerShape(10.dp)
                                 )
                                 OutlinedTextField(
                                     value = gInput,
@@ -1642,7 +1611,7 @@ private fun ThemeSettingsCard(
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = adaptiveShape(10.dp, 4.dp)
+                                    shape = RoundedCornerShape(10.dp)
                                 )
                                 OutlinedTextField(
                                     value = bInput,
@@ -1651,7 +1620,7 @@ private fun ThemeSettingsCard(
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = adaptiveShape(10.dp, 4.dp)
+                                    shape = RoundedCornerShape(10.dp)
                                 )
                                 Button(
                                     onClick = {
@@ -1661,8 +1630,7 @@ private fun ThemeSettingsCard(
                                         val c = ThemeColorGenerator.rgbToColor(r, g, b)
                                         onCustomSeedColorChange(c.toArgb())
                                     },
-                                    shape = adaptiveButtonShape(10.dp),
-                                    elevation = md2ButtonElevation(),
+                                    shape = RoundedCornerShape(10.dp),
                                 ) {
                                     Text("应用RGB")
                                 }
@@ -1687,7 +1655,7 @@ private fun ThemeSettingsCard(
                                 placeholder = { Text("#3482FF") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
-                                shape = adaptiveShape(10.dp, 4.dp)
+                                shape = RoundedCornerShape(10.dp)
                             )
                             Spacer(Modifier.width(10.dp))
                             Button(
@@ -1698,8 +1666,7 @@ private fun ThemeSettingsCard(
                                         onCustomSeedColorChange(parsed.toArgb())
                                     }
                                 },
-                                shape = adaptiveButtonShape(10.dp),
-                                elevation = md2ButtonElevation(),
+                                shape = RoundedCornerShape(10.dp),
                             ) {
                                 Text("应用Hex")
                             }
@@ -1732,7 +1699,7 @@ private fun ThemeSettingsCard(
             )
             Spacer(Modifier.height(6.dp))
 
-            val stripShape = adaptiveShape(8.dp, 2.dp)
+            val stripShape = RoundedCornerShape(8.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1811,9 +1778,8 @@ private fun ThemeStyleCard(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val isMd2 = LocalMd2Mode.current
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism
-    val cardShape = RoundedCornerShape(if (isPrism) 16.dp else if (isMd2) 4.dp else 14.dp)
+    val cardShape = RoundedCornerShape(if (isPrism) 16.dp else 14.dp)
     val borderColor by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, label = "styleBorder")
     val containerBg by animateColorAsState(
         when {
@@ -1832,7 +1798,6 @@ private fun ThemeStyleCard(
         shape = cardShape,
         border = if (isPrism) null else BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
         color = containerBg,
-        shadowElevation = if (isMd2) 2.dp else 0.dp,
     ) {
         Column(
             modifier = Modifier
@@ -1957,8 +1922,8 @@ fun UpdateDialog(
                 Spacer(Modifier.height(6.dp))
 
                 Surface(
-                    shape = adaptiveShape(14.dp, 4.dp),
-                    color = if (LocalMd2Mode.current) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 340.dp)
@@ -2013,8 +1978,7 @@ fun UpdateDialog(
             } else if (downloadedFile != null) {
                 Button(
                     onClick = { UpdateManager.installApk(ctx, downloadedFile!!) },
-                    shape = adaptiveButtonShape(12.dp),
-                    elevation = md2ButtonElevation(),
+                    shape = RoundedCornerShape(12.dp),
                 ) {
                     Text("立即安装")
                 }
@@ -2045,8 +2009,7 @@ fun UpdateDialog(
                             )
                         }
                     },
-                    shape = adaptiveButtonShape(12.dp),
-                    elevation = md2ButtonElevation(),
+                    shape = RoundedCornerShape(12.dp),
                 ) {
                     Text("立即更新")
                 }
@@ -2087,7 +2050,6 @@ private fun BackupProgressDialog(
     state: BackupTransferState,
     onFinished: () -> Unit,
 ) {
-    val isMd2 = LocalMd2Mode.current
     val animatedProgress by animateFloatAsState(
         targetValue = state.progress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
@@ -2105,10 +2067,10 @@ private fun BackupProgressDialog(
             modifier = Modifier
                 .fillMaxWidth(0.90f)
                 .widthIn(max = 420.dp),
-            shape = adaptiveDialogShape(28.dp),
-            color = if (isMd2) adaptiveDialogColor() else MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = if (isMd2) adaptiveDialogTonalElevation() else 6.dp,
-            shadowElevation = if (isMd2) 24.dp else 12.dp,
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -2138,24 +2100,15 @@ private fun BackupProgressDialog(
                         label = "backup-done-switch",
                     ) { isDone ->
                         if (!isDone) {
-                            if (isMd2) {
-                                AdaptiveLinearProgressIndicator(
-                                    progress = { animatedProgress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp),
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    progress = { animatedProgress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(7.dp)
-                                        .clip(CircleShape),
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
+                            LinearProgressIndicator(
+                                progress = { animatedProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(CircleShape),
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         } else {
                             AppleStoreCheckmark(
                                 color = MaterialTheme.colorScheme.primary,

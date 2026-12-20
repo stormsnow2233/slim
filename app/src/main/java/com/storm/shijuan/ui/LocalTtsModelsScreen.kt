@@ -67,11 +67,14 @@ fun LocalTtsModelsScreen(
 
     var engineMode by remember { mutableStateOf(store.ttsEngineMode()) }
     var localSid by remember { mutableIntStateOf(store.ttsLocalSpeakerSid()) }
+    var toneStyle by remember { mutableStateOf(store.ttsToneStyle()) }
+    var isPreviewing by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(revision, TtsPlayer.engineMode, TtsPlayer.localSpeakerSid) {
         engineMode = store.ttsEngineMode()
         localSid = store.ttsLocalSpeakerSid()
+        toneStyle = store.ttsToneStyle()
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -90,10 +93,9 @@ fun LocalTtsModelsScreen(
         }
     }
 
-    val isMd2 = LocalMd2Mode.current
     Scaffold(
         modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
-        containerColor = if (isMd2) MaterialTheme.colorScheme.background else Color.Transparent,
+        containerColor = Color.Transparent,
         topBar = {
             if (isMiuix) {
                 top.yukonga.miuix.kmp.basic.SmallTopAppBar(
@@ -105,11 +107,6 @@ fun LocalTtsModelsScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
                         }
                     },
-                )
-            } else if (isMd2) {
-                Md2TopAppBar(
-                    title = "本地离线语音包",
-                    navigationIcon = { Md2BackIconButton(onBack) },
                 )
             } else {
                 TopAppBar(
@@ -354,23 +351,23 @@ fun LocalTtsModelsScreen(
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Column {
+                    val speakers = remember(revision) {
+                        MobeiModelManager.availableLocalSpeakers(ctx)
+                    }
+                    val effectiveSid = if (localSid >= 0 && speakers.any { it.sid == localSid }) {
+                        localSid
+                    } else {
+                        speakers.firstOrNull()?.sid ?: 0
+                    }
                     MiuixSectionHeader("默认旁白音色")
                     MiuixCardGroup {
-                        val speakers = remember(revision) {
-                            MobeiModelManager.availableLocalSpeakers(ctx)
-                        }
-                        val effectiveSid = if (localSid >= 0 && speakers.any { it.sid == localSid }) {
-                            localSid
-                        } else {
-                            speakers.firstOrNull()?.sid ?: 0
-                        }
                         speakers.forEachIndexed { idx, sp ->
                             if (idx > 0) MiuixDivider(hasIcon = false)
                             val selected = effectiveSid == sp.sid
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(adaptiveShape(10.dp, 2.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         localSid = sp.sid
                                         engineMode = "local_onnx"
@@ -391,17 +388,76 @@ fun LocalTtsModelsScreen(
                             }
                         }
                     }
+
+                    // ── 4. 语气风格与即时试听 ──
+                    MiuixSectionHeader("语气风格与试听")
+                    MiuixCardGroup {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            MiuixSegmentedPicker(
+                                items = listOf(
+                                    "calm" to "平稳",
+                                    "natural" to "自然",
+                                    "expressive" to "生动",
+                                ),
+                                selectedItem = toneStyle,
+                                onSelect = { picked ->
+                                    toneStyle = picked
+                                    TtsPlayer.setToneStyle(picked, store)
+                                },
+                            )
+                            Text(
+                                text = when (toneStyle) {
+                                    "calm" -> "播音级平稳语调，起伏收敛，适合夜间舒缓听书"
+                                    "expressive" -> "抑扬顿挫更鲜明，节奏略轻快，适合对白与剧情"
+                                    else -> "默认均衡韵律，兼顾清晰度与自然呼吸感"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    if (!isPreviewing) {
+                                        isPreviewing = true
+                                        TtsPlayer.previewLocalVoice(ctx, effectiveSid, store) { res ->
+                                            isPreviewing = false
+                                            res.onFailure {
+                                                Toast.makeText(ctx, "试听失败：${it.message}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isPreviewing && !isDownloading,
+                                shape = prismShape(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (isPreviewing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("正在合成试听…")
+                                } else {
+                                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("试听当前音色与风格")
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
+        AdaptiveDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            shape = adaptiveDialogShape(),
-            containerColor = adaptiveDialogColor(),
-            tonalElevation = adaptiveDialogTonalElevation(),
             title = { Text("删除本地语音模型？", fontWeight = FontWeight.Bold) },
             text = { Text("将移除已下载的离线 ONNX 模型文件（约 ${MobeiModelManager.installedSizeMb(ctx)} MB），若正在使用本地模式将自动切回系统 TTS。") },
             confirmButton = {

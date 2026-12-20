@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Refresh
@@ -152,38 +153,29 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
         }
     }
 
-    val isMd2 = LocalMd2Mode.current
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
     Column(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .then(if (isMd2) Modifier else Modifier.statusBarsPadding())
+            .statusBarsPadding()
     ) {
-        if (isMd2) {
-            Md2TopAppBar(
-                title = "网络",
-                subtitle = "平时直连，慢时可配本地代理",
-                navigationIcon = { Md2BackIconButton(onBack) },
-            )
-            Spacer(Modifier.height(10.dp))
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowBack, "返回")
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("网络", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        "平时直连，慢时可配本地代理",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+            }
+            Column(Modifier.weight(1f)) {
+                Text("网络", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "平时直连，慢时可配本地代理",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -231,7 +223,7 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                                 if (cfg.enabled) {
                                     Spacer(Modifier.width(6.dp))
                                     Surface(
-                                        shape = adaptiveShape(6.dp, 2.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
                                     ) {
                                         Text(
@@ -270,30 +262,22 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(false to "HTTP", true to "SOCKS5").forEach { (socks, label) ->
                             val on = cfg.socks == socks
-                            if (isMd2) {
-                                AdaptiveFilterChip(
-                                    selected = on,
-                                    onClick = { cfg = cfg.copy(socks = socks); saved = false },
-                                    label = label,
-                                )
-                            } else {
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        .clickable { cfg = cfg.copy(socks = socks); saved = false }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        label,
-                                        fontSize = 12.sp,
-                                        color = if (on) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                            Box(
+                                Modifier
+                                    .clip(if (isPrism) prismShape(12.dp) else RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceVariant
                                     )
-                                }
+                                    .clickable { cfg = cfg.copy(socks = socks); saved = false }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    color = if (on) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
@@ -309,46 +293,26 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
 
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isMd2) {
-                            OutlinedButton(
-                                onClick = { host = "127.0.0.1"; port = "7890"; saved = false },
-                                shape = Md2ButtonShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp),
-                            ) { Text("填本机 Clash 端口 (7890)", fontSize = 12.sp) }
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    cfg = Net.ProxyCfg(enabled = false)
-                                    host = ""; port = ""; user = ""; pass = ""; saved = false
-                                    store.saveProxy(cfg)
-                                },
-                                shape = Md2ButtonShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp),
-                            ) { Text("清空", fontSize = 12.sp) }
-                        } else {
-                            AssistChip(
-                                onClick = {
-                                    host = "127.0.0.1"; port = "7890"; saved = false
-                                },
-                                label = { Text("填本机 Clash 端口 (7890)", fontSize = 12.sp) },
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            AssistChip(
-                                onClick = {
-                                    cfg = Net.ProxyCfg(enabled = false)
-                                    host = ""; port = ""; user = ""; pass = ""; saved = false
-                                    store.saveProxy(cfg)
-                                },
-                                label = { Text("清空", fontSize = 12.sp) },
-                            )
-                        }
+                        AssistChip(
+                            onClick = {
+                                host = "127.0.0.1"; port = "7890"; saved = false
+                            },
+                            label = { Text("填本机 Clash 端口 (7890)", fontSize = 12.sp) },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        AssistChip(
+                            onClick = {
+                                cfg = Net.ProxyCfg(enabled = false)
+                                host = ""; port = ""; user = ""; pass = ""; saved = false
+                                store.saveProxy(cfg)
+                            },
+                            label = { Text("清空", fontSize = 12.sp) },
+                        )
                     }
 
                     Spacer(Modifier.height(14.dp))
                     // ── 自动识别当前 Clash 节点 ──
-                    val clashShape = adaptiveShape(14.dp, 4.dp)
+                    val clashShape = if (isPrism) prismShape(14.dp) else RoundedCornerShape(14.dp)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -433,8 +397,7 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                     Button(
                         onClick = { save() },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = adaptiveButtonShape(12.dp),
-                        elevation = md2ButtonElevation(),
+                        shape = if (isPrism) prismShape(14.dp) else RoundedCornerShape(12.dp),
                     ) {
                         Text(if (saved) "已保存，立即生效" else "保存配置")
                     }
@@ -463,25 +426,9 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (isMd2) {
-                            OutlinedButton(
-                                onClick = { runTest() },
-                                enabled = !testing,
-                                shape = Md2ButtonShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            ) {
-                                if (testing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                else {
-                                    Icon(Icons.Rounded.Bolt, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("开始检测", fontSize = 12.sp)
-                                }
-                            }
-                        } else {
-                            FilledTonalIconButton(onClick = { runTest() }, enabled = !testing) {
-                                if (testing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                else Icon(Icons.Rounded.Bolt, "开始检测")
-                            }
+                        FilledTonalIconButton(onClick = { runTest() }, enabled = !testing) {
+                            if (testing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Rounded.Bolt, "开始检测")
                         }
                     }
                     if (checks.isNotEmpty()) {
@@ -547,7 +494,7 @@ private fun ProxyField(
         label = { Text(label, fontSize = 12.sp) },
         placeholder = { Text(hint, fontSize = 13.sp) },
         singleLine = true,
-        shape = adaptiveShape(12.dp, 4.dp),
+        shape = RoundedCornerShape(12.dp),
         keyboardOptions = KeyboardOptions(
             keyboardType = if (number) KeyboardType.Number else KeyboardType.Text
         ),

@@ -264,6 +264,7 @@ object TtsPlayer {
 
     fun setEngineMode(mode: String, store: Store) {
         val normalized = if (mode == "local_onnx") "local_onnx" else "system"
+        MobeiLocalOnnxEngine.toneStyle = store.ttsToneStyle()
         failedLocalRevision = -1
         if (engineMode == normalized) return
         engineMode = normalized
@@ -281,6 +282,74 @@ object TtsPlayer {
         synchronized(localPcmLock) { localPcmCache.clear() }
         if (isPlaying && segments.isNotEmpty() && engineMode == "local_onnx") {
             speakCurrent()
+        }
+    }
+
+    fun setToneStyle(style: String, store: Store) {
+        val normalized = when (style) {
+            "calm", "expressive" -> style
+            else -> "natural"
+        }
+        store.setTtsToneStyle(normalized)
+        MobeiLocalOnnxEngine.toneStyle = normalized
+        synchronized(localPcmLock) { localPcmCache.clear() }
+        if (isPlaying && segments.isNotEmpty() && engineMode == "local_onnx") {
+            speakCurrent()
+        }
+    }
+
+    fun previewLocalVoice(
+        context: Context,
+        sid: Int,
+        store: Store,
+        sampleText: String = "春风拂过书页，拾卷伴你静心阅读。",
+        onDone: (Result<Unit>) -> Unit,
+    ) {
+        val appCtx = context.applicationContext
+        MobeiLocalOnnxEngine.toneStyle = store.ttsToneStyle()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val engine = MobeiModelManager.getOrLoadEngine(appCtx) ?: error("本地 ONNX 引擎未就绪")
+                    val pcm = onnxMutex.withLock {
+                        engine.synthesizePcm16(sampleText, sid = sid, speed = store.ttsSpeed().coerceIn(0.6f, 2.0f))
+                    }
+                    check(pcm.samples.isNotEmpty()) { "试听合成结果为空" }
+                    val minBuf = AudioTrack.getMinBufferSize(
+                        pcm.sampleRate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                    ).coerceAtLeast(4096)
+                    val byteLen = pcm.samples.size * 2
+                    val track = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(pcm.sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .setBufferSizeInBytes(maxOf(minBuf, byteLen))
+                        .build()
+                    try {
+                        track.write(pcm.samples, 0, pcm.samples.size)
+                        track.play()
+                        val durationMs = (pcm.samples.size * 1000L / pcm.sampleRate.coerceAtLeast(8000)) + 160L
+                        kotlinx.coroutines.delay(durationMs)
+                    } finally {
+                        runCatching { track.stop() }
+                        runCatching { track.release() }
+                    }
+                }
+            }
+            onDone(result)
         }
     }
 

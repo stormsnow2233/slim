@@ -53,7 +53,6 @@ val LocalAppThemeSeedColor = compositionLocalOf<Color?> { null }
 val LocalEinkMode = compositionLocalOf { false }
 val LocalEinkDark = compositionLocalOf { false }
 val LocalM3ExpressiveEnabled = compositionLocalOf { false }
-val LocalMd2Mode = compositionLocalOf { false }
 
 // ── 经典书卷色：暖米白 + 赭石 ──
 val Paper = Color(0xFFF8F3EA)
@@ -63,59 +62,6 @@ val InkSoft = Color(0xFF6B5D4C)
 val Cinnabar = Color(0xFF9C4A2F)
 val CinnabarLight = Color(0xFFC46B45)
 val Bamboo = Color(0xFF5C7A5A)
-
-// ── 经典 Material Design 2 (Android 6/7) 配色 ──
-private val Md2LightColors = lightColorScheme(
-    primary = Color(0xFF009688),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF00796B),
-    onPrimaryContainer = Color.White,
-    secondary = Color(0xFFFF5722),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0E0E0),
-    onSecondaryContainer = Color(0xFF212121),
-    background = Color(0xFFEEEEEE),
-    onBackground = Color(0xFF212121),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF212121),
-    surfaceVariant = Color(0xFFE0E0E0),
-    onSurfaceVariant = Color(0xFF757575),
-    surfaceTint = Color.Transparent,
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFAFAFA),
-    surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFFFFFFF),
-    surfaceContainerHighest = Color(0xFFF5F5F5),
-    outline = Color(0xFFBDBDBD),
-    outlineVariant = Color(0xFFE0E0E0),
-    error = Color(0xFFD32F2F),
-)
-
-private val Md2DarkColors = darkColorScheme(
-    primary = Color(0xFF80CBC4),
-    onPrimary = Color(0xFF003731),
-    primaryContainer = Color(0xFF00695C),
-    onPrimaryContainer = Color(0xFFE0F2F1),
-    secondary = Color(0xFFFF8A65),
-    onSecondary = Color(0xFF4E1500),
-    secondaryContainer = Color(0xFF424242),
-    onSecondaryContainer = Color(0xFFFFFFFF),
-    background = Color(0xFF303030),
-    onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF424242),
-    onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF525252),
-    onSurfaceVariant = Color(0xFFBDBDBD),
-    surfaceTint = Color.Transparent,
-    surfaceContainerLowest = Color(0xFF303030),
-    surfaceContainerLow = Color(0xFF383838),
-    surfaceContainer = Color(0xFF424242),
-    surfaceContainerHigh = Color(0xFF424242),
-    surfaceContainerHighest = Color(0xFF4D4D4D),
-    outline = Color(0xFF616161),
-    outlineVariant = Color(0xFF525252),
-    error = Color(0xFFEF5350),
-)
 
 private val ClassicLightColors = lightColorScheme(
     primary = Cinnabar,
@@ -394,12 +340,10 @@ fun ShijuanTheme(
     isEinkMode: Boolean = false,
     isEinkDark: Boolean = false,
     isM3Expressive: Boolean = false,
-    isMd2Mode: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val themeStyle = AppThemeStyle.fromId(style)
     val effectiveDark = if (isEinkMode) isEinkDark else dark
-    val md2Active = false
     val (colors, miuixColors) = remember(themeStyle, effectiveDark, customSeedColor, isEinkMode, isEinkDark) {
         if (isEinkMode) {
             if (isEinkDark) {
@@ -474,8 +418,7 @@ fun ShijuanTheme(
         SideEffect {
             val window = (context as? Activity)?.window ?: return@SideEffect
             val controller = WindowCompat.getInsetsController(window, view)
-            val md2DarkToolbar = md2Active && !effectiveDark && ThemeColorGenerator.calculateLuminance(colors.primary) <= 0.55f
-            controller.isAppearanceLightStatusBars = !effectiveDark && !md2DarkToolbar
+            controller.isAppearanceLightStatusBars = !effectiveDark
             controller.isAppearanceLightNavigationBars = !effectiveDark
             @Suppress("DEPRECATION")
             window.statusBarColor = Color.Transparent.toArgb()
@@ -488,7 +431,6 @@ fun ShijuanTheme(
             }
         }
     }
-    val expressiveActive = false
     val activeShapes = when {
         themeStyle == AppThemeStyle.MiuiX -> MiuixShapes
         else -> PrismShapes
@@ -496,11 +438,10 @@ fun ShijuanTheme(
     CompositionLocalProvider(
         LocalAppThemeStyle provides themeStyle,
         LocalAppThemeSeedColor provides (customSeedColor?.let { Color(it) }),
-        LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode && !md2Active),
+        LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode),
         LocalEinkMode provides isEinkMode,
         LocalEinkDark provides isEinkDark,
         LocalM3ExpressiveEnabled provides false,
-        LocalMd2Mode provides false,
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = currentFontFamily),
     ) {
         MaterialTheme(

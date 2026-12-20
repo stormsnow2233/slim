@@ -325,9 +325,22 @@ class MobeiLocalOnnxEngine private constructor(
         val sidName = inputNames.firstOrNull { it == "sid" }
         val langIdName = inputNames.firstOrNull { it == "langid" }
 
-        val lengthScale = (piperLengthScale / speed).coerceIn(0.35f, 2.5f)
-        val activeNoiseScale = if (useMaleSession) maleNoiseScale else piperNoiseScale
-        val activeNoiseW = if (useMaleSession) maleNoiseW else piperNoiseW
+        val baseLengthScale = (piperLengthScale / speed).coerceIn(0.35f, 2.5f)
+        val baseNoiseScale = if (useMaleSession) maleNoiseScale else piperNoiseScale
+        val baseNoiseW = if (useMaleSession) maleNoiseW else piperNoiseW
+        val (activeNoiseScale, lengthScale, activeNoiseW) = when (toneStyle) {
+            "calm" -> Triple(
+                (baseNoiseScale * 0.72f).coerceIn(0.20f, 0.85f),
+                (baseLengthScale * 1.03f).coerceIn(0.35f, 2.5f),
+                (baseNoiseW * 0.75f).coerceIn(0.25f, 0.95f),
+            )
+            "expressive" -> Triple(
+                (baseNoiseScale * 1.24f).coerceIn(0.20f, 0.85f),
+                (baseLengthScale * 0.97f).coerceIn(0.35f, 2.5f),
+                (baseNoiseW * 1.18f).coerceIn(0.25f, 0.95f),
+            )
+            else -> Triple(baseNoiseScale, baseLengthScale, baseNoiseW)
+        }
         val scalesArr = floatArrayOf(activeNoiseScale, lengthScale, activeNoiseW)
         val lenArr = longArrayOf(tokens.size.toLong())
         val modelSid = if (!useMaleSession && primarySessionNumSpeakers > 1) {
@@ -439,6 +452,9 @@ class MobeiLocalOnnxEngine private constructor(
     }
 
     companion object {
+        @Volatile
+        var toneStyle: String = "natural"
+
         const val PIPER_FEMALE_SID = 0
         const val PIPER_MALE_SID = 1
 

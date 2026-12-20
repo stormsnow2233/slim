@@ -320,25 +320,24 @@ fun LiquidGlassCard(
         label = "liquid_glass_press"
     )
 
-    val isMd2 = LocalMd2Mode.current
-    val effectiveGlass = enabled && !isMd2
-    val effectiveShape = if (isMd2) Md2CardShape else shape
-    val baseModifier = if (isMd2) {
-        modifier
-            .shadow(2.dp, effectiveShape)
-            .clip(effectiveShape)
-            .background(MaterialTheme.colorScheme.surface)
-    } else if (effectiveGlass) {
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    val effectiveShape = if (isPrism) prismShape(20.dp) else shape
+    val baseModifier = if (enabled) {
         modifier
             .scale(scale)
             .liquidGlass(
                 enabled = true,
-                shape = shape,
+                shape = effectiveShape,
                 isDark = isDark,
                 tintColor = tintColor,
                 borderWidth = 1.2.dp,
                 elevation = if (isDark) 10.dp else 6.dp
             )
+    } else if (isPrism) {
+        modifier
+            .scale(scale)
+            .clip(effectiveShape)
+            .background(prismCardColor())
     } else {
         modifier
             .scale(scale)
@@ -620,7 +619,6 @@ fun DrawerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val ink = MaterialTheme.colorScheme.onSurface
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isLiquidGlass = LocalLiquidGlassEnabled.current
-    val isMd2 = LocalMd2Mode.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -631,11 +629,11 @@ fun DrawerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val baseMod = modifier
         .size(42.dp)
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clip(if (isMd2) RoundedCornerShape(2.dp) else RoundedCornerShape(14.dp))
+        .clip(RoundedCornerShape(14.dp))
     Box(
         modifier = baseMod.clickable(
             interactionSource = interaction,
-            indication = ripple(bounded = false, radius = 22.dp, color = if (isMd2) LocalContentColor.current else accent),
+            indication = ripple(bounded = false, radius = 22.dp, color = accent),
             onClick = onClick,
         ),
         contentAlignment = Alignment.Center,
@@ -643,12 +641,8 @@ fun DrawerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         Icon(
             imageVector = Icons.Rounded.Menu,
             contentDescription = "切换小说 / 漫画",
-            tint = when {
-                isMd2 -> LocalContentColor.current
-                isLiquidGlass -> if (isDark) Color.White else ink
-                else -> ink.copy(alpha = 0.80f)
-            },
-            modifier = Modifier.size(if (isMd2) 24.dp else 22.dp),
+            tint = if (isLiquidGlass) (if (isDark) Color.White else ink) else ink.copy(alpha = 0.80f),
+            modifier = Modifier.size(22.dp),
         )
     }
 }

@@ -41,6 +41,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -486,13 +488,9 @@ fun ReaderScreen(
     }
 
     val readerBarView = androidx.compose.ui.platform.LocalView.current
-    val readerIsMd2 = LocalMd2Mode.current
     val outerBgColor = MaterialTheme.colorScheme.background
-    val outerPrimaryColor = MaterialTheme.colorScheme.primary
-    val outerLightStatus = remember(outerBgColor, outerPrimaryColor, readerIsMd2) {
-        val outerDark = ThemeColorGenerator.calculateLuminance(outerBgColor) < 0.5f
-        val md2DarkToolbar = readerIsMd2 && !outerDark && ThemeColorGenerator.calculateLuminance(outerPrimaryColor) <= 0.55f
-        !outerDark && !md2DarkToolbar
+    val outerLightStatus = remember(outerBgColor) {
+        ThemeColorGenerator.calculateLuminance(outerBgColor) >= 0.5f
     }
     val readerStatusSurface = if (showBar) theme.bar else theme.bg
     val readerLightStatus = ThemeColorGenerator.calculateLuminance(readerStatusSurface) > 0.55f
@@ -590,16 +588,12 @@ fun ReaderScreen(
                                     Toast.makeText(ctx, "无法打开 QQ 阅读，请检查是否已安装浏览器", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            shape = adaptiveButtonShape(20.dp),
-                            elevation = md2ButtonElevation(),
                         ) { Text("在 QQ 阅读打开本章") }
                     }
                     if (isRestricted) {
                         Button(
                             onClick = { verifyTarget = Sources.byId(book.sourceId) },
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            shape = adaptiveButtonShape(20.dp),
-                            elevation = md2ButtonElevation(),
                         ) {
                             Icon(Icons.Rounded.Security, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -623,20 +617,16 @@ fun ReaderScreen(
                                 }
                             }
                         },
-                        shape = adaptiveButtonShape(20.dp),
-                        elevation = md2ButtonElevation(),
                     ) { Text("重试") }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             onClick = { if (index < currentChapters.size - 1) switchChapter(index + 1) },
-                            shape = adaptiveButtonShape(20.dp),
                         ) {
                             Text("下一章")
                         }
                         OutlinedButton(
                             onClick = { showToc = true },
-                            shape = adaptiveButtonShape(20.dp),
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -793,7 +783,7 @@ fun ReaderScreen(
                     )
                 }
                 IconButton(onClick = { showToc = true }) {
-                    Icon(Icons.Rounded.FormatListBulleted, "目录", tint = theme.text)
+                    Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, "目录", tint = theme.text)
                 }
             }
         }
@@ -856,7 +846,7 @@ fun ReaderScreen(
                     BarAction("上一章", Icons.AutoMirrored.Rounded.KeyboardArrowLeft, theme, index > 0) {
                         switchChapter(index - 1)
                     }
-                    BarAction("目录", Icons.Rounded.FormatListBulleted, theme, true) { showToc = true }
+                    BarAction("目录", Icons.AutoMirrored.Rounded.FormatListBulleted, theme, true) { showToc = true }
                     BarAction("听书", Icons.Rounded.Headphones, theme, !loading && content != null) {
                         showBar = false
                         startTtsForCurrentChapter()
@@ -888,11 +878,10 @@ fun ReaderScreen(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            val isMd2 = LocalMd2Mode.current
             Surface(
-                shape = if (isMd2) Md2CardShape else RoundedCornerShape(20.dp),
-                color = if (isMd2) MaterialTheme.colorScheme.surface else theme.bar,
-                tonalElevation = if (einkMode || isMd2) 0.dp else 4.dp,
+                shape = RoundedCornerShape(20.dp),
+                color = theme.bar,
+                tonalElevation = if (einkMode) 0.dp else 4.dp,
                 shadowElevation = if (einkMode) 0.dp else 8.dp,
                 border = if (einkMode) BorderStroke(1.dp, theme.text) else null,
                 modifier = Modifier.fillMaxWidth(),
@@ -1100,7 +1089,7 @@ fun ReaderScreen(
                     }
                     IconButton(onClick = { ttsSheetMode = if (ttsSheetMode == 1) 2 else 1 }) {
                         Icon(
-                            imageVector = if (ttsSheetMode == 2) Icons.Rounded.MenuBook else Icons.Rounded.Notes,
+                            imageVector = if (ttsSheetMode == 2) Icons.AutoMirrored.Rounded.MenuBook else Icons.AutoMirrored.Rounded.Notes,
                             contentDescription = if (ttsSheetMode == 2) "切换到封面" else "切换到歌词正文",
                             tint = theme.text.copy(alpha = 0.78f),
                             modifier = Modifier.size(22.dp),
@@ -1157,7 +1146,7 @@ fun ReaderScreen(
                             ) {
                                 Spacer(Modifier.height(8.dp))
                                 Surface(
-                                    shape = adaptiveShape(18.dp, 4.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     shadowElevation = if (einkMode) 0.dp else activeCoverElevation.dp,
                                     border = if (einkMode) BorderStroke(1.dp, theme.text.copy(alpha = 0.25f)) else null,
                                     modifier = Modifier
@@ -1172,7 +1161,7 @@ fun ReaderScreen(
                                         cover = currentBook.cover,
                                         name = currentBook.name,
                                         modifier = Modifier.fillMaxSize(),
-                                        corner = adaptiveCorner(18.dp, 2.dp),
+                                        corner = 18.dp,
                                     )
                                 }
 
@@ -1299,14 +1288,14 @@ fun ReaderScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .height(2.5.dp)
-                                .clip(adaptiveShape(999.dp, 0.dp))
+                                .clip(CircleShape)
                                 .background(theme.text.copy(alpha = 0.16f)),
                         )
                         Box(
                             Modifier
                                 .fillMaxWidth(animTtsProgress)
                                 .height(2.5.dp)
-                                .clip(adaptiveShape(999.dp, 0.dp))
+                                .clip(CircleShape)
                                 .background(theme.text.copy(alpha = 0.85f)),
                         )
                     }
@@ -1454,7 +1443,6 @@ fun ReaderScreen(
 
     // ── 设置面板 ──
     if (showSettings) {
-        val isMd2 = LocalMd2Mode.current
         val isPrismSheet = LocalAppThemeStyle.current == AppThemeStyle.Prism
         val settingsSheetContent: @Composable ColumnScope.() -> Unit = {
             Column(
@@ -1464,7 +1452,7 @@ fun ReaderScreen(
                         enabled = LocalFlClashSheetScrollEnabled.current,
                     )
                     .padding(horizontal = 22.dp)
-                    .padding(top = if (isMd2) 18.dp else 0.dp, bottom = 30.dp)
+                    .padding(bottom = 30.dp)
             ) {
                 Text("阅读设置", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(18.dp))
@@ -1496,7 +1484,7 @@ fun ReaderScreen(
                             Box(
                                 Modifier
                                     .size(42.dp)
-                                    .clip(adaptiveShape(10.dp, 2.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(t.bg)
                                     .clickable {
                                         prefs = prefs.copy(themeIndex = i)
@@ -1636,13 +1624,11 @@ fun ReaderScreen(
 
     // ── 目录 ──
     if (showToc) {
-        val isMd2 = LocalMd2Mode.current
         val isPrismSheet = LocalAppThemeStyle.current == AppThemeStyle.Prism
         val tocSheetContent: @Composable ColumnScope.() -> Unit = {
             Column(
                 Modifier
                     .fillMaxHeight(if (isPrismSheet) 1f else 0.85f)
-                    .padding(top = if (isMd2) 12.dp else 0.dp)
             ) {
                 Text(
                     "目录 ${currentChapters.size} 章",
@@ -1929,7 +1915,7 @@ private fun BarAction(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(adaptiveShape(8.dp, 2.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {

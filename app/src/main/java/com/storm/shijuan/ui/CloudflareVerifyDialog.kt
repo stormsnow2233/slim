@@ -68,7 +68,7 @@ fun CloudflareVerifyDialog(
         }
     }
 
-    val isMd2 = LocalMd2Mode.current
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -77,24 +77,21 @@ fun CloudflareVerifyDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 8.dp, vertical = 20.dp),
-            shape = adaptiveShape(20.dp, 4.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = if (isMd2) 0.dp else 6.dp,
-            shadowElevation = if (isMd2) 8.dp else 0.dp,
+            shape = if (isPrism) prismShape(24.dp) else RoundedCornerShape(20.dp),
+            color = if (isPrism) prismFloatingColor() else MaterialTheme.colorScheme.surface,
+            tonalElevation = if (isPrism) 0.dp else 6.dp,
+            shadowElevation = if (isPrism) 6.dp else 0.dp,
         ) {
             Column(Modifier.fillMaxSize()) {
                 // 顶部栏
-                val headerBg = if (isMd2) md2BarBackgroundColor() else MaterialTheme.colorScheme.surface
-                val headerFg = if (isMd2) md2BarContentColor(headerBg) else MaterialTheme.colorScheme.onSurface
                 Surface(
-                    color = headerBg,
-                    contentColor = headerFg,
-                    shadowElevation = if (isMd2) 4.dp else 0.dp,
+                    color = if (isPrism) prismFloatingColor() else MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = if (isMd2) 8.dp else 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = onDismiss) {
@@ -110,7 +107,7 @@ fun CloudflareVerifyDialog(
                             Text(
                                 title,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isMd2) headerFg.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
                         }
@@ -118,31 +115,19 @@ fun CloudflareVerifyDialog(
                             Icon(Icons.Rounded.Refresh, "刷新页面")
                         }
                         Spacer(Modifier.width(4.dp))
-                        val onVerifyDone: () -> Unit = {
-                            val cur = webViewRef?.url ?: url
-                            doSync(cur)
-                            Toast.makeText(ctx, "验证凭证已同步！", Toast.LENGTH_SHORT).show()
-                            onVerified()
-                            onDismiss()
-                        }
-                        if (isMd2) {
-                            TextButton(
-                                onClick = onVerifyDone,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = headerFg)
-                                Spacer(Modifier.width(4.dp))
-                                Text("完成", fontSize = 13.sp, color = headerFg, fontWeight = FontWeight.Medium)
-                            }
-                        } else {
-                            FilledTonalButton(
-                                onClick = onVerifyDone,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Check, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("完成", fontSize = 13.sp)
-                            }
+                        FilledTonalButton(
+                            onClick = {
+                                val cur = webViewRef?.url ?: url
+                                doSync(cur)
+                                Toast.makeText(ctx, "验证凭证已同步！", Toast.LENGTH_SHORT).show()
+                                onVerified()
+                                onDismiss()
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Check, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("完成", fontSize = 13.sp)
                         }
                     }
                 }
@@ -160,10 +145,7 @@ fun CloudflareVerifyDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            if (isMd2) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
-                            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                        )
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(

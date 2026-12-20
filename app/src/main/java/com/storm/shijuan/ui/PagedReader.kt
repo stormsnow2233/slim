@@ -650,24 +650,16 @@ fun <T> PageTurnModeGrid(
     modifier: Modifier = Modifier,
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
-    val isMd2 = LocalMd2Mode.current
-    val outerShape = if (isMd2) RoundedCornerShape(4.dp) else RoundedCornerShape(16.dp)
-    val itemShape = if (isMd2) RoundedCornerShape(2.dp) else RoundedCornerShape(12.dp)
+    val outerShape = RoundedCornerShape(16.dp)
+    val itemShape = RoundedCornerShape(12.dp)
     FlowRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(outerShape)
-            .background(
-                if (isMd2) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-            )
-            .then(
-                if (isMd2) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, outerShape)
-                else Modifier
-            )
-            .padding(if (isMd2) 3.dp else 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (isMd2) 3.dp else 4.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isMd2) 3.dp else 4.dp),
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         maxItemsInEachRow = 4,
     ) {
         items.forEach { (key, label) ->
