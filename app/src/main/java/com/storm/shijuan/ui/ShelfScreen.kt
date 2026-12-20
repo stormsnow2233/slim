@@ -527,27 +527,25 @@ fun ShelfScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    if (menuForNovel == item) {
-                                        PrismDropdownMenu(
-                                            expanded = true,
-                                            onDismissRequest = { menuForNovel = null },
-                                            width = 160.dp,
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("查看详情") },
-                                                onClick = {
-                                                    menuForNovel = null
-                                                    onOpenNovel(item)
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("从书架移除", color = MaterialTheme.colorScheme.error) },
-                                                onClick = {
-                                                    menuForNovel = null
-                                                    confirmRemoveNovel = item
-                                                },
-                                            )
-                                        }
+                                    PrismDropdownMenu(
+                                        expanded = menuForNovel == item,
+                                        onDismissRequest = { menuForNovel = null },
+                                        width = 160.dp,
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("查看详情") },
+                                            onClick = {
+                                                menuForNovel = null
+                                                onOpenNovel(item)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("从书架移除", color = MaterialTheme.colorScheme.error) },
+                                            onClick = {
+                                                menuForNovel = null
+                                                confirmRemoveNovel = item
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -761,27 +759,25 @@ fun ShelfScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    if (menuForComic == c) {
-                                        PrismDropdownMenu(
-                                            expanded = true,
-                                            onDismissRequest = { menuForComic = null },
-                                            width = 160.dp,
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("查看详情") },
-                                                onClick = {
-                                                    menuForComic = null
-                                                    onOpenComic(c)
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("从书架移除", color = MaterialTheme.colorScheme.error) },
-                                                onClick = {
-                                                    menuForComic = null
-                                                    confirmRemoveComic = c
-                                                },
-                                            )
-                                        }
+                                    PrismDropdownMenu(
+                                        expanded = menuForComic == c,
+                                        onDismissRequest = { menuForComic = null },
+                                        width = 160.dp,
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("查看详情") },
+                                            onClick = {
+                                                menuForComic = null
+                                                onOpenComic(c)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("从书架移除", color = MaterialTheme.colorScheme.error) },
+                                            onClick = {
+                                                menuForComic = null
+                                                confirmRemoveComic = c
+                                            },
+                                        )
                                     }
                                 }
                             }

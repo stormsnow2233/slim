@@ -1,6 +1,7 @@
 package com.storm.shijuan.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -75,6 +76,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.round
 
@@ -88,8 +90,10 @@ object PrismNoIndication : IndicationNodeFactory {
 private class PrismNoIndicationNode : Modifier.Node()
 
 /**
- * FlClash / iOS 26 风格的弹出菜单：
- * 菜单面板从锚点右上角“展开”出来，内容稍后淡入；关闭时内容先淡出，再缩回锚点。
+ * FlClash 风格的丝滑气泡弹出菜单：
+ * - 根据锚点实时计算展开原点（精准从点击按钮中心绽放，支持向下/向上自适应）
+ * - 展开：低阻尼弹簧非对称缩放（scaleX 0.80->1 / scaleY 0.72->1）+ 无延迟快速淡入 + 轻微位移动效
+ * - 收起：缩放与淡出并行缩回锚点，避免“先消失再缩回”的割裂感
  */
 @Composable
 fun PrismDropdownMenu(
@@ -102,39 +106,71 @@ fun PrismDropdownMenu(
     var rendered by remember { mutableStateOf(expanded) }
     val unfold = remember { Animatable(0f) }
     val reveal = remember { Animatable(0f) }
+    var transformOrigin by remember { mutableStateOf(TransformOrigin(0.92f, 0f)) }
+    var openedAbove by remember { mutableStateOf(false) }
 
     LaunchedEffect(expanded) {
         if (expanded) {
             rendered = true
             unfold.snapTo(0f)
             reveal.snapTo(0f)
-            launch {
-                reveal.animateTo(
-                    1f,
-                    tween(
-                        durationMillis = 180,
-                        delayMillis = 65,
-                        easing = FastOutSlowInEasing,
-                    ),
-                )
+            coroutineScope {
+                launch {
+                    reveal.animateTo(
+                        1f,
+                        tween(
+                            durationMillis = 140,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                }
+                launch {
+                    unfold.animateTo(
+                        1f,
+                        spring(dampingRatio = 0.72f, stiffness = 300f),
+                    )
+                }
             }
-            unfold.animateTo(
-                1f,
-                spring(dampingRatio = 0.76f, stiffness = 420f),
-            )
         } else if (rendered) {
-            reveal.animateTo(0f, tween(durationMillis = 85, easing = FastOutLinearInEasing))
-            unfold.animateTo(0f, spring(dampingRatio = 1f, stiffness = 560f))
+            coroutineScope {
+                launch {
+                    reveal.animateTo(
+                        0f,
+                        tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                    )
+                }
+                launch {
+                    unfold.animateTo(
+                        0f,
+                        tween(durationMillis = 175, easing = FastOutSlowInEasing),
+                    )
+                }
+            }
             rendered = false
         }
     }
 
     if (!rendered) return
 
+    val isDark = prismIsDark()
     val density = LocalDensity.current
-    val marginPx = with(density) { 6.dp.roundToPx() }
-    val liftPx = with(density) { 14.dp.toPx() }
-    val positionProvider = remember(marginPx) { PrismMenuPositionProvider(marginPx) }
+    val marginPx = with(density) { 8.dp.roundToPx() }
+    val liftPx = with(density) { 10.dp.toPx() }
+    val positionProvider = remember(marginPx) {
+        PrismMenuPositionProvider(
+            marginPx = marginPx,
+            onCalculated = { origin, above ->
+                transformOrigin = origin
+                openedAbove = above
+            },
+        )
+    }
+    val menuShape = prismShape(20.dp)
+    val borderColor = if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)
+    }
 
     Popup(
         popupPositionProvider = positionProvider,
@@ -145,29 +181,37 @@ fun PrismDropdownMenu(
             modifier = modifier
                 .width(width)
                 .graphicsLayer {
-                    val p = unfold.value.coerceIn(0f, 1.12f)
-                    val scale = 0.24f + 0.76f * p
-                    scaleX = scale
-                    scaleY = scale
+                    val p = unfold.value.coerceIn(0f, 1.10f)
+                    scaleX = 0.56f + 0.44f * p
+                    scaleY = 0.48f + 0.52f * p
                     alpha = reveal.value.coerceIn(0f, 1f)
-                    translationY = -(1f - p.coerceIn(0f, 1f)) * liftPx
-                    transformOrigin = TransformOrigin(1f, 0f)
+                    val dir = if (openedAbove) 1f else -1f
+                    translationY = dir * (1f - p.coerceIn(0f, 1f)) * liftPx
+                    this.transformOrigin = transformOrigin
                 },
-            shape = RoundedCornerShape(16.dp),
+            shape = menuShape,
             color = prismFloatingColor(),
             contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(0.8.dp, borderColor),
             tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
+            shadowElevation = if (isDark) 14.dp else 10.dp,
         ) {
             Column(
-                modifier = Modifier.padding(vertical = 6.dp),
+                modifier = Modifier
+                    .animateContentSize(
+                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+                    )
+                    .padding(vertical = 6.dp),
                 content = content,
             )
         }
     }
 }
 
-private class PrismMenuPositionProvider(private val marginPx: Int) : PopupPositionProvider {
+private class PrismMenuPositionProvider(
+    private val marginPx: Int,
+    private val onCalculated: (TransformOrigin, Boolean) -> Unit,
+) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
@@ -183,11 +227,23 @@ private class PrismMenuPositionProvider(private val marginPx: Int) : PopupPositi
         val x = preferredX.coerceIn(0, maxX)
 
         var y = anchorBounds.bottom + marginPx
+        var above = false
         if (y + popupContentSize.height > windowSize.height) {
             y = anchorBounds.top - popupContentSize.height - marginPx
+            above = true
         }
         val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
-        return IntOffset(x, y.coerceIn(0, maxY))
+        val clampedY = y.coerceIn(0, maxY)
+
+        val originX = if (popupContentSize.width > 0) {
+            ((anchorBounds.center.x - x).toFloat() / popupContentSize.width).coerceIn(0.08f, 0.92f)
+        } else {
+            0.92f
+        }
+        val originY = if (above) 1f else 0f
+        onCalculated(TransformOrigin(originX, originY), above)
+
+        return IntOffset(x, clampedY)
     }
 }
 

@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -36,7 +37,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
@@ -50,10 +57,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.storm.shijuan.data.*
 import com.storm.shijuan.ui.*
 import kotlinx.coroutines.Dispatchers
@@ -305,13 +316,6 @@ fun ShijuanApp(store: Store) {
         Column(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    if (isPrismTheme) {
-                        val drawerScale = 1f - 0.055f * drawerOpenProgress
-                        scaleX = drawerScale
-                        scaleY = drawerScale
-                    }
-                }
                 .then(
                     if (showOfflineBar) Modifier.consumeWindowInsets(WindowInsets.statusBars)
                     else Modifier
@@ -334,24 +338,8 @@ fun ShijuanApp(store: Store) {
                         if (isEinkMode) {
                             EnterTransition.None togetherWith ExitTransition.None
                         } else if (isPrismStyle) {
-                            val initialDepth = routeDepth(initialState)
-                            val targetDepth = routeDepth(targetState)
-                            when {
-                                targetDepth > initialDepth -> {
-                                    (slideInHorizontally(PrismMotion.PageOffsetSpring) { it }) togetherWith
-                                        (slideOutHorizontally(PrismMotion.PageOffsetSpring) { -it / 4 } +
-                                            fadeOut(tween(220, easing = PrismMotion.StandardEasing)))
-                                }
-                                targetDepth < initialDepth -> {
-                                    (slideInHorizontally(PrismMotion.PageOffsetSpring) { -it / 4 } +
-                                        fadeIn(tween(220, easing = PrismMotion.StandardEasing))) togetherWith
-                                        (slideOutHorizontally(PrismMotion.PageOffsetSpring) { it })
-                                }
-                                else -> {
-                                    fadeIn(tween(200, easing = PrismMotion.EmphasizedEasing)) togetherWith
-                                        fadeOut(tween(140, easing = PrismMotion.StandardEasing))
-                                }
-                            }
+                            // Prism 主题：彻底去掉页面推入推出与淡入淡出动画，直接利落切换
+                            EnterTransition.None togetherWith ExitTransition.None
                         } else {
                             val initialDepth = routeDepth(initialState)
                             val targetDepth = routeDepth(targetState)
@@ -382,11 +370,8 @@ fun ShijuanApp(store: Store) {
                                 if (isEinkMode) {
                                     EnterTransition.None togetherWith ExitTransition.None
                                 } else if (isPrismStyle) {
-                                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                                    (slideInVertically(PrismMotion.SectionOffsetSpring) { (it * 0.035f * dir).toInt() } +
-                                        fadeIn(tween(200, easing = PrismMotion.EmphasizedEasing))) togetherWith
-                                        (slideOutVertically(PrismMotion.SectionOffsetSpring) { -(it * 0.02f * dir).toInt() } +
-                                            fadeOut(tween(130, easing = PrismMotion.StandardEasing)))
+                                    // FlClash 逻辑：一级主栏切换无位移动画，直接利落切换
+                                    EnterTransition.None togetherWith ExitTransition.None
                                 } else {
                                     val dur = if (isMiuixStyle) 210 else 260
                                     val ease = if (isMiuixStyle) miuixEasing else FastOutSlowInEasing
@@ -769,53 +754,87 @@ private fun SectionDrawer(
         return
     }
 
-    // ── Prism / MiuiX：FlClash 关闭液态玻璃时的「伪液态玻璃」悬浮胶囊侧栏（支持上下滑动） ──
+    // ── Prism / MiuiX：FlClash 同款「伪液态玻璃」悬浮胶囊侧栏（像素级玻璃遮罩 + 柔和配色） ──
     val primary = MaterialTheme.colorScheme.primary
-    val drawerBg = if (isDark) Color(0xFF10131A) else MaterialTheme.colorScheme.surfaceContainerLow
-    val glassContainerColor = if (isDark) Color(0xFF1C202B).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.84f)
+    val activeAccent = if (isDark) {
+        androidx.compose.ui.graphics.lerp(primary, Color.White, 0.14f)
+    } else {
+        androidx.compose.ui.graphics.lerp(primary, Color.White, 0.24f)
+    }
+    val drawerBg = if (isDark) Color(0xFF111318) else MaterialTheme.colorScheme.surfaceContainerLow
+    val glassContainerColor = if (isDark) Color(0xFF1D2028).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.92f)
     val glassBorderBrush = Brush.verticalGradient(
         colors = if (isDark) {
-            listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))
+            listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f))
         } else {
-            listOf(Color.White.copy(alpha = 0.96f), primary.copy(alpha = 0.12f))
+            listOf(Color.White.copy(alpha = 0.96f), Color.Black.copy(alpha = 0.06f))
         },
     )
     val glassGlossBrush = Brush.verticalGradient(
         colors = if (isDark) {
-            listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)
+            listOf(Color.White.copy(alpha = 0.04f), Color.Transparent)
         } else {
-            listOf(Color.White.copy(alpha = 0.55f), Color.Transparent)
-        },
-    )
-    val pillColorBrush = Brush.verticalGradient(
-        colors = if (isDark) {
-            listOf(primary.copy(alpha = 0.28f), primary.copy(alpha = 0.14f))
-        } else {
-            listOf(primary.copy(alpha = 0.17f), primary.copy(alpha = 0.08f))
-        },
-    )
-    val pillBorderBrush = Brush.verticalGradient(
-        colors = if (isDark) {
-            listOf(Color.White.copy(alpha = 0.26f), primary.copy(alpha = 0.22f))
-        } else {
-            listOf(Color.White.copy(alpha = 0.95f), primary.copy(alpha = 0.24f))
+            listOf(Color.White.copy(alpha = 0.40f), Color.Transparent)
         },
     )
 
-    val outerShape = prismShape(26.dp)
-    val pillShape = prismShape(20.dp)
+    val outerShape = prismShape(28.dp)
+    val pillShape = prismShape(22.dp)
     val itemHeight = 60.dp
     val density = LocalDensity.current
     val itemHeightPx = with(density) { itemHeight.toPx() }
     val selectedIndex = sections.indexOf(current).coerceAtLeast(0)
-    var draggingIndex by remember { mutableStateOf<Int?>(null) }
-    var dragAccumY by remember { mutableFloatStateOf(0f) }
-    val activeIndex = draggingIndex ?: selectedIndex
-
-    val indicatorOffset by animateDpAsState(
-        targetValue = itemHeight * activeIndex,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+    val maxOffsetPx = (sections.lastIndex.coerceAtLeast(0) * itemHeightPx)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragOffsetPx by remember { mutableFloatStateOf(selectedIndex * itemHeightPx) }
+    var dragVelocityTarget by remember { mutableFloatStateOf(0f) }
+    val pillOffsetPx by animateFloatAsState(
+        targetValue = if (isDragging) dragOffsetPx else selectedIndex * itemHeightPx,
+        animationSpec = if (isDragging) {
+            spring(dampingRatio = 0.88f, stiffness = 1600f)
+        } else {
+            spring(dampingRatio = 0.72f, stiffness = 360f)
+        },
         label = "drawerGlassPillY",
+    )
+    val dragProgress by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 380f),
+        label = "drawerGlassDragProgress",
+    )
+    val velocityStretch by animateFloatAsState(
+        targetValue = if (isDragging) dragVelocityTarget else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "drawerGlassStretch",
+    )
+    val haptic = LocalHapticFeedback.current
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+    val currentOnPick by rememberUpdatedState(onPick)
+
+    val activeIndex = if (isDragging) {
+        (dragOffsetPx / itemHeightPx).roundToInt().coerceIn(0, sections.lastIndex)
+    } else {
+        selectedIndex
+    }
+    var lastHapticIndex by remember { mutableIntStateOf(selectedIndex) }
+
+    // 胶囊本体颜色保持静息与拖动一致（纯净中性磨砂灰，不使用 Android shadow 避免半透明内部透出灰块）
+    val pillColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.065f)
+    val pillFillBrush = Brush.verticalGradient(
+        colors = listOf(pillColor, pillColor),
+    )
+    val pillBorderBrush = Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(
+                Color.White.copy(alpha = 0.08f + 0.16f * dragProgress),
+                Color.White.copy(alpha = 0.02f + 0.06f * dragProgress),
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.35f + 0.50f * dragProgress),
+                Color.Black.copy(alpha = 0.04f + 0.06f * dragProgress),
+            )
+        },
     )
 
     ModalDrawerSheet(
@@ -826,130 +845,216 @@ private fun SectionDrawer(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            // 顶部标题区
-            Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 18.dp)) {
-                Text(
-                    "拾卷",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "看小说，也看漫画",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            // 1. 伪液态玻璃悬浮主导航胶囊（支持点击与上下滑动切换）
-            Box(
+            Column(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .shadow(
-                        elevation = if (isDark) 16.dp else 12.dp,
-                        shape = outerShape,
-                        ambientColor = primary.copy(alpha = 0.14f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
-                    )
-                    .clip(outerShape)
-                    .background(glassContainerColor)
-                    .background(glassGlossBrush)
-                    .border(width = 1.dp, brush = glassBorderBrush, shape = outerShape)
-                    .padding(6.dp),
+                    .verticalScroll(rememberScrollState()),
             ) {
+                // 顶部标题区
+                Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 18.dp)) {
+                    Text(
+                        "拾卷",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "看小说，也看漫画",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                // 1. 伪液态玻璃悬浮主导航胶囊（支持点击与上下滑动切换）
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(sections, selectedIndex) {
-                            detectVerticalDragGestures(
-                                onDragStart = { offset ->
-                                    dragAccumY = offset.y
-                                    draggingIndex = (offset.y / itemHeightPx).toInt().coerceIn(0, sections.lastIndex)
-                                },
-                                onVerticalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragAccumY += dragAmount
-                                    draggingIndex = (dragAccumY / itemHeightPx).toInt().coerceIn(0, sections.lastIndex)
-                                },
-                                onDragEnd = {
-                                    val target = draggingIndex
-                                    draggingIndex = null
-                                    if (target != null && target in sections.indices) {
-                                        onPick(sections[target])
-                                    }
-                                },
-                                onDragCancel = {
-                                    draggingIndex = null
-                                },
-                            )
-                        },
+                        .shadow(
+                            elevation = if (isDark) 16.dp else 12.dp,
+                            shape = outerShape,
+                            ambientColor = primary.copy(alpha = 0.14f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
+                        )
+                        .clip(outerShape)
+                        .background(glassContainerColor)
+                        .background(glassGlossBrush)
+                        .border(width = 1.dp, brush = glassBorderBrush, shape = outerShape)
+                        .padding(6.dp),
                 ) {
-                    // 上下滑动的伪液态玻璃选中滑块
                     Box(
                         modifier = Modifier
-                            .offset(y = indicatorOffset)
                             .fillMaxWidth()
-                            .height(itemHeight)
-                            .shadow(
-                                elevation = if (isDark) 6.dp else 4.dp,
-                                shape = pillShape,
-                                ambientColor = primary.copy(alpha = 0.22f),
-                                spotColor = primary.copy(alpha = 0.18f),
-                            )
-                            .clip(pillShape)
-                            .background(pillColorBrush)
-                            .border(width = 1.dp, brush = pillBorderBrush, shape = pillShape),
-                    )
+                            .pointerInput(sections.size, itemHeightPx) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { offset ->
+                                        isDragging = true
+                                        dragVelocityTarget = 0f
+                                        val cur = pillOffsetPx
+                                        dragOffsetPx = cur
+                                        lastHapticIndex = (cur / itemHeightPx).roundToInt().coerceIn(0, sections.lastIndex)
+                                        if (offset.y < cur || offset.y > cur + itemHeightPx) {
+                                            val jumped = (offset.y - itemHeightPx / 2f).coerceIn(0f, maxOffsetPx)
+                                            dragOffsetPx = jumped
+                                            val newIdx = (jumped / itemHeightPx).roundToInt().coerceIn(0, sections.lastIndex)
+                                            if (newIdx != lastHapticIndex) {
+                                                lastHapticIndex = newIdx
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val next = (dragOffsetPx + dragAmount).coerceIn(0f, maxOffsetPx)
+                                        dragOffsetPx = next
+                                        dragVelocityTarget = (kotlin.math.abs(dragAmount) / 36f).coerceIn(0f, 1f)
+                                        val newIdx = (next / itemHeightPx).roundToInt().coerceIn(0, sections.lastIndex)
+                                        if (newIdx != lastHapticIndex) {
+                                            lastHapticIndex = newIdx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val target = (dragOffsetPx / itemHeightPx).roundToInt().coerceIn(0, sections.lastIndex)
+                                        dragVelocityTarget = 0f
+                                        isDragging = false
+                                        if (target != currentSelectedIndex) {
+                                            currentOnPick(sections[target])
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragVelocityTarget = 0f
+                                        isDragging = false
+                                    },
+                                )
+                            },
+                    ) {
+                        // 上下滑动的 FlClash 伪液态玻璃滑块：像素级遮罩裁切（仅玻璃滑块覆盖到的文字/图标变主色）
+                        val baseScale = 1f + 0.055f * dragProgress
+                        val stretchY = baseScale + 0.045f * velocityStretch
+                        val squeezeX = baseScale - 0.020f * velocityStretch
+                        val pillRadiusPx = with(density) { 22.dp.toPx() }
+                        val buildPillClipPath: (Float) -> Path = { totalWidth ->
+                            val w = totalWidth * squeezeX
+                            val h = itemHeightPx * stretchY
+                            val cx = totalWidth / 2f
+                            val cy = pillOffsetPx + itemHeightPx / 2f
+                            Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        left = cx - w / 2f,
+                                        top = cy - h / 2f,
+                                        right = cx + w / 2f,
+                                        bottom = cy + h / 2f,
+                                        cornerRadius = CornerRadius(pillRadiusPx, pillRadiusPx),
+                                    ),
+                                )
+                            }
+                        }
 
-                    Column(Modifier.fillMaxWidth()) {
-                        sections.forEachIndexed { idx, s ->
-                            val isActive = idx == activeIndex
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(itemHeight)
-                                    .clip(pillShape)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) { onPick(s) }
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = s.icon,
-                                    contentDescription = s.label,
-                                    tint = if (isActive) primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(23.dp),
-                                )
-                                Spacer(Modifier.width(14.dp))
-                                Text(
-                                    text = s.label,
-                                    fontSize = 18.sp,
-                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isActive) primary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (isActive) {
+                        // 1) 底层：玻璃胶囊底板（去掉 Modifier.shadow，避免半透明胶囊内部透出灰色投影块）
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(0, pillOffsetPx.roundToInt()) }
+                                .graphicsLayer {
+                                    scaleX = squeezeX
+                                    scaleY = stretchY
+                                }
+                                .fillMaxWidth()
+                                .height(itemHeight)
+                                .clip(pillShape)
+                                .background(pillFillBrush)
+                                .border(
+                                    width = (0.8f + 0.4f * dragProgress).dp,
+                                    brush = pillBorderBrush,
+                                    shape = pillShape,
+                                ),
+                        )
+
+                        // 2) 中层：未选中态图标与文字（用 ClipOp.Difference 镂空玻璃滑块区域，避免叠字重影）
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawWithContent {
+                                    clipPath(buildPillClipPath(size.width), clipOp = ClipOp.Difference) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                },
+                        ) {
+                            sections.forEach { s ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(itemHeight)
+                                        .clip(pillShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { onPick(s) }
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = s.icon,
+                                        contentDescription = s.label,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(23.dp),
+                                    )
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        text = s.label,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+
+                        // 3) 顶层：选中主色图标与文字（用 ClipOp.Intersect 严格裁切在玻璃滑块内，实现“玻璃扫过逐像素变色”）
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawWithContent {
+                                    clipPath(buildPillClipPath(size.width), clipOp = ClipOp.Intersect) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                },
+                        ) {
+                            sections.forEach { s ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(itemHeight)
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = s.icon,
+                                        contentDescription = null,
+                                        tint = activeAccent,
+                                        modifier = Modifier.size(23.dp),
+                                    )
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        text = s.label,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = activeAccent,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                     if (isMiuix) {
                                         Icon(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = "已选择",
-                                            tint = primary,
+                                            tint = activeAccent,
                                             modifier = Modifier.size(19.dp),
-                                        )
-                                    } else {
-                                        Box(
-                                            Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(primary),
                                         )
                                     }
                                 }
@@ -959,10 +1064,9 @@ private fun SectionDrawer(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            Spacer(Modifier.weight(1f, fill = false))
+            Spacer(Modifier.height(14.dp))
 
-            // 2. 底部工具栏伪液态玻璃悬浮胶囊（下载 / 设置）
+            // 2. 底部工具栏伪液态玻璃悬浮胶囊（下载 / 设置），固定在侧边栏最底部
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
