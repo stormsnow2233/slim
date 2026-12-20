@@ -12,22 +12,31 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
@@ -36,11 +45,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.storm.shijuan.data.*
 import com.storm.shijuan.ui.*
@@ -324,18 +336,22 @@ fun ShijuanApp(store: Store) {
                         } else if (isPrismStyle) {
                             val initialDepth = routeDepth(initialState)
                             val targetDepth = routeDepth(targetState)
-                            val direction = when {
-                                targetDepth > initialDepth -> 1f
-                                targetDepth < initialDepth -> -1f
-                                else -> 0f
+                            when {
+                                targetDepth > initialDepth -> {
+                                    (slideInHorizontally(PrismMotion.PageOffsetSpring) { it }) togetherWith
+                                        (slideOutHorizontally(PrismMotion.PageOffsetSpring) { -it / 4 } +
+                                            fadeOut(tween(220, easing = PrismMotion.StandardEasing)))
+                                }
+                                targetDepth < initialDepth -> {
+                                    (slideInHorizontally(PrismMotion.PageOffsetSpring) { -it / 4 } +
+                                        fadeIn(tween(220, easing = PrismMotion.StandardEasing))) togetherWith
+                                        (slideOutHorizontally(PrismMotion.PageOffsetSpring) { it })
+                                }
+                                else -> {
+                                    fadeIn(tween(200, easing = PrismMotion.EmphasizedEasing)) togetherWith
+                                        fadeOut(tween(140, easing = PrismMotion.StandardEasing))
+                                }
                             }
-                            val enter = fadeIn(tween(220, delayMillis = 60, easing = PrismMotion.EmphasizedEasing)) +
-                                slideInHorizontally(tween(300, easing = PrismMotion.EmphasizedEasing)) { fullWidth -> (fullWidth * direction / 12f).toInt() } +
-                                scaleIn(initialScale = 0.98f, animationSpec = tween(300, easing = PrismMotion.EmphasizedEasing))
-                            val exit = fadeOut(tween(120, easing = PrismMotion.EmphasizedEasing)) +
-                                slideOutHorizontally(tween(300, easing = PrismMotion.EmphasizedEasing)) { fullWidth -> -(fullWidth * direction / 12f).toInt() } +
-                                scaleOut(targetScale = 0.98f, animationSpec = tween(300, easing = PrismMotion.EmphasizedEasing))
-                            enter togetherWith exit
                         } else {
                             val initialDepth = routeDepth(initialState)
                             val targetDepth = routeDepth(targetState)
@@ -366,13 +382,11 @@ fun ShijuanApp(store: Store) {
                                 if (isEinkMode) {
                                     EnterTransition.None togetherWith ExitTransition.None
                                 } else if (isPrismStyle) {
-                                    val direction = if (targetState.ordinal > initialState.ordinal) 1f else -1f
-                                    (fadeIn(tween(200, delayMillis = 60, easing = PrismMotion.EmphasizedEasing)) +
-                                        slideInHorizontally(tween(300, easing = PrismMotion.EmphasizedEasing)) { fullWidth -> (fullWidth * direction / 10f).toInt() } +
-                                        scaleIn(initialScale = 0.98f, animationSpec = tween(300, easing = PrismMotion.EmphasizedEasing))) togetherWith
-                                        (fadeOut(tween(110, easing = PrismMotion.EmphasizedEasing)) +
-                                            slideOutHorizontally(tween(300, easing = PrismMotion.EmphasizedEasing)) { fullWidth -> -(fullWidth * direction / 12f).toInt() } +
-                                            scaleOut(targetScale = 0.98f, animationSpec = tween(300, easing = PrismMotion.EmphasizedEasing)))
+                                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                    (slideInVertically(PrismMotion.SectionOffsetSpring) { (it * 0.035f * dir).toInt() } +
+                                        fadeIn(tween(200, easing = PrismMotion.EmphasizedEasing))) togetherWith
+                                        (slideOutVertically(PrismMotion.SectionOffsetSpring) { -(it * 0.02f * dir).toInt() } +
+                                            fadeOut(tween(130, easing = PrismMotion.StandardEasing)))
                                 } else {
                                     val dur = if (isMiuixStyle) 210 else 260
                                     val ease = if (isMiuixStyle) miuixEasing else FastOutSlowInEasing
@@ -634,158 +648,392 @@ private fun SectionDrawer(
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
     val isMd2 = LocalMd2Mode.current
+    val isEink = LocalEinkMode.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val sections = if (showJm) Section.entries else Section.entries.filter { it != Section.JM }
-    ModalDrawerSheet(
-        drawerShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp),
-        modifier = Modifier.width(312.dp),
-    ) {
-        if (isMd2) {
+    val sections = remember(showJm) {
+        if (showJm) Section.entries else Section.entries.filter { it != Section.JM }
+    }
+
+    if (isMd2 || isEink) {
+        ModalDrawerSheet(
+            drawerShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp),
+            modifier = Modifier.width(312.dp),
+        ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (isDark) Color(0xFF212121) else MaterialTheme.colorScheme.primary)
-                    .statusBarsPadding()
-                    .padding(start = 24.dp, end = 20.dp, top = 24.dp, bottom = 20.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
             ) {
-                Text(
-                    "拾卷",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "看小说，也看漫画",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.85f),
-                )
+                if (isMd2) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (isDark) Color(0xFF212121) else MaterialTheme.colorScheme.primary)
+                            .statusBarsPadding()
+                            .padding(start = 24.dp, end = 20.dp, top = 24.dp, bottom = 20.dp)
+                    ) {
+                        Text(
+                            "拾卷",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "看小说，也看漫画",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                } else {
+                    Spacer(Modifier.statusBarsPadding())
+                    Spacer(Modifier.height(16.dp))
+                    Column(Modifier.padding(start = 28.dp, end = 20.dp)) {
+                        Text("拾卷", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text("看小说，也看漫画", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(20.dp))
+                }
+
+                sections.forEach { s ->
+                    val on = s == current
+                    val itemShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
+                    val itemBg = if (!on) Color.Transparent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
+                            .fillMaxWidth()
+                            .clip(itemShape)
+                            .background(itemBg)
+                            .clickable { onPick(s) }
+                            .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = s.icon,
+                            contentDescription = s.label,
+                            tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(Modifier.width(16.dp))
+                        Text(
+                            text = s.label,
+                            fontSize = 20.sp,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
+                        .fillMaxWidth()
+                        .clip(if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
+                        .clickable { onOpenCache() }
+                        .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, "下载", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("下载", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                }
+
+                Spacer(Modifier.weight(1f, fill = false))
+                HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
+                        .fillMaxWidth()
+                        .clip(if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
+                        .clickable { onOpenSettings() }
+                        .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Settings, "设置", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("设置", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.navigationBarsPadding())
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
+        }
+        return
+    }
+
+    // ── Prism / MiuiX：FlClash 关闭液态玻璃时的「伪液态玻璃」悬浮胶囊侧栏（支持上下滑动） ──
+    val primary = MaterialTheme.colorScheme.primary
+    val drawerBg = if (isDark) Color(0xFF10131A) else MaterialTheme.colorScheme.surfaceContainerLow
+    val glassContainerColor = if (isDark) Color(0xFF1C202B).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.84f)
+    val glassBorderBrush = Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))
         } else {
-            Spacer(Modifier.statusBarsPadding())
-            Spacer(Modifier.height(16.dp))
-            Column(Modifier.padding(start = 28.dp, end = 20.dp)) {
+            listOf(Color.White.copy(alpha = 0.96f), primary.copy(alpha = 0.12f))
+        },
+    )
+    val glassGlossBrush = Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)
+        } else {
+            listOf(Color.White.copy(alpha = 0.55f), Color.Transparent)
+        },
+    )
+    val pillColorBrush = Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(primary.copy(alpha = 0.28f), primary.copy(alpha = 0.14f))
+        } else {
+            listOf(primary.copy(alpha = 0.17f), primary.copy(alpha = 0.08f))
+        },
+    )
+    val pillBorderBrush = Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(Color.White.copy(alpha = 0.26f), primary.copy(alpha = 0.22f))
+        } else {
+            listOf(Color.White.copy(alpha = 0.95f), primary.copy(alpha = 0.24f))
+        },
+    )
+
+    val outerShape = prismShape(26.dp)
+    val pillShape = prismShape(20.dp)
+    val itemHeight = 60.dp
+    val density = LocalDensity.current
+    val itemHeightPx = with(density) { itemHeight.toPx() }
+    val selectedIndex = sections.indexOf(current).coerceAtLeast(0)
+    var draggingIndex by remember { mutableStateOf<Int?>(null) }
+    var dragAccumY by remember { mutableFloatStateOf(0f) }
+    val activeIndex = draggingIndex ?: selectedIndex
+
+    val indicatorOffset by animateDpAsState(
+        targetValue = itemHeight * activeIndex,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+        label = "drawerGlassPillY",
+    )
+
+    ModalDrawerSheet(
+        drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+        drawerContainerColor = drawerBg,
+        modifier = Modifier.width(312.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            // 顶部标题区
+            Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 18.dp)) {
                 Text(
                     "拾卷",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     "看小说，也看漫画",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(20.dp))
-        }
 
-        sections.forEach { s ->
-            val on = s == current
-            val itemShape = if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
-            val itemBg = when {
-                !on -> Color.Transparent
-                isMd2 -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-            }
-            Row(
+            // 1. 伪液态玻璃悬浮主导航胶囊（支持点击与上下滑动切换）
+            Box(
                 modifier = Modifier
-                    .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
                     .fillMaxWidth()
-                    .clip(itemShape)
-                    .background(itemBg)
-                    .clickable { onPick(s) }
-                    .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .shadow(
+                        elevation = if (isDark) 16.dp else 12.dp,
+                        shape = outerShape,
+                        ambientColor = primary.copy(alpha = 0.14f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
+                    )
+                    .clip(outerShape)
+                    .background(glassContainerColor)
+                    .background(glassGlossBrush)
+                    .border(width = 1.dp, brush = glassBorderBrush, shape = outerShape)
+                    .padding(6.dp),
             ) {
-                Icon(
-                    imageVector = s.icon,
-                    contentDescription = s.label,
-                    tint = if (on) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(Modifier.width(16.dp))
-                Text(
-                    text = s.label,
-                    fontSize = 20.sp,
-                    fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                if (on && !isMd2) {
-                    if (isMiuix) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "已选择",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(sections, selectedIndex) {
+                            detectVerticalDragGestures(
+                                onDragStart = { offset ->
+                                    dragAccumY = offset.y
+                                    draggingIndex = (offset.y / itemHeightPx).toInt().coerceIn(0, sections.lastIndex)
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragAccumY += dragAmount
+                                    draggingIndex = (dragAccumY / itemHeightPx).toInt().coerceIn(0, sections.lastIndex)
+                                },
+                                onDragEnd = {
+                                    val target = draggingIndex
+                                    draggingIndex = null
+                                    if (target != null && target in sections.indices) {
+                                        onPick(sections[target])
+                                    }
+                                },
+                                onDragCancel = {
+                                    draggingIndex = null
+                                },
+                            )
+                        },
+                ) {
+                    // 上下滑动的伪液态玻璃选中滑块
+                    Box(
+                        modifier = Modifier
+                            .offset(y = indicatorOffset)
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .shadow(
+                                elevation = if (isDark) 6.dp else 4.dp,
+                                shape = pillShape,
+                                ambientColor = primary.copy(alpha = 0.22f),
+                                spotColor = primary.copy(alpha = 0.18f),
+                            )
+                            .clip(pillShape)
+                            .background(pillColorBrush)
+                            .border(width = 1.dp, brush = pillBorderBrush, shape = pillShape),
+                    )
+
+                    Column(Modifier.fillMaxWidth()) {
+                        sections.forEachIndexed { idx, s ->
+                            val isActive = idx == activeIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(itemHeight)
+                                    .clip(pillShape)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { onPick(s) }
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = s.icon,
+                                    contentDescription = s.label,
+                                    tint = if (isActive) primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(23.dp),
+                                )
+                                Spacer(Modifier.width(14.dp))
+                                Text(
+                                    text = s.label,
+                                    fontSize = 18.sp,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isActive) primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isActive) {
+                                    if (isMiuix) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "已选择",
+                                            tint = primary,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(primary),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
+
+            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.weight(1f, fill = false))
+
+            // 2. 底部工具栏伪液态玻璃悬浮胶囊（下载 / 设置）
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = if (isDark) 14.dp else 10.dp,
+                        shape = outerShape,
+                        ambientColor = primary.copy(alpha = 0.10f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.12f),
+                    )
+                    .clip(outerShape)
+                    .background(glassContainerColor)
+                    .background(glassGlossBrush)
+                    .border(width = 1.dp, brush = glassBorderBrush, shape = outerShape)
+                    .padding(6.dp),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .clip(pillShape)
+                            .clickable { onOpenCache() }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = "下载",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            text = "下载",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .clip(pillShape)
+                            .clickable { onOpenSettings() }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "设置",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            text = "设置",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
         }
-
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
-        Spacer(Modifier.height(10.dp))
-
-        // 下载入口
-        Row(
-            modifier = Modifier
-                .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
-                .fillMaxWidth()
-                .clip(if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
-                .clickable { onOpenCache() }
-                .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.FolderOpen,
-                contentDescription = "下载",
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                modifier = Modifier.size(24.dp),
-            )
-            Spacer(Modifier.width(16.dp))
-            Text(
-                text = "下载",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        Spacer(Modifier.weight(1f))
-        HorizontalDivider(Modifier.padding(horizontal = if (isMd2) 0.dp else 24.dp))
-        Spacer(Modifier.height(8.dp))
-
-        // 设置入口
-        Row(
-            modifier = Modifier
-                .padding(horizontal = if (isMd2) 0.dp else 14.dp, vertical = if (isMd2) 0.dp else 4.dp)
-                .fillMaxWidth()
-                .clip(if (isMd2) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
-                .clickable { onOpenSettings() }
-                .padding(horizontal = if (isMd2) 24.dp else 16.dp, vertical = 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = "设置",
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                modifier = Modifier.size(24.dp),
-            )
-            Spacer(Modifier.width(16.dp))
-            Text(
-                text = "设置",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Spacer(Modifier.navigationBarsPadding())
-        Spacer(Modifier.height(8.dp))
     }
 }

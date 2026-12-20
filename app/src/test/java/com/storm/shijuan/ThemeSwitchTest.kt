@@ -16,16 +16,16 @@ class ThemeSwitchTest {
 
     @Test
     fun testAppThemeStyleEnumAndFallback() {
-        assertEquals(0, AppThemeStyle.Classic.id)
+        assertEquals(0, AppThemeStyle.Prism.id)
         assertEquals(1, AppThemeStyle.MiuiX.id)
 
-        assertEquals("经典书卷", AppThemeStyle.Classic.title)
+        assertEquals("Prism", AppThemeStyle.Prism.title)
         assertEquals("MiuiX 极简", AppThemeStyle.MiuiX.title)
 
-        assertEquals(AppThemeStyle.Classic, AppThemeStyle.fromId(0))
+        assertEquals(AppThemeStyle.Prism, AppThemeStyle.fromId(0))
         assertEquals(AppThemeStyle.MiuiX, AppThemeStyle.fromId(1))
-        assertEquals(AppThemeStyle.Classic, AppThemeStyle.fromId(-1))
-        assertEquals(AppThemeStyle.Classic, AppThemeStyle.fromId(99))
+        assertEquals(AppThemeStyle.Prism, AppThemeStyle.fromId(-1))
+        assertEquals(AppThemeStyle.Prism, AppThemeStyle.fromId(99))
     }
 
     @Test
