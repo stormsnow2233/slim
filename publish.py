@@ -204,30 +204,36 @@ def main():
         sys.exit(1)
     print(f"[凭据] 成功获取 GitHub 授权令牌 (长度: {len(token)})")
 
-    # 3. 提交代码并打标签
-    print(f"[Git] 提交并推送至远程分支与标签 {tag_name}...")
-    subprocess.run(["git", "add", "-A"], cwd=PROJECT_DIR, check=True)
-    subprocess.run(["git", "commit", "-m", f"chore(release): release {tag_name} (Build {version_code})"], cwd=PROJECT_DIR)
-    subprocess.run(["git", "tag", "-f", tag_name], cwd=PROJECT_DIR, check=True)
-    subprocess.run(["git", "push", "origin", "master"], cwd=PROJECT_DIR, check=True)
-    subprocess.run(["git", "push", "origin", tag_name, "-f"], cwd=PROJECT_DIR, check=True)
+    # 3. 提交代码并打标签（可通过 --skip-git 跳过）
+    if "--skip-git" not in sys.argv:
+        print(f"[Git] 提交并推送至远程分支与标签 {tag_name}...")
+        subprocess.run(["git", "add", "-A"], cwd=PROJECT_DIR, check=True)
+        subprocess.run(["git", "commit", "-m", f"chore(release): release {tag_name} (Build {version_code})"], cwd=PROJECT_DIR)
+        subprocess.run(["git", "tag", "-f", tag_name], cwd=PROJECT_DIR, check=True)
+        subprocess.run(["git", "push", "origin", "master"], cwd=PROJECT_DIR, check=True)
+        subprocess.run(["git", "push", "origin", tag_name, "-f"], cwd=PROJECT_DIR, check=True)
+    else:
+        print(f"[Git] 已跳过推送，直接为远程标签 {tag_name} 创建 Release 并上传 APK...")
 
     # 4. 创建或更新 GitHub Release
     opener = get_network_opener()
-    release_name = f"{tag_name} (Build {version_code}) - 长按选句划线与书摘卡片 · 漠北引擎热加载提速 3 倍"
+    release_name = f"{tag_name} (Build {version_code}) - 桌面阅读统计小组件 · 应用内阅读报告 · Prism 液态玻璃动效"
     release_body = f"""### 拾卷 {tag_name} (Build {version_code}) 更新日志
 
-#### 1. 阅读器长按选句、划线与书摘卡片分享
-- **全模式长按精准选句**：上下滚动、左右分页、日漫、仿真翻页均支持长按正文唤出悬浮操作菜单，一键「复制」「分享」「划线 / 取消划线」，并支持单手前后扩选与选整段。
-- **持久化正文划线**：划线记录按书按章自动保存，正文呈现暖色底纹与下划线，切换字号或阅读模式依然精准匹配。
-- **高清书摘卡片工坊**：点击「分享」直达书摘卡片，内置 6 套配色主题 + 自定义相册配图、4 种字体风格、3 档字号、对齐/出处/「拾卷」印章开关，一键保存 1080p 高清 PNG 到相册或系统分享。
+#### 1. 两款全新 4×2 桌面阅读统计小组件
+- **拾卷 · 月度阅读卡**：左侧大字号呈现当月阅读时长、小说字数、漫画页数与已读天数，右侧搭配当月打卡日历（读过的日期亮起圆点，当天标「今」）。
+- **拾卷 · 阅读热力图**：顶部汇总近 13 周累计时长、字数、漫画页数与连续打卡天数，主体为 13×7 五档亮度阅读贡献热力图。
+- 两款小组件均自动跟随系统深色/浅色模式，支持桌面拉伸缩放，零额外依赖体积膨胀。
 
-#### 2. 漠北离线语音引擎升级
-- **热加载大幅提速（最高 3 倍）**：新增 ONNX 优化计算图本地缓存（`.mobei_cache/*.opt.onnx`）与词典/模型双线程并行加载，显著缩短听书启动耗时。
-- **语气风格与试听**：本地语音模型页新增「沉稳 / 自然 / 表现力」三种语气预设，并支持选定音色后直接一键试听。
+#### 2. 应用内「阅读统计」中心与报告长图
+- 侧边栏「设置」上方新增**「统计」**分区，支持 **周报 / 月报 / 年报 / 总览** 自由切换与历史周期翻页。
+- 内置可点选查看明细的**阅读趋势柱状图**、**24 小时阅读高峰期与专属画像**、近 13 周热力图、本周期小说/漫画**书单排行**以及趣味换算彩蛋。
+- 支持一键生成并**保存/分享 1080p 精装阅读报告长图**；小说翻页/滚动字数、漫画去重页数与后台听书时长均自动精准统计。
 
-#### 3. 界面架构精简
-- 彻底清理已废弃的 MD2 主题代码，全量统一 Prism 弹窗与悬浮抽屉样式，并修复图标弃用告警。
+#### 3. Prism 主题液态玻璃交互与全套动效升级
+- **全应用分段滑块可横向拖动**：设置页翻页方式、下载页「漫画 / 小说」顶栏、统计周期条等分段胶囊全面支持按住横向拖动，附带速度拉伸形变、像素级文字反色遮罩与跨格清脆震动。
+- **FlClash 风格过渡与微交互**：新增 Shared-Axis / FadeThrough 页面切换视差、侧边栏深度缩放与逐项交错入场、书架滚动顶栏变化与自动收折悬浮按钮、按压弹簧缩放反馈。
+- 精简书摘卡片界面，移除冗余的本章句子选择器，保留更顺手的长按选句与自定义文案编辑体验。
 
 #### 4. 安装包资产与安全校验
 - **官方标准安装包**：`{target_apk_name}`
