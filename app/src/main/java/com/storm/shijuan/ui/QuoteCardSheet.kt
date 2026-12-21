@@ -498,22 +498,11 @@ fun QuoteCardSheet(
     val scope = rememberCoroutineScope()
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
 
-    val candidates = remember(chapterContent) { QuoteCardRenderer.extractCandidateQuotes(chapterContent) }
-    val trimmedInitial = remember(initialQuote) { initialQuote?.trim().orEmpty() }
-    var selectedIndices by remember(candidates, trimmedInitial) {
-        val initSet = if (trimmedInitial.isNotBlank()) {
-            val matched = candidates.indexOfFirst { it == trimmedInitial }
-            if (matched >= 0) setOf(matched) else emptySet()
-        } else if (candidates.isNotEmpty()) {
-            setOf(0)
-        } else {
-            emptySet()
-        }
-        mutableStateOf<Set<Int>>(initSet)
+    val fallbackQuote = remember(chapterContent, initialQuote) {
+        initialQuote?.trim()?.ifBlank { null }
+            ?: QuoteCardRenderer.extractCandidateQuotes(chapterContent, maxItems = 1).firstOrNull().orEmpty()
     }
-    var quoteText by remember(candidates, trimmedInitial) {
-        mutableStateOf(trimmedInitial.ifBlank { candidates.firstOrNull().orEmpty() })
-    }
+    var quoteText by remember(fallbackQuote) { mutableStateOf(fallbackQuote) }
     var selectedTheme by remember { mutableStateOf(QuoteCardThemes.first()) }
     var fontStyle by remember { mutableStateOf(QuoteFontStyle.SERIF) }
     var fontSize by remember { mutableStateOf(QuoteFontSize.MEDIUM) }
@@ -632,50 +621,7 @@ fun QuoteCardSheet(
                     }
                 }
 
-                // 2. 本章快速点选句子（支持多选拼接）
-                if (candidates.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "点选本章句子（可多选拼接）",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(candidates) { idx, sentence ->
-                                val selected = idx in selectedIndices
-                                Surface(
-                                    onClick = {
-                                        val next = if (selected) {
-                                            selectedIndices - idx
-                                        } else {
-                                            (selectedIndices + idx).toSortedSet()
-                                        }
-                                        selectedIndices = next
-                                        if (next.isNotEmpty()) {
-                                            quoteText = next.mapNotNull { candidates.getOrNull(it) }.joinToString("\n")
-                                        }
-                                    },
-                                    shape = if (isPrism) prismShape(12.dp) else RoundedCornerShape(10.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    border = if (selected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else null,
-                                ) {
-                                    Text(
-                                        text = sentence.take(18) + if (sentence.length > 18) "…" else "",
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. 自由编辑文案
+                // 2. 自由编辑文案
                 OutlinedTextField(
                     value = quoteText,
                     onValueChange = { quoteText = it },
