@@ -302,54 +302,71 @@ fun CacheScreen(
                 cacheMenuBlock()
             }
 
-            // 圆角分段切换（点击或左右滑动页面均可联动切换）：漫画 | 小说
-            val segmentOuterShape = RoundedCornerShape(if (isMiuix) 18.dp else 24.dp)
-            val segmentInnerShape = RoundedCornerShape(if (isMiuix) 14.dp else 20.dp)
-            Surface(
-                shape = segmentOuterShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-            ) {
-                BoxWithConstraints(
-                    Modifier
+            // 圆角分段切换（点击或左右滑动页面/胶囊均可联动切换）：漫画 | 小说
+            val isPrismCache = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+            if (isPrismCache) {
+                PrismLiquidSegmentedBar(
+                    items = listOf(0 to "漫画 (${comics.size})", 1 to "小说 (${novels.size})"),
+                    selectedItem = tab,
+                    onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                    modifier = Modifier
                         .fillMaxWidth()
-                        .padding(4.dp),
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    height = 36.dp,
+                    outerCorner = 22.dp,
+                    pillCorner = 18.dp,
+                    fontSize = 13.sp,
+                    useLiquidGlassPill = true,
+                )
+            } else {
+                val segmentOuterShape = RoundedCornerShape(if (isMiuix) 18.dp else 24.dp)
+                val segmentInnerShape = RoundedCornerShape(if (isMiuix) 14.dp else 20.dp)
+                Surface(
+                    shape = segmentOuterShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
                 ) {
-                    val halfW = maxWidth / 2f
-                    // 跟随手指滑动的指示底块
-                    Surface(
-                        shape = segmentInnerShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = if (!isMiuix) 2.dp else 0.dp,
-                        shadowElevation = if (isMiuix) 1.dp else 0.dp,
-                        modifier = Modifier
-                            .offset(x = halfW * pageFraction)
-                            .width(halfW)
-                            .height(34.dp),
-                    ) {}
+                    BoxWithConstraints(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                    ) {
+                        val halfW = maxWidth / 2f
+                        // 跟随手指滑动的指示底块
+                        Surface(
+                            shape = segmentInnerShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = if (!isMiuix) 2.dp else 0.dp,
+                            shadowElevation = if (isMiuix) 1.dp else 0.dp,
+                            modifier = Modifier
+                                .offset(x = halfW * pageFraction)
+                                .width(halfW)
+                                .height(34.dp),
+                        ) {}
 
-                    Row(Modifier.fillMaxWidth()) {
-                        listOf("漫画 (${comics.size})", "小说 (${novels.size})").forEachIndexed { idx, label ->
-                            val selected = tab == idx
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .clip(segmentInnerShape)
-                                    .combinedClickable(
-                                        onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                        Row(Modifier.fillMaxWidth()) {
+                            listOf("漫画 (${comics.size})", "小说 (${novels.size})").forEachIndexed { idx, label ->
+                                val selected = tab == idx
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .clip(segmentInnerShape)
+                                        .combinedClickable(
+                                            onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

@@ -744,6 +744,21 @@ fun <T> PageTurnModeGrid(
     modifier: Modifier = Modifier,
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    if (isPrism && items.size in 2..4) {
+        PrismLiquidSegmentedBar(
+            items = items,
+            selectedItem = selectedItem,
+            onSelect = onSelect,
+            modifier = modifier.fillMaxWidth(),
+            height = 38.dp,
+            outerCorner = 16.dp,
+            pillCorner = 12.dp,
+            fontSize = 12.sp,
+            useLiquidGlassPill = false,
+        )
+        return
+    }
     val outerShape = RoundedCornerShape(16.dp)
     val itemShape = RoundedCornerShape(12.dp)
     FlowRow(

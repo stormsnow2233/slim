@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -562,7 +564,9 @@ fun <T> MiuixSegmentedPicker(
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
     val isEink = LocalEinkMode.current
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !isEink
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val outerShape = if (isMiuix) RoundedCornerShape(22.dp) else CircleShape
     val itemShape = if (isMiuix) RoundedCornerShape(18.dp) else CircleShape
     val selectedIndex = remember(items, selectedItem) {
@@ -570,17 +574,59 @@ fun <T> MiuixSegmentedPicker(
     }
     val itemRects = remember(items.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val targetRect = itemRects[selectedIndex]
+
+    var isDragging by remember(items.size) { mutableStateOf(false) }
+    var dragLeftPx by remember(items.size) { mutableFloatStateOf(targetRect?.first ?: 0f) }
+    var dragWidthPx by remember(items.size) { mutableFloatStateOf(targetRect?.second ?: 0f) }
+    var dragVelocityTarget by remember(items.size) { mutableFloatStateOf(0f) }
+    var lastHapticIndex by remember(items.size) { mutableIntStateOf(selectedIndex) }
+
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+    val currentItems by rememberUpdatedState(items)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+
+    fun nearestIndexForCenter(centerX: Float): Int {
+        var bestIdx = currentSelectedIndex
+        var bestDist = Float.MAX_VALUE
+        for (i in currentItems.indices) {
+            val r = itemRects[i] ?: continue
+            val c = r.first + r.second / 2f
+            val d = kotlin.math.abs(centerX - c)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
     val pillLeft by animateFloatAsState(
-        targetValue = targetRect?.first ?: 0f,
-        animationSpec = if (isEink) androidx.compose.animation.core.snap()
-        else spring(dampingRatio = 0.76f, stiffness = 460f),
+        targetValue = if (isDragging && isPrism) dragLeftPx else (targetRect?.first ?: 0f),
+        animationSpec = when {
+            isEink -> androidx.compose.animation.core.snap()
+            isDragging && isPrism -> spring(dampingRatio = 0.88f, stiffness = 1600f)
+            else -> spring(dampingRatio = 0.72f, stiffness = 400f)
+        },
         label = "segmented-pill-x",
     )
     val pillWidth by animateFloatAsState(
-        targetValue = targetRect?.second ?: 0f,
-        animationSpec = if (isEink) androidx.compose.animation.core.snap()
-        else spring(dampingRatio = 0.76f, stiffness = 460f),
+        targetValue = if (isDragging && isPrism) dragWidthPx else (targetRect?.second ?: 0f),
+        animationSpec = when {
+            isEink -> androidx.compose.animation.core.snap()
+            isDragging && isPrism -> spring(dampingRatio = 0.85f, stiffness = 1200f)
+            else -> spring(dampingRatio = 0.74f, stiffness = 420f)
+        },
         label = "segmented-pill-w",
+    )
+    val dragProgress by animateFloatAsState(
+        targetValue = if (isDragging && isPrism) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 380f),
+        label = "segmented-pill-drag",
+    )
+    val velocityStretch by animateFloatAsState(
+        targetValue = if (isDragging && isPrism) dragVelocityTarget else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "segmented-pill-stretch",
     )
     val density = androidx.compose.ui.platform.LocalDensity.current
     val pillBg = if (isMiuix) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary
@@ -592,19 +638,75 @@ fun <T> MiuixSegmentedPicker(
                 if (isMiuix) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
                 else prismInsetColor()
             )
-            .padding(if (isMiuix) 3.dp else 4.dp),
+            .padding(if (isMiuix) 3.dp else 4.dp)
+            .then(
+                if (isPrism && items.size >= 2) {
+                    Modifier.pointerInput(items.size) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                val cur = itemRects[currentSelectedIndex] ?: return@detectHorizontalDragGestures
+                                isDragging = true
+                                dragVelocityTarget = 0f
+                                dragWidthPx = cur.second
+                                val minX = itemRects[0]?.first ?: 0f
+                                val lastR = itemRects[currentItems.lastIndex]
+                                val maxX = if (lastR != null) (lastR.first + lastR.second - dragWidthPx).coerceAtLeast(minX) else minX
+                                dragLeftPx = if (offset.x < cur.first || offset.x > cur.first + cur.second) {
+                                    (offset.x - dragWidthPx / 2f).coerceIn(minX, maxX)
+                                } else {
+                                    cur.first
+                                }
+                                lastHapticIndex = nearestIndexForCenter(dragLeftPx + dragWidthPx / 2f)
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val minX = itemRects[0]?.first ?: 0f
+                                val lastR = itemRects[currentItems.lastIndex]
+                                val maxX = if (lastR != null) (lastR.first + lastR.second - dragWidthPx).coerceAtLeast(minX) else minX
+                                dragLeftPx = (dragLeftPx + dragAmount).coerceIn(minX, maxX)
+                                dragVelocityTarget = (kotlin.math.abs(dragAmount) / 28f).coerceIn(0f, 1f)
+                                val near = nearestIndexForCenter(dragLeftPx + dragWidthPx / 2f)
+                                itemRects[near]?.let { dragWidthPx = it.second }
+                                if (near != lastHapticIndex) {
+                                    lastHapticIndex = near
+                                    HapticUtil.tick(ctx)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onDragEnd = {
+                                val targetIdx = nearestIndexForCenter(dragLeftPx + dragWidthPx / 2f)
+                                dragVelocityTarget = 0f
+                                isDragging = false
+                                if (targetIdx != currentSelectedIndex) {
+                                    currentOnSelect(currentItems[targetIdx].first)
+                                }
+                            },
+                            onDragCancel = {
+                                dragVelocityTarget = 0f
+                                isDragging = false
+                            },
+                        )
+                    }
+                } else Modifier
+            ),
     ) {
-        // 底层弹性滑动胶囊：从上一个选中项平滑滑向当前选中项
+        // 底层弹性滑动胶囊：支持点击滑移与手指左右拖动变形
         if (targetRect != null && pillWidth > 0f) {
+            val baseScale = 1f + 0.045f * dragProgress
+            val stretchX = baseScale + 0.038f * velocityStretch
+            val squeezeY = baseScale - 0.018f * velocityStretch
             Box(
-                modifier = Modifier
-                    .matchParentSize(),
+                modifier = Modifier.matchParentSize(),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .offset { IntOffset(pillLeft.roundToInt(), 0) }
                         .width(with(density) { pillWidth.toDp() })
+                        .graphicsLayer {
+                            scaleX = stretchX
+                            scaleY = squeezeY
+                        }
                         .then(
                             if (isMiuix) Modifier.shadow(1.5.dp, itemShape) else Modifier
                         )
@@ -614,9 +716,10 @@ fun <T> MiuixSegmentedPicker(
             }
         }
 
+        val activeVisualIdx = if (isDragging && isPrism) lastHapticIndex else selectedIndex
         Row(verticalAlignment = Alignment.CenterVertically) {
             items.forEachIndexed { idx, (key, label) ->
-                val isSelected = selectedItem == key
+                val isSelected = idx == activeVisualIdx
                 val textColor by animateColorAsState(
                     targetValue = when {
                         isSelected && isMiuix -> MaterialTheme.colorScheme.primary
@@ -624,7 +727,7 @@ fun <T> MiuixSegmentedPicker(
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     animationSpec = if (isEink) androidx.compose.animation.core.snap()
-                    else androidx.compose.animation.core.tween(180),
+                    else androidx.compose.animation.core.tween(160),
                     label = "segmented-text-color",
                 )
                 val fallbackBg = if (targetRect == null && isSelected) pillBg else Color.Transparent

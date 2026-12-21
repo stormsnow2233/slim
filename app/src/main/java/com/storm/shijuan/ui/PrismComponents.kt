@@ -20,6 +20,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.InteractionSource
@@ -45,19 +46,28 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
@@ -865,6 +875,273 @@ fun FlClashModalBottomSheet(
                                 content = content,
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * FlClash / Prism 同款横向伪液态玻璃滑动分段控件（复刻侧边栏手感）：
+ * - 支持直接点击任意选项，也支持按住胶囊左右丝滑拖动切换；
+ * - 拖动时胶囊具备速度拉伸形变（scaleX/scaleY）与高光描边；
+ * - 使用 ClipOp.Difference + ClipOp.Intersect 像素级裁切文字，胶囊扫过文字时逐像素平滑变色；
+ * - 滑过每个档位触发清脆线性马达震动反馈。
+ */
+@Composable
+fun <T> PrismLiquidSegmentedBar(
+    items: List<Pair<T, String>>,
+    selectedItem: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 36.dp,
+    outerCorner: Dp = 18.dp,
+    pillCorner: Dp = 14.dp,
+    fontSize: androidx.compose.ui.unit.TextUnit = 12.sp,
+    useLiquidGlassPill: Boolean = false,
+) {
+    if (items.isEmpty()) return
+    val isDark = prismIsDark()
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val ctx = LocalContext.current
+    val outerShape = RoundedCornerShape(outerCorner)
+    val pillShape = RoundedCornerShape(pillCorner)
+    val primary = MaterialTheme.colorScheme.primary
+    val activeAccent = if (useLiquidGlassPill) {
+        if (isDark) androidx.compose.ui.graphics.lerp(primary, Color.White, 0.16f)
+        else primary
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
+
+    val selectedIndex = remember(items, selectedItem) {
+        items.indexOfFirst { it.first == selectedItem }.coerceAtLeast(0)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(outerShape)
+            .background(
+                if (useLiquidGlassPill) {
+                    if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
+                } else {
+                    prismInsetColor()
+                }
+            )
+            .padding(4.dp),
+    ) {
+        val count = items.size
+        val itemWidthDp = maxWidth / count
+        val itemWidthPx = with(density) { itemWidthDp.toPx() }.coerceAtLeast(1f)
+        val maxOffsetPx = ((count - 1) * itemWidthPx).coerceAtLeast(0f)
+
+        var isDragging by remember(count) { mutableStateOf(false) }
+        var dragOffsetPx by remember(count) { mutableFloatStateOf(selectedIndex * itemWidthPx) }
+        var dragVelocityTarget by remember(count) { mutableFloatStateOf(0f) }
+        var lastHapticIndex by remember(count) { mutableIntStateOf(selectedIndex) }
+
+        val pillOffsetPx by animateFloatAsState(
+            targetValue = if (isDragging) dragOffsetPx else selectedIndex * itemWidthPx,
+            animationSpec = if (isDragging) {
+                spring(dampingRatio = 0.88f, stiffness = 1600f)
+            } else {
+                spring(dampingRatio = 0.72f, stiffness = 380f)
+            },
+            label = "prism-seg-x",
+        )
+        val dragProgress by animateFloatAsState(
+            targetValue = if (isDragging) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.65f, stiffness = 380f),
+            label = "prism-seg-drag",
+        )
+        val velocityStretch by animateFloatAsState(
+            targetValue = if (isDragging) dragVelocityTarget else 0f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+            label = "prism-seg-stretch",
+        )
+
+        val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+        val currentItems by rememberUpdatedState(items)
+        val currentOnSelect by rememberUpdatedState(onSelect)
+
+        val baseScale = 1f + 0.045f * dragProgress
+        val stretchX = baseScale + 0.040f * velocityStretch
+        val squeezeY = baseScale - 0.020f * velocityStretch
+        val pillCornerPx = with(density) { pillCorner.toPx() }
+        val heightPx = with(density) { height.toPx() }
+
+        val pillFillColor = if (useLiquidGlassPill) {
+            if (isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.92f)
+        } else {
+            primary
+        }
+        val pillBorderBrush = Brush.verticalGradient(
+            colors = if (isDark) {
+                listOf(
+                    Color.White.copy(alpha = 0.12f + 0.22f * dragProgress),
+                    Color.White.copy(alpha = 0.03f + 0.08f * dragProgress),
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.40f + 0.45f * dragProgress),
+                    Color.Black.copy(alpha = 0.04f + 0.06f * dragProgress),
+                )
+            },
+        )
+
+        val buildPillClipPath: () -> Path = {
+            val w = itemWidthPx * stretchX
+            val h = heightPx * squeezeY
+            val cx = pillOffsetPx + itemWidthPx / 2f
+            val cy = heightPx / 2f
+            Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = cx - w / 2f,
+                        top = cy - h / 2f,
+                        right = cx + w / 2f,
+                        bottom = cy + h / 2f,
+                        cornerRadius = CornerRadius(pillCornerPx, pillCornerPx),
+                    ),
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height)
+                .pointerInput(count, itemWidthPx) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            dragVelocityTarget = 0f
+                            val cur = pillOffsetPx
+                            dragOffsetPx = cur
+                            lastHapticIndex = kotlin.math.round(cur / itemWidthPx).toInt().coerceIn(0, count - 1)
+                            if (offset.x < cur || offset.x > cur + itemWidthPx) {
+                                val jumped = (offset.x - itemWidthPx / 2f).coerceIn(0f, maxOffsetPx)
+                                dragOffsetPx = jumped
+                                val newIdx = kotlin.math.round(jumped / itemWidthPx).toInt().coerceIn(0, count - 1)
+                                if (newIdx != lastHapticIndex) {
+                                    lastHapticIndex = newIdx
+                                    HapticUtil.tick(ctx)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val next = (dragOffsetPx + dragAmount).coerceIn(0f, maxOffsetPx)
+                            dragOffsetPx = next
+                            dragVelocityTarget = (kotlin.math.abs(dragAmount) / 30f).coerceIn(0f, 1f)
+                            val newIdx = kotlin.math.round(next / itemWidthPx).toInt().coerceIn(0, count - 1)
+                            if (newIdx != lastHapticIndex) {
+                                lastHapticIndex = newIdx
+                                HapticUtil.tick(ctx)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onDragEnd = {
+                            val target = kotlin.math.round(dragOffsetPx / itemWidthPx).toInt().coerceIn(0, count - 1)
+                            dragVelocityTarget = 0f
+                            isDragging = false
+                            if (target != currentSelectedIndex) {
+                                currentOnSelect(currentItems[target].first)
+                            }
+                        },
+                        onDragCancel = {
+                            dragVelocityTarget = 0f
+                            isDragging = false
+                        },
+                    )
+                },
+        ) {
+            // 1) 底层：可拖动变形的伪液态玻璃/主色滑块胶囊
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(kotlin.math.round(pillOffsetPx).toInt(), 0) }
+                    .graphicsLayer {
+                        scaleX = stretchX
+                        scaleY = squeezeY
+                    }
+                    .width(itemWidthDp)
+                    .fillMaxHeight()
+                    .clip(pillShape)
+                    .background(pillFillColor)
+                    .border(
+                        width = (0.7f + 0.45f * dragProgress).dp,
+                        brush = pillBorderBrush,
+                        shape = pillShape,
+                    ),
+            )
+
+            // 2) 中层：未选中态文字（用 ClipOp.Difference 镂空滑块区域）
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        clipPath(buildPillClipPath(), clipOp = ClipOp.Difference) {
+                            this@drawWithContent.drawContent()
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEachIndexed { idx, (key, label) ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(pillShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                if (idx != selectedIndex) HapticUtil.tick(ctx)
+                                onSelect(key)
+                            }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = fontSize,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // 3) 顶层：选中态高亮文字（用 ClipOp.Intersect 严格裁切在滑块内，滑过逐像素变色）
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        clipPath(buildPillClipPath(), clipOp = ClipOp.Intersect) {
+                            this@drawWithContent.drawContent()
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEach { (_, label) ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                            color = activeAccent,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
