@@ -399,6 +399,29 @@ fun DetailScreen(
                         )
                         Spacer(Modifier.width(2.dp))
                     }
+                    if (!full.isLocalOrImported) {
+                        IconButton(
+                            onClick = {
+                                val shareText = ShijuanDeepLink.buildBookShareText(full)
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "分享《${full.name}》")
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                runCatching {
+                                    ctx.startActivity(Intent.createChooser(sendIntent, "分享《${full.name}》"))
+                                }.onFailure {
+                                    Toast.makeText(ctx, "无法调起分享面板", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        ) {
+                            Icon(
+                                Icons.Rounded.Share,
+                                "分享拾卷专属链接",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                    }
                     moreMenuBlock()
                 }
 

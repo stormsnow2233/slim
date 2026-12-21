@@ -75,6 +75,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private var pendingDeepLink by mutableStateOf<ShijuanDeepLinkTarget?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -83,6 +85,7 @@ class MainActivity : ComponentActivity() {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
             }
         }
+        pendingDeepLink = ShijuanDeepLink.parse(intent?.dataString)
         val store = Store(this)
         com.storm.shijuan.data.DevLog.init(this, store.isDevModeEnabled)
         setContent {
@@ -106,9 +109,21 @@ class MainActivity : ComponentActivity() {
                 isEinkDark = isEinkDark,
             ) {
                 LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
-                    ShijuanApp(store)
+                    ShijuanApp(
+                        store = store,
+                        pendingDeepLink = pendingDeepLink,
+                        onDeepLinkConsumed = { pendingDeepLink = null },
+                    )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        ShijuanDeepLink.parse(intent.dataString)?.let { target ->
+            pendingDeepLink = target
         }
     }
 }
@@ -167,7 +182,11 @@ private fun routeDepth(r: Route): Int = when (r) {
 }
 
 @Composable
-fun ShijuanApp(store: Store) {
+fun ShijuanApp(
+    store: Store,
+    pendingDeepLink: ShijuanDeepLinkTarget? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     remember { ComicDownloader.init(ctx.applicationContext, store); 0 }
     remember { NovelDownloader.init(ctx.applicationContext, store); 0 }
@@ -211,6 +230,20 @@ fun ShijuanApp(store: Store) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val uiScope = rememberCoroutineScope()
     var section by remember { mutableStateOf(Section.Shelf) }
+
+    LaunchedEffect(pendingDeepLink) {
+        when (val target = pendingDeepLink) {
+            is ShijuanDeepLinkTarget.OpenBook -> {
+                route = Route.Detail(target.book, fromSearch = false)
+                onDeepLinkConsumed()
+            }
+            is ShijuanDeepLinkTarget.OpenComic -> {
+                route = Route.ComicDetail(target.comic, fromCache = false)
+                onDeepLinkConsumed()
+            }
+            null -> Unit
+        }
+    }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {

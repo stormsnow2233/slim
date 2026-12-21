@@ -7,16 +7,18 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.SizeF
 import android.widget.RemoteViews
 import com.storm.shijuan.MainActivity
 import com.storm.shijuan.R
 import com.storm.shijuan.data.ReadingStatsStore
-import kotlin.math.roundToInt
 
 /**
- * 桌面小组件 1：拾卷 · 月度阅读卡（4×2）
- * 左侧展示当月阅读时长、小说字数、漫画页数、打卡天数；右侧展示当月打卡日历。
+ * 桌面小组件 1：拾卷 · 月度阅读卡（自适应 2×2 与 4×2）
+ * - 4×2 宽版：左侧原生矢量排版统计数值 + 右侧高清打卡日历
+ * - 2×2 紧凑版：纯原生矢量卡片（时长、字数、漫画页数、已读天数），无任何缩放模糊
  */
 class ReadingCalendarWidgetProvider : AppWidgetProvider() {
 
@@ -43,31 +45,62 @@ class ReadingCalendarWidgetProvider : AppWidgetProvider() {
             options: Bundle? = null,
         ) {
             runCatching {
-                val opts = options ?: manager.getAppWidgetOptions(appWidgetId)
-                val (wPx, hPx) = ReadingStatsWidgetUpdater.resolveRenderPixels(context, opts)
                 val isDark = ReadingStatsWidgetUpdater.isNightMode(context)
                 val allStats = ReadingStatsStore.loadAll(context)
                 val summary = ReadingStatsStore.buildMonthSummary(allStats)
-                val bitmap = ReadingStatsWidgetRenderer.renderMonthlyCard(
-                    context = context,
-                    summary = summary,
-                    widthPx = wPx,
-                    heightPx = hPx,
-                    isDark = isDark,
-                )
-                val views = RemoteViews(context.packageName, R.layout.widget_reading_stats).apply {
-                    setImageViewBitmap(R.id.widget_card_image, bitmap)
-                    setOnClickPendingIntent(R.id.widget_root, ReadingStatsWidgetUpdater.openAppPendingIntent(context))
+                val dur = ReadingStatsStore.formatDuration(summary.totalSeconds)
+                val wordsText = ReadingStatsStore.formatCount(summary.totalNovelWords)
+                val pagesText = ReadingStatsStore.formatCount(summary.totalComicPages)
+                val metricsLine = "${wordsText}字 · ${pagesText}页"
+                val clickIntent = ReadingStatsWidgetUpdater.openAppPendingIntent(context)
+
+                val compactViews = RemoteViews(context.packageName, R.layout.widget_calendar_compact).apply {
+                    setTextViewText(R.id.widget_month_short, "${summary.month}月")
+                    setTextViewText(R.id.widget_duration_value, dur.value)
+                    setTextViewText(R.id.widget_duration_unit, dur.unit)
+                    setTextViewText(R.id.widget_metrics_line, metricsLine)
+                    setTextViewText(R.id.widget_active_days, "已读 ${summary.activeDays.size}/${summary.daysInMonth} 天")
+                    setOnClickPendingIntent(R.id.widget_root, clickIntent)
                 }
-                manager.updateAppWidget(appWidgetId, views)
+
+                val calBitmap = ReadingStatsWidgetRenderer.renderCalendarGridOnly(
+                    summary = summary,
+                    isDark = isDark,
+                    widthPx = 420,
+                    heightPx = 340,
+                )
+                val wideViews = RemoteViews(context.packageName, R.layout.widget_calendar_wide).apply {
+                    setTextViewText(R.id.widget_month_title, "${ReadingStatsStore.chineseMonthName(summary.month)}阅读统计")
+                    setTextViewText(R.id.widget_duration_value, dur.value)
+                    setTextViewText(R.id.widget_duration_unit, dur.unit)
+                    setTextViewText(R.id.widget_metrics_line, metricsLine)
+                    setTextViewText(R.id.widget_active_days, "本月已读 ${summary.activeDays.size}/${summary.daysInMonth} 天")
+                    setImageViewBitmap(R.id.widget_calendar_grid, calBitmap)
+                    setOnClickPendingIntent(R.id.widget_root, clickIntent)
+                }
+
+                val finalViews = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    RemoteViews(
+                        mapOf(
+                            SizeF(110f, 110f) to compactViews,
+                            SizeF(230f, 110f) to wideViews,
+                        ),
+                    )
+                } else {
+                    val opts = options ?: manager.getAppWidgetOptions(appWidgetId)
+                    val minW = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) ?: 250
+                    if (minW < 210) compactViews else wideViews
+                }
+                manager.updateAppWidget(appWidgetId, finalViews)
             }
         }
     }
 }
 
 /**
- * 桌面小组件 2：拾卷 · 阅读热力图（4×2）
- * 顶部汇总近 13 周时长、字数、漫画页数与连续打卡天数，主体为 13×7 阅读贡献热力图。
+ * 桌面小组件 2：拾卷 · 阅读热力图（自适应 2×2 与 4×2）
+ * - 4×2 宽版：顶部原生统计汇总 + 13×7 高清热力矩阵
+ * - 2×2 紧凑版：顶部精简统计 + 7×7 大方格热力矩阵
  */
 class ReadingHeatmapWidgetProvider : AppWidgetProvider() {
 
@@ -94,23 +127,57 @@ class ReadingHeatmapWidgetProvider : AppWidgetProvider() {
             options: Bundle? = null,
         ) {
             runCatching {
-                val opts = options ?: manager.getAppWidgetOptions(appWidgetId)
-                val (wPx, hPx) = ReadingStatsWidgetUpdater.resolveRenderPixels(context, opts)
                 val isDark = ReadingStatsWidgetUpdater.isNightMode(context)
                 val allStats = ReadingStatsStore.loadAll(context)
-                val summary = ReadingStatsStore.buildHeatmapSummary(allStats, weeks = 13)
-                val bitmap = ReadingStatsWidgetRenderer.renderHeatmapCard(
-                    context = context,
-                    summary = summary,
-                    widthPx = wPx,
-                    heightPx = hPx,
+                val clickIntent = ReadingStatsWidgetUpdater.openAppPendingIntent(context)
+
+                // 2×2 紧凑版：近 7 周（7×7 大格子）
+                val summary7 = ReadingStatsStore.buildHeatmapSummary(allStats, weeks = 7)
+                val stats7 = "${ReadingStatsStore.formatCompactDuration(summary7.totalSeconds)} · ${ReadingStatsStore.formatCount(summary7.totalNovelWords)}字 · ${ReadingStatsStore.formatCount(summary7.totalComicPages)}页"
+                val streak7 = if (summary7.streakDays > 0) "连续 ${summary7.streakDays} 天" else "近 7 周"
+                val bmp7 = ReadingStatsWidgetRenderer.renderHeatmapGridOnly(
+                    summary = summary7,
                     isDark = isDark,
+                    widthPx = 280,
+                    heightPx = 200,
                 )
-                val views = RemoteViews(context.packageName, R.layout.widget_reading_stats).apply {
-                    setImageViewBitmap(R.id.widget_card_image, bitmap)
-                    setOnClickPendingIntent(R.id.widget_root, ReadingStatsWidgetUpdater.openAppPendingIntent(context))
+                val compactViews = RemoteViews(context.packageName, R.layout.widget_heatmap_compact).apply {
+                    setTextViewText(R.id.widget_heatmap_stats, stats7)
+                    setTextViewText(R.id.widget_streak_pill, streak7)
+                    setImageViewBitmap(R.id.widget_heatmap_grid, bmp7)
+                    setOnClickPendingIntent(R.id.widget_root, clickIntent)
                 }
-                manager.updateAppWidget(appWidgetId, views)
+
+                // 4×2 宽版：近 13 周（13×7 贡献图）
+                val summary13 = ReadingStatsStore.buildHeatmapSummary(allStats, weeks = 13)
+                val stats13 = "${ReadingStatsStore.formatCompactDuration(summary13.totalSeconds)} · ${ReadingStatsStore.formatCount(summary13.totalNovelWords)}字 · ${ReadingStatsStore.formatCount(summary13.totalComicPages)}页"
+                val streak13 = if (summary13.streakDays > 0) "连续 ${summary13.streakDays} 天" else "近 13 周"
+                val bmp13 = ReadingStatsWidgetRenderer.renderHeatmapGridOnly(
+                    summary = summary13,
+                    isDark = isDark,
+                    widthPx = 480,
+                    heightPx = 210,
+                )
+                val wideViews = RemoteViews(context.packageName, R.layout.widget_heatmap_wide).apply {
+                    setTextViewText(R.id.widget_heatmap_stats, stats13)
+                    setTextViewText(R.id.widget_streak_pill, streak13)
+                    setImageViewBitmap(R.id.widget_heatmap_grid, bmp13)
+                    setOnClickPendingIntent(R.id.widget_root, clickIntent)
+                }
+
+                val finalViews = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    RemoteViews(
+                        mapOf(
+                            SizeF(110f, 110f) to compactViews,
+                            SizeF(230f, 110f) to wideViews,
+                        ),
+                    )
+                } else {
+                    val opts = options ?: manager.getAppWidgetOptions(appWidgetId)
+                    val minW = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) ?: 250
+                    if (minW < 210) compactViews else wideViews
+                }
+                manager.updateAppWidget(appWidgetId, finalViews)
             }
         }
     }
@@ -138,18 +205,6 @@ object ReadingStatsWidgetUpdater {
     internal fun isNightMode(context: Context): Boolean {
         val uiMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         return uiMode == Configuration.UI_MODE_NIGHT_YES
-    }
-
-    internal fun resolveRenderPixels(context: Context, options: Bundle?): Pair<Int, Int> {
-        val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
-        val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
-        val dpW = if (minW > 0) minW else 320
-        val dpH = if (minH > 0) minH else 150
-        // 以 2x 渲染比例生成清晰位图，避免超过 RemoteViews Binder 限制
-        val scale = context.resources.displayMetrics.density.coerceIn(1.5f, 2.2f)
-        val wPx = (dpW * scale).roundToInt()
-        val hPx = (dpH * scale).roundToInt()
-        return wPx to hPx
     }
 
     internal fun openAppPendingIntent(context: Context): PendingIntent {
