@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -896,6 +897,25 @@ fun ComicDetailScreen(
                     ) {
                         FilledTonalIconButton(onClick = onBack, shape = CircleShape) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        FilledTonalIconButton(
+                            onClick = {
+                                val shareText = com.storm.shijuan.data.ShijuanDeepLink.buildComicShareText(full)
+                                val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "分享漫画《${full.name}》")
+                                    putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                                }
+                                runCatching {
+                                    ctx.startActivity(android.content.Intent.createChooser(sendIntent, "分享漫画《${full.name}》"))
+                                }.onFailure {
+                                    android.widget.Toast.makeText(ctx, "无法调起分享面板", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Rounded.Share, "分享拾卷专属链接")
                         }
                     }
                 }

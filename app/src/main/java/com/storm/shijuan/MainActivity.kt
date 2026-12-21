@@ -76,6 +76,8 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var pendingDeepLink by mutableStateOf<ShijuanDeepLinkTarget?>(null)
+    private var clipboardLinkPrompt by mutableStateOf<ShijuanDeepLinkTarget?>(null)
+    private var lastHandledClipboardLink: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,7 +87,7 @@ class MainActivity : ComponentActivity() {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
             }
         }
-        pendingDeepLink = ShijuanDeepLink.parse(intent?.dataString)
+        pendingDeepLink = parseIntentTarget(intent)
         val store = Store(this)
         com.storm.shijuan.data.DevLog.init(this, store.isDevModeEnabled)
         setContent {
@@ -113,6 +115,8 @@ class MainActivity : ComponentActivity() {
                         store = store,
                         pendingDeepLink = pendingDeepLink,
                         onDeepLinkConsumed = { pendingDeepLink = null },
+                        clipboardLinkPrompt = clipboardLinkPrompt,
+                        onDismissClipboardPrompt = { clipboardLinkPrompt = null },
                     )
                 }
             }
@@ -122,8 +126,38 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        ShijuanDeepLink.parse(intent.dataString)?.let { target ->
+        parseIntentTarget(intent)?.let { target ->
             pendingDeepLink = target
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        // Android 10+ 仅在窗口获得焦点后允许读取系统剪贴板
+        window.decorView.postDelayed({
+            checkClipboardForShijuanLink()
+        }, 180L)
+    }
+
+    private fun parseIntentTarget(intent: android.content.Intent?): ShijuanDeepLinkTarget? {
+        if (intent == null) return null
+        return ShijuanDeepLink.parse(intent.dataString)
+            ?: ShijuanDeepLink.extractFromText(intent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+    }
+
+    private fun checkClipboardForShijuanLink() {
+        runCatching {
+            val cm = getSystemService(android.content.ClipboardManager::class.java) ?: return
+            if (!cm.hasPrimaryClip()) return
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount <= 0) return
+            val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
+            val target = ShijuanDeepLink.extractFromText(text) ?: return
+            val key = target.rawLink.trim()
+            if (key.isEmpty() || key == lastHandledClipboardLink) return
+            lastHandledClipboardLink = key
+            clipboardLinkPrompt = target
         }
     }
 }
@@ -186,6 +220,8 @@ fun ShijuanApp(
     store: Store,
     pendingDeepLink: ShijuanDeepLinkTarget? = null,
     onDeepLinkConsumed: () -> Unit = {},
+    clipboardLinkPrompt: ShijuanDeepLinkTarget? = null,
+    onDismissClipboardPrompt: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     remember { ComicDownloader.init(ctx.applicationContext, store); 0 }
@@ -243,6 +279,42 @@ fun ShijuanApp(
             }
             null -> Unit
         }
+    }
+
+    val alreadyOnClipboardTarget = when (val p = clipboardLinkPrompt) {
+        is ShijuanDeepLinkTarget.OpenBook -> (route as? Route.Detail)?.book?.url == p.book.url
+        is ShijuanDeepLinkTarget.OpenComic -> (route as? Route.ComicDetail)?.comic?.url == p.comic.url
+        null -> true
+    }
+    if (clipboardLinkPrompt != null && !alreadyOnClipboardTarget) {
+        val kindLabel = if (clipboardLinkPrompt.isComic) "漫画" else "小说"
+        AlertDialog(
+            onDismissRequest = onDismissClipboardPrompt,
+            title = { Text("发现拾卷分享") },
+            text = {
+                Text("检测到剪贴板中的$kindLabel《${clipboardLinkPrompt.displayName}》，是否立即打开？")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (clipboardLinkPrompt) {
+                            is ShijuanDeepLinkTarget.OpenBook ->
+                                route = Route.Detail(clipboardLinkPrompt.book, fromSearch = false)
+                            is ShijuanDeepLinkTarget.OpenComic ->
+                                route = Route.ComicDetail(clipboardLinkPrompt.comic, fromCache = false)
+                        }
+                        onDismissClipboardPrompt()
+                    },
+                ) {
+                    Text("立即打开")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissClipboardPrompt) {
+                    Text("忽略")
+                }
+            },
+        )
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current

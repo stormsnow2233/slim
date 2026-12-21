@@ -70,8 +70,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="shijuan" android:host="book" />
-                <data android:scheme="shijuan" android:host="comic" />
+                <data android:scheme="shijuan" />
             </intent-filter>
         </activity>
 
