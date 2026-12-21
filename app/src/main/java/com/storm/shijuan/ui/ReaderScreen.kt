@@ -97,6 +97,68 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * 生命周期感知的前台阅读计时器：
+ * - 仅在页面处于 RESUMED 前台时累计阅读时长，每 15 秒落盘一次
+ * - 退到后台或离开阅读器时立刻结算残余秒数并刷新桌面小组件
+ */
+@Composable
+internal fun ReadingSessionTimeTracker() {
+    val ctx = LocalContext.current.applicationContext
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
+    var segmentStartMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    fun flushElapsed(forceWidgetRefresh: Boolean) {
+        val now = System.currentTimeMillis()
+        val elapsedSec = ((now - segmentStartMs) / 1000L).coerceIn(0L, 600L)
+        segmentStartMs = now
+        if (elapsedSec > 0L) {
+            ReadingStatsStore.recordReadingSeconds(ctx, elapsedSec, forceWidgetRefresh = forceWidgetRefresh)
+        } else if (forceWidgetRefresh) {
+            ReadingStatsStore.notifyWidgetsNow(ctx)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        ReadingStatsStore.isReaderForeground.set(isResumed)
+        segmentStartMs = System.currentTimeMillis()
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    segmentStartMs = System.currentTimeMillis()
+                    ReadingStatsStore.isReaderForeground.set(true)
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> {
+                    if (isResumed) flushElapsed(forceWidgetRefresh = true)
+                    isResumed = false
+                    ReadingStatsStore.isReaderForeground.set(false)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (isResumed) flushElapsed(forceWidgetRefresh = true)
+            ReadingStatsStore.isReaderForeground.set(false)
+        }
+    }
+
+    LaunchedEffect(isResumed) {
+        if (!isResumed) return@LaunchedEffect
+        while (true) {
+            delay(15_000L)
+            withContext(Dispatchers.IO) {
+                flushElapsed(forceWidgetRefresh = false)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun ReaderScreen(
@@ -322,6 +384,39 @@ fun ReaderScreen(
         onProgress(index, chapter?.name ?: "", p, page, currentChapters.size)
     }
 
+    // 阅读时长与字数统计（用于桌面小组件）
+    ReadingSessionTimeTracker()
+    val countedPages = remember { HashSet<String>() }
+    val scrollMaxRatios = remember { HashMap<String, Float>() }
+
+    LaunchedEffect(currentBook.url, index, currentPage, pageContents, prefs.isPaged, loading) {
+        if (prefs.isPaged && !loading && currentPage in pageContents.indices) {
+            val pageKey = "${currentBook.url}|$index|$currentPage"
+            if (countedPages.add(pageKey)) {
+                val chars = ReadingStatsStore.countEffectiveChars(pageContents[currentPage])
+                if (chars > 0) {
+                    withContext(Dispatchers.IO) {
+                        ReadingStatsStore.recordNovelWords(ctx, chars.toLong())
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(currentBook.url, index, content?.text, prefs.isPaged, loading, scrollState.maxValue) {
+        if (!prefs.isPaged && !loading && scrollState.maxValue == 0) {
+            val text = content?.text.orEmpty()
+            if (text.isNotBlank() && countedPages.add("${currentBook.url}|$index|short")) {
+                val chars = ReadingStatsStore.countEffectiveChars(text)
+                if (chars > 0) {
+                    withContext(Dispatchers.IO) {
+                        ReadingStatsStore.recordNovelWords(ctx, chars.toLong())
+                    }
+                }
+            }
+        }
+    }
+
     // 滚动模式：使用 snapshotFlow 监听 scrollState.value，debounce(500ms) 只在停下时写盘，IO 抛到 Dispatchers.IO
     LaunchedEffect(currentBook.url, index, prefs.pageMode, loading) {
         if (!prefs.isPaged && !loading) {
@@ -333,7 +428,19 @@ fun ReaderScreen(
                 .collect { scrollVal ->
                     val max = scrollState.maxValue
                     if (max > 0) {
-                        val ratio = scrollVal.toFloat() / max
+                        val ratio = (scrollVal.toFloat() / max).coerceIn(0f, 1f)
+                        val chKey = "$bookUrl|$chapterIndex"
+                        val prevMax = scrollMaxRatios[chKey] ?: 0f
+                        if (ratio > prevMax + 0.01f) {
+                            scrollMaxRatios[chKey] = ratio
+                            val totalChars = ReadingStatsStore.countEffectiveChars(content?.text.orEmpty())
+                            val deltaWords = ((ratio - prevMax) * totalChars).toLong()
+                            if (deltaWords > 0L) {
+                                withContext(Dispatchers.IO) {
+                                    ReadingStatsStore.recordNovelWords(ctx, deltaWords)
+                                }
+                            }
+                        }
                         withContext(Dispatchers.IO) {
                             store.saveBookScroll(bookUrl, chapterIndex, scrollVal)
                         }

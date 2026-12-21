@@ -107,7 +107,21 @@ object TtsPlayer {
     private var synthJob: Job? = null
     private var prefetchJob: Job? = null
     private var sleepJob: Job? = null
+    private var statsTickerJob: Job? = null
     private var watchdogRunnable: Runnable? = null
+
+    private fun ensureBackgroundStatsTicker(ctx: Context) {
+        if (statsTickerJob?.isActive == true) return
+        val appCtx = ctx.applicationContext
+        statsTickerJob = scope.launch(Dispatchers.IO) {
+            while (this@TtsPlayer.isActive) {
+                delay(15_000L)
+                if (isPlaying && !ReadingStatsStore.isReaderForeground.get()) {
+                    ReadingStatsStore.recordReadingSeconds(appCtx, 15L, forceWidgetRefresh = false)
+                }
+            }
+        }
+    }
     @Volatile private var utteranceStarted = false
 
     private var narratorVoice: Voice? = null
@@ -228,6 +242,7 @@ object TtsPlayer {
         activeChapterKey = chapterKey
         activeStore = store
         onChapterFinished = onFinished
+        ensureBackgroundStatsTicker(appCtx)
 
         loadJob = scope.launch {
             val split = withContext(Dispatchers.IO) {

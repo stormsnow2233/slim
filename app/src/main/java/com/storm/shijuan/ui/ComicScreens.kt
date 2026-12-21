@@ -65,6 +65,7 @@ import com.storm.shijuan.data.Offline
 import com.storm.shijuan.data.PAGE_MODE_CURL
 import com.storm.shijuan.data.PAGE_MODE_MANGA
 import com.storm.shijuan.data.PAGE_MODE_SLIDE
+import com.storm.shijuan.data.ReadingStatsStore
 import com.storm.shijuan.data.STATE_DONE
 import com.storm.shijuan.data.STATE_ERROR
 import com.storm.shijuan.data.STATE_PAUSED
@@ -1272,12 +1273,22 @@ fun ComicReaderScreen(
         }
     }
 
+    // 漫画阅读时长与页数统计（用于桌面小组件）
+    ReadingSessionTimeTracker()
+    val countedComicPages = remember { HashSet<String>() }
+
     LaunchedEffect(images.size, mode, einkMode, activeHeaders, index) {
         if (images.isEmpty()) return@LaunchedEffect
         snapshotFlow { currentComicPage() }.collect { p ->
             if (p in images.indices) {
                 targetPage = p
                 store.putComicRecord(activeComic, index, activeChapters.getOrNull(index)?.name.orEmpty(), p)
+                val pageKey = "${activeComic.url}|$index|$p"
+                if (countedComicPages.add(pageKey)) {
+                    withContext(Dispatchers.IO) {
+                        ReadingStatsStore.recordComicPages(ctx, 1L)
+                    }
+                }
             }
         }
     }

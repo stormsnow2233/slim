@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">拾卷</string>
+    <string name="widget_reading_calendar_name">拾卷 · 月度阅读卡</string>
+    <string name="widget_reading_calendar_desc">统计本月阅读时长、小说字数、漫画页数与打卡日历</string>
+    <string name="widget_reading_heatmap_name">拾卷 · 阅读热力图</string>
+    <string name="widget_reading_heatmap_desc">近 13 周阅读贡献热力图与连续打卡天数</string>
 </resources>
