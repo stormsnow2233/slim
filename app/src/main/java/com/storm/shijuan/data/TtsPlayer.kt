@@ -117,7 +117,14 @@ object TtsPlayer {
             while (this@TtsPlayer.isActive) {
                 delay(15_000L)
                 if (isPlaying && !ReadingStatsStore.isReaderForeground.get()) {
-                    ReadingStatsStore.recordReadingSeconds(appCtx, 15L, forceWidgetRefresh = false)
+                    ReadingStatsStore.recordReadingSeconds(
+                        context = appCtx,
+                        deltaSeconds = 15L,
+                        bookId = bookTitle,
+                        bookTitle = bookTitle,
+                        isComic = false,
+                        forceWidgetRefresh = false,
+                    )
                 }
             }
         }

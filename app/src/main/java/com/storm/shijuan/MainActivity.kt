@@ -126,6 +126,7 @@ sealed class Route {
     data object Search : Route()
     data class Sources(val fromSettings: Boolean = false) : Route()
     data object Settings : Route()
+    data object Stats : Route()
     data object Theme : Route()
     data object About : Route()
     data object ExperimentalSettings : Route()
@@ -150,6 +151,7 @@ private fun routeDepth(r: Route): Int = when (r) {
     is Route.Main -> 0
     is Route.Search -> 1
     is Route.Settings -> 1
+    is Route.Stats -> 1
     is Route.Theme -> 2
     is Route.About -> 2
     is Route.ExperimentalSettings -> 2
@@ -237,6 +239,7 @@ fun ShijuanApp(store: Store) {
                 is Route.ExperimentalSettings -> Route.Settings
                 is Route.LocalTtsModels -> Route.Settings
                 is Route.Settings -> Route.Main
+                is Route.Stats -> Route.Main
                 else -> Route.Main
             }
         } else if (section != Section.Shelf) {
@@ -303,6 +306,10 @@ fun ShijuanApp(store: Store) {
                 },
                 onOpenCache = {
                     route = Route.Cache()
+                    uiScope.launch { drawerState.close() }
+                },
+                onOpenStats = {
+                    route = Route.Stats
                     uiScope.launch { drawerState.close() }
                 },
                 onOpenSettings = {
@@ -551,6 +558,10 @@ fun ShijuanApp(store: Store) {
                             onShowUpdate = { activeUpdateInfo = it },
                         )
 
+                        is Route.Stats -> StatsScreen(
+                            onBack = { route = Route.Main },
+                        )
+
                         is Route.Cache -> CacheScreen(
                             store = store,
                             onBack = { route = if (r.fromSettings) Route.Settings else Route.Main },
@@ -674,6 +685,7 @@ private fun SectionDrawer(
     openProgress: Float = 1f,
     onPick: (Section) -> Unit,
     onOpenCache: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
@@ -769,6 +781,20 @@ private fun SectionDrawer(
 
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                 Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onOpenStats() }
+                        .padding(horizontal = 16.dp, vertical = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.BarChart, "统计", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("统计", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                }
 
                 Row(
                     modifier = Modifier
@@ -1154,6 +1180,34 @@ private fun SectionDrawer(
                         Spacer(Modifier.width(14.dp))
                         Text(
                             text = "下载",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .clip(pillShape)
+                            .prismPressable(onClick = onOpenStats, pressScale = 0.965f)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BarChart,
+                            contentDescription = "统计",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            text = "统计",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,

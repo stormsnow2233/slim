@@ -1273,8 +1273,12 @@ fun ComicReaderScreen(
         }
     }
 
-    // 漫画阅读时长与页数统计（用于桌面小组件）
-    ReadingSessionTimeTracker()
+    // 漫画阅读时长与页数统计（用于桌面小组件与应用内统计）
+    ReadingSessionTimeTracker(
+        bookId = activeComic.url,
+        bookTitle = activeComic.name,
+        isComic = true,
+    )
     val countedComicPages = remember { HashSet<String>() }
 
     LaunchedEffect(images.size, mode, einkMode, activeHeaders, index) {
@@ -1286,7 +1290,12 @@ fun ComicReaderScreen(
                 val pageKey = "${activeComic.url}|$index|$p"
                 if (countedComicPages.add(pageKey)) {
                     withContext(Dispatchers.IO) {
-                        ReadingStatsStore.recordComicPages(ctx, 1L)
+                        ReadingStatsStore.recordComicPages(
+                            context = ctx,
+                            deltaPages = 1L,
+                            bookId = activeComic.url,
+                            bookTitle = activeComic.name,
+                        )
                     }
                 }
             }

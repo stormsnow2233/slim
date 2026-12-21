@@ -10,12 +10,24 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** 单日阅读统计数据（小说阅读 + 漫画阅读 + 听书）。 */
+/** 单日内单本书/漫画的阅读记录。 */
+data class BookReadingEntry(
+    val id: String,
+    val title: String,
+    val isComic: Boolean = false,
+    val readingSeconds: Long = 0L,
+    val novelWords: Long = 0L,
+    val comicPages: Long = 0L,
+)
+
+/** 单日阅读统计数据（小说阅读 + 漫画阅读 + 听书 + 24 小时时段 + 书目明细）。 */
 data class DailyReadingStat(
     val dateKey: String,
     val readingSeconds: Long = 0L,
     val novelWords: Long = 0L,
     val comicPages: Long = 0L,
+    val hourlySeconds: Map<Int, Long> = emptyMap(), // key: 0..23
+    val books: Map<String, BookReadingEntry> = emptyMap(),
 ) {
     val hasActivity: Boolean
         get() = readingSeconds >= 10L || novelWords > 0L || comicPages > 0L
@@ -24,6 +36,52 @@ data class DailyReadingStat(
     fun activityScore(): Double =
         readingSeconds / 60.0 + novelWords / 350.0 + comicPages / 3.0
 }
+
+/** 统计报告周期类型。 */
+enum class StatsPeriodKind(val label: String) {
+    Week("周报"),
+    Month("月报"),
+    Year("年报"),
+    All("总览"),
+}
+
+/** 趋势柱状图单根柱子的数据。 */
+data class TrendBarItem(
+    val label: String,
+    val fullLabel: String,
+    val readingSeconds: Long,
+    val novelWords: Long,
+    val comicPages: Long,
+    val isCurrent: Boolean = false,
+)
+
+/** 阅读时段高峰画像。 */
+data class PeakReadingInsight(
+    val peakHour: Int, // 0..23, or -1 if no hourly data
+    val windowLabel: String, // e.g. "22:00 - 24:00"
+    val personaTitle: String, // e.g. "深夜书虫"
+    val personaSubtitle: String,
+    val peakSeconds: Long,
+)
+
+/** 任意时间段（周报/月报/年报/总览）的完整聚合报告。 */
+data class PeriodReadingReport(
+    val kind: StatsPeriodKind,
+    val title: String, // e.g. "2026年12月" / "12月15日 - 12月21日" / "2026年" / "全部记录"
+    val subtitle: String,
+    val totalSeconds: Long,
+    val totalNovelWords: Long,
+    val totalComicPages: Long,
+    val activeDays: Int,
+    val totalSpanDays: Int,
+    val streakDays: Int,
+    val avgDailySeconds: Long,
+    val trendBars: List<TrendBarItem>,
+    val hourlySeconds: LongArray, // length 24
+    val peakInsight: PeakReadingInsight,
+    val topBooks: List<BookReadingEntry>,
+    val canStepForward: Boolean,
+)
 
 /** 月度汇总（供「月度阅读卡」小组件与统计视图使用）。 */
 data class MonthReadingSummary(
@@ -41,7 +99,7 @@ data class MonthReadingSummary(
 /** 热力图单个格子。 */
 data class HeatmapCell(
     val dateKey: String,
-    val level: Int, // 0..4
+    val level: Int, // 0..4, -1 for future placeholder
     val readingSeconds: Long,
     val novelWords: Long,
     val comicPages: Long,
@@ -50,7 +108,7 @@ data class HeatmapCell(
 /** 近 N 周热力图汇总（供「阅读热力图」小组件使用）。 */
 data class HeatmapSummary(
     val weeks: Int,
-    val cells: List<HeatmapCell>, // 按周列优先或日期升序，长度 = weeks * 7，最后一天为本周六或今天对齐
+    val cells: List<HeatmapCell>,
     val totalSeconds: Long,
     val totalNovelWords: Long,
     val totalComicPages: Long,
@@ -66,7 +124,7 @@ data class FormattedDuration(
 
 /**
  * 轻量本地阅读统计仓库：
- * - 按自然日（yyyy-MM-dd）记录阅读时长（秒）、小说阅读字数、漫画阅读页数
+ * - 按自然日（yyyy-MM-dd）记录阅读时长（秒）、小说字数、漫画页数、24 小时时段分布、书目明细
  * - 独立存放在 SharedPreferences("shijuan_reading_stats")，AppWidgetProvider 可直接零依赖读取
  * - 自动清理超过 366 天的旧记录，保持体积轻量
  */
@@ -102,40 +160,107 @@ object ReadingStatsStore {
     fun recordReadingSeconds(
         context: Context,
         deltaSeconds: Long,
+        bookId: String = "",
+        bookTitle: String = "",
+        isComic: Boolean = false,
         forceWidgetRefresh: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
     ) {
         if (deltaSeconds <= 0L) return
         val clamped = deltaSeconds.coerceAtMost(3600L)
+        val hour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
         mutateToday(context, nowMs, forceWidgetRefresh) { cur ->
-            cur.copy(readingSeconds = cur.readingSeconds + clamped)
+            val nextHourly = cur.hourlySeconds.toMutableMap()
+            nextHourly[hour] = (nextHourly[hour] ?: 0L) + clamped
+
+            val nextBooks = updateBookMap(
+                books = cur.books,
+                bookId = bookId,
+                bookTitle = bookTitle,
+                isComic = isComic,
+                addSeconds = clamped,
+            )
+            cur.copy(
+                readingSeconds = cur.readingSeconds + clamped,
+                hourlySeconds = nextHourly,
+                books = nextBooks,
+            )
         }
     }
 
     fun recordNovelWords(
         context: Context,
         deltaWords: Long,
+        bookId: String = "",
+        bookTitle: String = "",
         forceWidgetRefresh: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
     ) {
         if (deltaWords <= 0L) return
         val clamped = deltaWords.coerceAtMost(200_000L)
         mutateToday(context, nowMs, forceWidgetRefresh) { cur ->
-            cur.copy(novelWords = cur.novelWords + clamped)
+            val nextBooks = updateBookMap(
+                books = cur.books,
+                bookId = bookId,
+                bookTitle = bookTitle,
+                isComic = false,
+                addWords = clamped,
+            )
+            cur.copy(
+                novelWords = cur.novelWords + clamped,
+                books = nextBooks,
+            )
         }
     }
 
     fun recordComicPages(
         context: Context,
         deltaPages: Long,
+        bookId: String = "",
+        bookTitle: String = "",
         forceWidgetRefresh: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
     ) {
         if (deltaPages <= 0L) return
         val clamped = deltaPages.coerceAtMost(500L)
         mutateToday(context, nowMs, forceWidgetRefresh) { cur ->
-            cur.copy(comicPages = cur.comicPages + clamped)
+            val nextBooks = updateBookMap(
+                books = cur.books,
+                bookId = bookId,
+                bookTitle = bookTitle,
+                isComic = true,
+                addPages = clamped,
+            )
+            cur.copy(
+                comicPages = cur.comicPages + clamped,
+                books = nextBooks,
+            )
         }
+    }
+
+    private fun updateBookMap(
+        books: Map<String, BookReadingEntry>,
+        bookId: String,
+        bookTitle: String,
+        isComic: Boolean,
+        addSeconds: Long = 0L,
+        addWords: Long = 0L,
+        addPages: Long = 0L,
+    ): Map<String, BookReadingEntry> {
+        val cleanTitle = bookTitle.trim()
+        val key = bookId.trim().ifBlank { cleanTitle }
+        if (key.isBlank() || cleanTitle.isBlank()) return books
+        val map = books.toMutableMap()
+        val prev = map[key]
+        map[key] = BookReadingEntry(
+            id = key,
+            title = cleanTitle.take(40),
+            isComic = prev?.isComic ?: isComic,
+            readingSeconds = (prev?.readingSeconds ?: 0L) + addSeconds,
+            novelWords = (prev?.novelWords ?: 0L) + addWords,
+            comicPages = (prev?.comicPages ?: 0L) + addPages,
+        )
+        return map
     }
 
     fun notifyWidgetsNow(context: Context) {
@@ -188,11 +313,43 @@ object ReadingStatsStore {
             while (keys.hasNext()) {
                 val k = keys.next()
                 val item = obj.optJSONObject(k) ?: continue
+                val hourly = LinkedHashMap<Int, Long>()
+                val hObj = item.optJSONObject("h")
+                if (hObj != null) {
+                    val hKeys = hObj.keys()
+                    while (hKeys.hasNext()) {
+                        val hk = hKeys.next()
+                        val hInt = hk.toIntOrNull() ?: continue
+                        val sec = hObj.optLong(hk, 0L).coerceAtLeast(0L)
+                        if (hInt in 0..23 && sec > 0L) hourly[hInt] = sec
+                    }
+                }
+                val books = LinkedHashMap<String, BookReadingEntry>()
+                val bObj = item.optJSONObject("b")
+                if (bObj != null) {
+                    val bKeys = bObj.keys()
+                    while (bKeys.hasNext()) {
+                        val bk = bKeys.next()
+                        val bo = bObj.optJSONObject(bk) ?: continue
+                        val title = bo.optString("t").trim()
+                        if (title.isBlank()) continue
+                        books[bk] = BookReadingEntry(
+                            id = bk,
+                            title = title,
+                            isComic = bo.optBoolean("c", false),
+                            readingSeconds = bo.optLong("s", 0L).coerceAtLeast(0L),
+                            novelWords = bo.optLong("w", 0L).coerceAtLeast(0L),
+                            comicPages = bo.optLong("p", 0L).coerceAtLeast(0L),
+                        )
+                    }
+                }
                 result[k] = DailyReadingStat(
                     dateKey = k,
                     readingSeconds = item.optLong("s", 0L).coerceAtLeast(0L),
                     novelWords = item.optLong("w", 0L).coerceAtLeast(0L),
                     comicPages = item.optLong("p", 0L).coerceAtLeast(0L),
+                    hourlySeconds = hourly,
+                    books = books,
                 )
             }
             result
@@ -206,9 +363,307 @@ object ReadingStatsStore {
             if (v.readingSeconds > 0L) item.put("s", v.readingSeconds)
             if (v.novelWords > 0L) item.put("w", v.novelWords)
             if (v.comicPages > 0L) item.put("p", v.comicPages)
+            if (v.hourlySeconds.isNotEmpty()) {
+                val hObj = JSONObject()
+                for ((hr, sec) in v.hourlySeconds) {
+                    if (hr in 0..23 && sec > 0L) hObj.put(hr.toString(), sec)
+                }
+                if (hObj.length() > 0) item.put("h", hObj)
+            }
+            if (v.books.isNotEmpty()) {
+                val bObj = JSONObject()
+                for ((bk, entry) in v.books) {
+                    val bo = JSONObject()
+                    bo.put("t", entry.title)
+                    if (entry.isComic) bo.put("c", true)
+                    if (entry.readingSeconds > 0L) bo.put("s", entry.readingSeconds)
+                    if (entry.novelWords > 0L) bo.put("w", entry.novelWords)
+                    if (entry.comicPages > 0L) bo.put("p", entry.comicPages)
+                    bObj.put(bk, bo)
+                }
+                if (bObj.length() > 0) item.put("b", bObj)
+            }
             if (item.length() > 0) root.put(k, item)
         }
         return root.toString()
+    }
+
+    /**
+     * 构建用户自选周期（周报 / 月报 / 年报 / 总览）的详细阅读报告。
+     * [offset] = 0 表示当前周期，-1 表示上一周/上一月/上一年，依此类推。
+     */
+    fun buildPeriodReport(
+        allStats: Map<String, DailyReadingStat>,
+        kind: StatsPeriodKind,
+        offset: Int = 0,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PeriodReadingReport {
+        val safeOffset = offset.coerceAtMost(0)
+        val todayCal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val todayKeyStr = formatDateKey(
+            todayCal.get(Calendar.YEAR),
+            todayCal.get(Calendar.MONTH) + 1,
+            todayCal.get(Calendar.DAY_OF_MONTH),
+        )
+        val streak = computeStreakDays(allStats, todayCal)
+
+        val periodDays = ArrayList<DailyReadingStat>()
+        val trendBars = ArrayList<TrendBarItem>()
+        val title: String
+        val subtitle: String
+        val totalSpanDays: Int
+
+        when (kind) {
+            StatsPeriodKind.Week -> {
+                // 以周一为一周起始
+                val startCal = (todayCal.clone() as Calendar).apply {
+                    val dow = get(Calendar.DAY_OF_WEEK)
+                    val daysFromMonday = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
+                    add(Calendar.DAY_OF_YEAR, -daysFromMonday + safeOffset * 7)
+                }
+                val endCal = (startCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 6) }
+                title = String.format(
+                    Locale.US,
+                    "%d月%d日 - %d月%d日",
+                    startCal.get(Calendar.MONTH) + 1,
+                    startCal.get(Calendar.DAY_OF_MONTH),
+                    endCal.get(Calendar.MONTH) + 1,
+                    endCal.get(Calendar.DAY_OF_MONTH),
+                )
+                subtitle = if (safeOffset == 0) "本周阅读周报" else "${startCal.get(Calendar.YEAR)}年阅读周报"
+                totalSpanDays = 7
+                val weekLabels = arrayOf("一", "二", "三", "四", "五", "六", "日")
+                val cursor = startCal.clone() as Calendar
+                for (i in 0 until 7) {
+                    val key = formatDateKey(
+                        cursor.get(Calendar.YEAR),
+                        cursor.get(Calendar.MONTH) + 1,
+                        cursor.get(Calendar.DAY_OF_MONTH),
+                    )
+                    val stat = allStats[key] ?: DailyReadingStat(key)
+                    periodDays.add(stat)
+                    trendBars.add(
+                        TrendBarItem(
+                            label = weekLabels[i],
+                            fullLabel = "${cursor.get(Calendar.MONTH) + 1}月${cursor.get(Calendar.DAY_OF_MONTH)}日 周${weekLabels[i]}",
+                            readingSeconds = stat.readingSeconds,
+                            novelWords = stat.novelWords,
+                            comicPages = stat.comicPages,
+                            isCurrent = key == todayKeyStr,
+                        ),
+                    )
+                    cursor.add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }
+
+            StatsPeriodKind.Month -> {
+                val targetCal = (todayCal.clone() as Calendar).apply {
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    add(Calendar.MONTH, safeOffset)
+                }
+                val y = targetCal.get(Calendar.YEAR)
+                val m = targetCal.get(Calendar.MONTH) + 1
+                val daysInMonth = targetCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+                title = "${y}年${m}月"
+                subtitle = if (safeOffset == 0) "本月阅读月报" else "${chineseMonthName(m)}阅读月报"
+                totalSpanDays = daysInMonth
+                for (d in 1..daysInMonth) {
+                    val key = formatDateKey(y, m, d)
+                    val stat = allStats[key] ?: DailyReadingStat(key)
+                    periodDays.add(stat)
+                    trendBars.add(
+                        TrendBarItem(
+                            label = if (d == 1 || d % 5 == 0 || d == daysInMonth) d.toString() else "",
+                            fullLabel = "${m}月${d}日",
+                            readingSeconds = stat.readingSeconds,
+                            novelWords = stat.novelWords,
+                            comicPages = stat.comicPages,
+                            isCurrent = key == todayKeyStr,
+                        ),
+                    )
+                }
+            }
+
+            StatsPeriodKind.Year -> {
+                val targetYear = todayCal.get(Calendar.YEAR) + safeOffset
+                title = "${targetYear}年"
+                subtitle = if (safeOffset == 0) "年度阅读报告" else "${targetYear}年度阅读报告"
+                val curYear = todayCal.get(Calendar.YEAR)
+                val curMonth = todayCal.get(Calendar.MONTH) + 1
+                totalSpanDays = if (targetYear % 4 == 0 && (targetYear % 100 != 0 || targetYear % 400 == 0)) 366 else 365
+                for (m in 1..12) {
+                    val mCal = Calendar.getInstance().apply {
+                        clear()
+                        set(Calendar.YEAR, targetYear)
+                        set(Calendar.MONTH, m - 1)
+                        set(Calendar.DAY_OF_MONTH, 1)
+                    }
+                    val dim = mCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+                    var mSec = 0L
+                    var mWords = 0L
+                    var mPages = 0L
+                    for (d in 1..dim) {
+                        val key = formatDateKey(targetYear, m, d)
+                        val stat = allStats[key] ?: continue
+                        periodDays.add(stat)
+                        mSec += stat.readingSeconds
+                        mWords += stat.novelWords
+                        mPages += stat.comicPages
+                    }
+                    trendBars.add(
+                        TrendBarItem(
+                            label = "${m}月",
+                            fullLabel = "${targetYear}年${m}月",
+                            readingSeconds = mSec,
+                            novelWords = mWords,
+                            comicPages = mPages,
+                            isCurrent = targetYear == curYear && m == curMonth,
+                        ),
+                    )
+                }
+            }
+
+            StatsPeriodKind.All -> {
+                title = "累计阅读总览"
+                subtitle = "全部历史阅读档案"
+                val sortedKeys = allStats.keys.sorted()
+                for (k in sortedKeys) {
+                    allStats[k]?.let { periodDays.add(it) }
+                }
+                totalSpanDays = max(periodDays.size, 1)
+                // 最近 6 个月月度柱状图
+                for (mOff in -5..0) {
+                    val mCal = (todayCal.clone() as Calendar).apply {
+                        set(Calendar.DAY_OF_MONTH, 1)
+                        add(Calendar.MONTH, mOff)
+                    }
+                    val y = mCal.get(Calendar.YEAR)
+                    val m = mCal.get(Calendar.MONTH) + 1
+                    val dim = mCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+                    var mSec = 0L
+                    var mWords = 0L
+                    var mPages = 0L
+                    for (d in 1..dim) {
+                        val stat = allStats[formatDateKey(y, m, d)] ?: continue
+                        mSec += stat.readingSeconds
+                        mWords += stat.novelWords
+                        mPages += stat.comicPages
+                    }
+                    trendBars.add(
+                        TrendBarItem(
+                            label = "${m}月",
+                            fullLabel = "${y}年${m}月",
+                            readingSeconds = mSec,
+                            novelWords = mWords,
+                            comicPages = mPages,
+                            isCurrent = mOff == 0,
+                        ),
+                    )
+                }
+            }
+        }
+
+        var totalSeconds = 0L
+        var totalWords = 0L
+        var totalPages = 0L
+        var activeDays = 0
+        val hourly = LongArray(24)
+        val mergedBooks = LinkedHashMap<String, BookReadingEntry>()
+
+        for (day in periodDays) {
+            totalSeconds += day.readingSeconds
+            totalWords += day.novelWords
+            totalPages += day.comicPages
+            if (day.hasActivity) activeDays++
+            for ((hr, sec) in day.hourlySeconds) {
+                if (hr in 0..23) hourly[hr] += sec
+            }
+            for ((bk, entry) in day.books) {
+                val prev = mergedBooks[bk]
+                mergedBooks[bk] = if (prev == null) {
+                    entry
+                } else {
+                    prev.copy(
+                        title = entry.title.ifBlank { prev.title },
+                        readingSeconds = prev.readingSeconds + entry.readingSeconds,
+                        novelWords = prev.novelWords + entry.novelWords,
+                        comicPages = prev.comicPages + entry.comicPages,
+                    )
+                }
+            }
+        }
+
+        val topBooks = mergedBooks.values
+            .sortedWith(
+                compareByDescending<BookReadingEntry> { it.readingSeconds }
+                    .thenByDescending { it.novelWords + it.comicPages * 200L },
+            )
+            .take(12)
+
+        val avgDailySeconds = if (activeDays > 0) totalSeconds / activeDays else 0L
+        val peakInsight = buildPeakInsight(hourly)
+
+        return PeriodReadingReport(
+            kind = kind,
+            title = title,
+            subtitle = subtitle,
+            totalSeconds = totalSeconds,
+            totalNovelWords = totalWords,
+            totalComicPages = totalPages,
+            activeDays = activeDays,
+            totalSpanDays = totalSpanDays,
+            streakDays = streak,
+            avgDailySeconds = avgDailySeconds,
+            trendBars = trendBars,
+            hourlySeconds = hourly,
+            peakInsight = peakInsight,
+            topBooks = topBooks,
+            canStepForward = kind != StatsPeriodKind.All && safeOffset < 0,
+        )
+    }
+
+    internal fun buildPeakInsight(hourly: LongArray): PeakReadingInsight {
+        var bestHour = -1
+        var bestSec = 0L
+        for (h in 0 until 24) {
+            if (hourly[h] > bestSec) {
+                bestSec = hourly[h]
+                bestHour = h
+            }
+        }
+        if (bestHour < 0 || bestSec <= 0L) {
+            return PeakReadingInsight(
+                peakHour = -1,
+                windowLabel = "暂无时段记录",
+                personaTitle = "静待开卷",
+                personaSubtitle = "多读几章小说或漫画，就能绘出你的专属高峰时段",
+                peakSeconds = 0L,
+            )
+        }
+        val endHour = (bestHour + 1) % 24
+        val windowLabel = String.format(Locale.US, "%02d:00 - %02d:00", bestHour, endHour)
+        val (title, desc) = when (bestHour) {
+            in 0..4 -> "深夜巡航者" to "万物沉睡时，文字和画面最能陪你入戏"
+            in 5..7 -> "晨光早读派" to "趁清晨思绪最清澈，先翻开今日第一卷"
+            in 8..11 -> "上午专注派" to "上午精力充沛，是你最稳健的阅读黄金期"
+            in 12..14 -> "午间漫游者" to "午休片刻钻进故事里，是最解压的充电方式"
+            in 15..17 -> "午后沉浸派" to "斜阳正好，最适合慢悠悠啃完几章长篇"
+            in 18..20 -> "晚风归卷派" to "结束一天忙碌后，用阅读给情绪慢慢降温"
+            else -> "夜读守护者" to "临睡前的一段好故事，是你每天的固定仪式感"
+        }
+        return PeakReadingInsight(
+            peakHour = bestHour,
+            windowLabel = windowLabel,
+            personaTitle = title,
+            personaSubtitle = desc,
+            peakSeconds = bestSec,
+        )
     }
 
     /** 计算指定年月的月度阅读统计。 */
@@ -280,7 +735,6 @@ object ReadingStatsStore {
         )
         val todayDow = todayCal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY // 0=Sun..6=Sat
 
-        // 计算本周周六作为网格最后一个格子，往前推 weeks * 7 - 1 天即为第一列周日
         val endCal = (todayCal.clone() as Calendar).apply {
             add(Calendar.DAY_OF_YEAR, 6 - todayDow)
         }
@@ -319,7 +773,7 @@ object ReadingStatsStore {
             cursor.add(Calendar.DAY_OF_YEAR, 1)
         }
 
-        val maxScore = max(scores.maxOrNull() ?: 0.0, 60.0) // 至少 60 分（约 1 小时阅读）为满档，避免读 2 分钟就全亮深绿
+        val maxScore = max(scores.maxOrNull() ?: 0.0, 60.0)
         val cells = rawStats.map { (key, stat) ->
             if (stat == null) {
                 HeatmapCell(dateKey = key, level = -1, readingSeconds = 0L, novelWords = 0L, comicPages = 0L)
@@ -366,7 +820,6 @@ object ReadingStatsStore {
             cursor.get(Calendar.MONTH) + 1,
             cursor.get(Calendar.DAY_OF_MONTH),
         )
-        // 如果今天还没开始读，允许从昨天起算当前连续天数
         if (allStats[todayKeyStr]?.hasActivity != true) {
             cursor.add(Calendar.DAY_OF_YEAR, -1)
         }
@@ -404,6 +857,19 @@ object ReadingStatsStore {
                 String.format(Locale.US, "%.1f", rounded10 / 10.0)
             }
             FormattedDuration(value = text, unit = "小时")
+        }
+    }
+
+    /** 完整友好时长文本，如 "2小时15分" / "42分钟" / "不到1分钟"。 */
+    fun formatDetailedDuration(seconds: Long): String {
+        if (seconds <= 0L) return "0分钟"
+        if (seconds < 60L) return "${seconds}秒"
+        val hours = seconds / 3600L
+        val mins = (seconds % 3600L) / 60L
+        return when {
+            hours > 0L && mins > 0L -> "${hours}小时${mins}分"
+            hours > 0L -> "${hours}小时"
+            else -> "${mins}分钟"
         }
     }
 

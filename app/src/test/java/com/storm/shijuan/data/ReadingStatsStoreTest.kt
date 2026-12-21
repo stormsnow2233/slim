@@ -66,4 +66,46 @@ class ReadingStatsStoreTest {
         assertEquals("12.8万", ReadingStatsStore.formatCount(128_400L))
         assertEquals(5, ReadingStatsStore.countEffectiveChars("  你好，世界 \n\t"))
     }
+
+    @Test
+    fun periodReportAggregatesBooksAndPeakHours() {
+        val nowMs = calMs(2026, 12, 21) // Monday
+        val data = mapOf(
+            "2026-12-21" to DailyReadingStat(
+                dateKey = "2026-12-21",
+                readingSeconds = 2400L,
+                novelWords = 12000L,
+                comicPages = 30L,
+                hourlySeconds = mapOf(22 to 600L, 23 to 1800L),
+                books = mapOf(
+                    "novel-1" to BookReadingEntry("novel-1", "诡秘之主", isComic = false, readingSeconds = 1800L, novelWords = 12000L),
+                    "comic-1" to BookReadingEntry("comic-1", "电锯人", isComic = true, readingSeconds = 600L, comicPages = 30L),
+                ),
+            ),
+            "2026-12-15" to DailyReadingStat(
+                dateKey = "2026-12-15",
+                readingSeconds = 1200L,
+                novelWords = 6000L,
+                hourlySeconds = mapOf(23 to 1200L),
+                books = mapOf(
+                    "novel-1" to BookReadingEntry("novel-1", "诡秘之主", isComic = false, readingSeconds = 1200L, novelWords = 6000L),
+                ),
+            ),
+        )
+
+        val roundTrip = ReadingStatsStore.parseJson(ReadingStatsStore.serializeJson(data))
+        assertEquals(data, roundTrip)
+
+        val monthReport = ReadingStatsStore.buildPeriodReport(data, StatsPeriodKind.Month, offset = 0, nowMs = nowMs)
+        assertEquals(3600L, monthReport.totalSeconds)
+        assertEquals(18000L, monthReport.totalNovelWords)
+        assertEquals(30L, monthReport.totalComicPages)
+        assertEquals(2, monthReport.activeDays)
+        assertEquals(23, monthReport.peakInsight.peakHour)
+        assertEquals("23:00 - 00:00", monthReport.peakInsight.windowLabel)
+        assertEquals(2, monthReport.topBooks.size)
+        assertEquals("诡秘之主", monthReport.topBooks.first().title)
+        assertEquals(3000L, monthReport.topBooks.first().readingSeconds)
+        assertEquals(18000L, monthReport.topBooks.first().novelWords)
+    }
 }

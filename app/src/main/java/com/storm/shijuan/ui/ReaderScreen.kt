@@ -103,9 +103,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - 退到后台或离开阅读器时立刻结算残余秒数并刷新桌面小组件
  */
 @Composable
-internal fun ReadingSessionTimeTracker() {
+internal fun ReadingSessionTimeTracker(
+    bookId: String = "",
+    bookTitle: String = "",
+    isComic: Boolean = false,
+) {
     val ctx = LocalContext.current.applicationContext
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val curBookId by rememberUpdatedState(bookId)
+    val curBookTitle by rememberUpdatedState(bookTitle)
+    val curIsComic by rememberUpdatedState(isComic)
     var isResumed by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
     }
@@ -116,7 +123,14 @@ internal fun ReadingSessionTimeTracker() {
         val elapsedSec = ((now - segmentStartMs) / 1000L).coerceIn(0L, 600L)
         segmentStartMs = now
         if (elapsedSec > 0L) {
-            ReadingStatsStore.recordReadingSeconds(ctx, elapsedSec, forceWidgetRefresh = forceWidgetRefresh)
+            ReadingStatsStore.recordReadingSeconds(
+                context = ctx,
+                deltaSeconds = elapsedSec,
+                bookId = curBookId,
+                bookTitle = curBookTitle,
+                isComic = curIsComic,
+                forceWidgetRefresh = forceWidgetRefresh,
+            )
         } else if (forceWidgetRefresh) {
             ReadingStatsStore.notifyWidgetsNow(ctx)
         }
@@ -384,8 +398,12 @@ fun ReaderScreen(
         onProgress(index, chapter?.name ?: "", p, page, currentChapters.size)
     }
 
-    // 阅读时长与字数统计（用于桌面小组件）
-    ReadingSessionTimeTracker()
+    // 阅读时长与字数统计（用于桌面小组件与应用内统计）
+    ReadingSessionTimeTracker(
+        bookId = currentBook.url,
+        bookTitle = currentBook.name,
+        isComic = false,
+    )
     val countedPages = remember { HashSet<String>() }
     val scrollMaxRatios = remember { HashMap<String, Float>() }
 
@@ -396,7 +414,12 @@ fun ReaderScreen(
                 val chars = ReadingStatsStore.countEffectiveChars(pageContents[currentPage])
                 if (chars > 0) {
                     withContext(Dispatchers.IO) {
-                        ReadingStatsStore.recordNovelWords(ctx, chars.toLong())
+                        ReadingStatsStore.recordNovelWords(
+                            context = ctx,
+                            deltaWords = chars.toLong(),
+                            bookId = currentBook.url,
+                            bookTitle = currentBook.name,
+                        )
                     }
                 }
             }
@@ -410,7 +433,12 @@ fun ReaderScreen(
                 val chars = ReadingStatsStore.countEffectiveChars(text)
                 if (chars > 0) {
                     withContext(Dispatchers.IO) {
-                        ReadingStatsStore.recordNovelWords(ctx, chars.toLong())
+                        ReadingStatsStore.recordNovelWords(
+                            context = ctx,
+                            deltaWords = chars.toLong(),
+                            bookId = currentBook.url,
+                            bookTitle = currentBook.name,
+                        )
                     }
                 }
             }
@@ -421,6 +449,7 @@ fun ReaderScreen(
     LaunchedEffect(currentBook.url, index, prefs.pageMode, loading) {
         if (!prefs.isPaged && !loading) {
             val bookUrl = currentBook.url
+            val bookName = currentBook.name
             val chapterIndex = index
             snapshotFlow { scrollState.value }
                 .debounce(500L)
@@ -437,7 +466,12 @@ fun ReaderScreen(
                             val deltaWords = ((ratio - prevMax) * totalChars).toLong()
                             if (deltaWords > 0L) {
                                 withContext(Dispatchers.IO) {
-                                    ReadingStatsStore.recordNovelWords(ctx, deltaWords)
+                                    ReadingStatsStore.recordNovelWords(
+                                        context = ctx,
+                                        deltaWords = deltaWords,
+                                        bookId = bookUrl,
+                                        bookTitle = bookName,
+                                    )
                                 }
                             }
                         }
