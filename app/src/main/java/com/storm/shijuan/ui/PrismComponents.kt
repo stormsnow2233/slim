@@ -2,6 +2,7 @@ package com.storm.shijuan.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -15,6 +16,7 @@ import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -276,13 +278,49 @@ fun prismFloatingColor(): Color {
 fun prismDividerColor(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
 
 /**
- * FlClash 风格分组卡片：中性填充层级，无描边、无阴影。
+ * FlClash / Prism 交错入场动效：
+ * 列表或卡片首次出现时以极轻快的淡入 + 轻微上浮 + 0.97->1.0 缩放逐项涟漪浮现。
+ * 仅在 Prism 主题且非墨水屏下启用，避免列表快速滚动时造成干扰（超过 maxAnimatedIndex 立即静止显示）。
+ */
+@Composable
+fun Modifier.prismStaggeredEnter(
+    index: Int,
+    maxAnimatedIndex: Int = 10,
+    offsetY: Dp = 16.dp,
+): Modifier {
+    val active = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    if (!active || index > maxAnimatedIndex) return this
+    val progress = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    val offsetPx = with(density) { offsetY.toPx() }
+    LaunchedEffect(Unit) {
+        val delayMs = (index.coerceAtLeast(0) * 28L).coerceAtMost(240L)
+        if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+        )
+    }
+    return this.graphicsLayer {
+        val p = progress.value.coerceIn(0f, 1.05f)
+        val clamped = p.coerceIn(0f, 1f)
+        alpha = clamped
+        translationY = (1f - clamped) * offsetPx
+        val s = 0.968f + 0.032f * p
+        scaleX = s
+        scaleY = s
+    }
+}
+
+/**
+ * FlClash 风格分组卡片：中性填充层级，无描边、无阴影，内容增减时自带物理弹簧尺寸过渡。
  */
 @Composable
 fun PrismCardGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isEink = LocalEinkMode.current
     val shape = RoundedCornerShape(16.dp)
     Surface(
         modifier = modifier.fillMaxWidth().clip(shape),
@@ -291,12 +329,20 @@ fun PrismCardGroup(
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isEink) Modifier
+                    else Modifier.animateContentSize(animationSpec = PrismMotion.ContentSizeSpring)
+                ),
+            content = content,
+        )
     }
 }
 
 /**
- * FlClash / Material 3 风格列表行：标准 ripple ink，无边框、无色块图标底座。
+ * FlClash / Material 3 风格列表行：按压物理微缩 + 图标轻弹 + 箭头微推 + 副标题渐变过渡。
  */
 @Composable
 fun PrismPreferenceItem(
@@ -308,11 +354,45 @@ fun PrismPreferenceItem(
     onClick: (() -> Unit)? = null,
     endAction: @Composable (() -> Unit)? = null,
 ) {
+    val isEink = LocalEinkMode.current
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !isEink
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val rowScale by animateFloatAsState(
+        targetValue = if (isPrism && onClick != null && isPressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 580f),
+        label = "prism-pref-scale",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (isPrism && onClick != null && isPressed) 1.09f else 1f,
+        animationSpec = spring(dampingRatio = 0.60f, stiffness = 520f),
+        label = "prism-pref-icon-scale",
+    )
+    val chevronShiftPx by animateFloatAsState(
+        targetValue = if (isPrism && onClick != null && isPressed) 6f else 0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 540f),
+        label = "prism-pref-chevron",
+    )
+    val activeIconTint by animateColorAsState(
+        targetValue = if (isPrism && onClick != null && isPressed) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(140),
+        label = "prism-pref-icon-tint",
+    )
+
     val rowModifier = Modifier
         .fillMaxWidth()
+        .graphicsLayer {
+            scaleX = rowScale
+            scaleY = rowScale
+        }
         .then(
             if (onClick != null) {
-                Modifier.clickable(onClick = onClick)
+                Modifier.clickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = onClick,
+                )
             } else Modifier
         )
         .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -324,8 +404,13 @@ fun PrismPreferenceItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
+                tint = activeIconTint,
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    },
             )
             Spacer(Modifier.width(16.dp))
         }
@@ -339,12 +424,31 @@ fun PrismPreferenceItem(
             )
             if (subtitle.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 18.sp,
-                )
+                if (isPrism) {
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = subtitle,
+                        transitionSpec = {
+                            (androidx.compose.animation.fadeIn(tween(180)) +
+                                androidx.compose.animation.slideInVertically(tween(180)) { it / 3 }) togetherWith
+                                androidx.compose.animation.fadeOut(tween(100))
+                        },
+                        label = "prism-pref-subtitle",
+                    ) { sub ->
+                        Text(
+                            text = sub,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = subtitle,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 18.sp,
+                    )
+                }
             }
         }
         if (endAction != null) {
@@ -355,15 +459,17 @@ fun PrismPreferenceItem(
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isPressed) 0.85f else 0.45f),
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer { translationX = chevronShiftPx },
             )
         }
     }
 }
 
 /**
- * FlClash 使用 Material 3 标准开关与 ripple，轨道为中性表面色。
+ * FlClash / Material 3 开关：切换时带物理弹簧微弹反馈与细腻触感。
  */
 @Composable
 fun PrismSwitch(
@@ -373,10 +479,29 @@ fun PrismSwitch(
     enabled: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    val bounce = remember { Animatable(1f) }
+    LaunchedEffect(checked) {
+        if (!isPrism) return@LaunchedEffect
+        bounce.snapTo(0.92f)
+        bounce.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.48f, stiffness = 560f),
+        )
+    }
     Switch(
         checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
+        onCheckedChange = if (onCheckedChange != null) {
+            { next ->
+                if (isPrism) HapticUtil.tick(ctx)
+                onCheckedChange(next)
+            }
+        } else null,
+        modifier = modifier.graphicsLayer {
+            scaleX = bounce.value
+            scaleY = bounce.value
+        },
         enabled = enabled,
         colors = SwitchDefaults.colors(
             checkedThumbColor = scheme.onPrimary,
@@ -430,20 +555,76 @@ fun PrismSlider(
 }
 
 /**
- * FlClash 风格按压：直接交给 Material 的 state layer / ripple，不做缩放。
+ * FlClash 风格物理弹簧按压微缩反馈：按压轻柔下沉、松手干脆回弹，同时保留 Material ripple。
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun Modifier.prismPressable(
     onClick: (() -> Unit)?,
     enabled: Boolean = true,
-    pressScale: Float = 0.97f,
+    pressScale: Float = 0.968f,
 ): Modifier {
     if (onClick == null) return this
-    return this.clickable(enabled = enabled, onClick = onClick)
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    if (!isPrism) return this.clickable(enabled = enabled, onClick = onClick)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) pressScale else 1f,
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 560f),
+        label = "prism-press-scale",
+    )
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = androidx.compose.material3.ripple(),
+            enabled = enabled,
+            onClick = onClick,
+        )
 }
 
-/** FlClash 风格对话框：Material 3 浮层色、无描边、弹簧缩放入场。 */
+/** 支持长按的 FlClash 物理弹簧按压微缩修饰符（适用于书架书籍卡片等 combinedClickable 场景） */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.prismCombinedPressable(
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    pressScale: Float = 0.956f,
+): Modifier {
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    if (!isPrism) {
+        return this.combinedClickable(
+            enabled = enabled,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) pressScale else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 540f),
+        label = "prism-combined-scale",
+    )
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .combinedClickable(
+            interactionSource = interactionSource,
+            indication = androidx.compose.material3.ripple(),
+            enabled = enabled,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+}
+
+/** FlClash 风格对话框：Material 3 浮层色、弹簧缩放 + 柔和上浮入场 + 对称优雅收起。 */
 @Composable
 fun PrismDialog(
     onDismissRequest: () -> Unit,
@@ -452,35 +633,53 @@ fun PrismDialog(
     confirmButton: @Composable () -> Unit,
     dismissButton: @Composable () -> Unit,
 ) {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val scale by animateFloatAsState(
-        targetValue = if (shown) 1f else 0.92f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-        label = "prism-dialog-scale",
-    )
-    val alpha by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(160, easing = PrismMotion.EmphasizedEasing),
-        label = "prism-dialog-alpha",
-    )
+    val progress = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val dismissCallback by rememberUpdatedState(onDismissRequest)
+    val density = LocalDensity.current
+    val liftPx = with(density) { 14.dp.toPx() }
+
+    fun dismissSmoothly() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            progress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(135, easing = FastOutLinearInEasing),
+            )
+            dismissCallback()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        )
+    }
+
     Dialog(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = { dismissSmoothly() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        val p = progress.value
+        val clamped = p.coerceIn(0f, 1f)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 26.dp)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    this.alpha = alpha
+                    val s = 0.90f + 0.10f * p.coerceIn(0f, 1.06f)
+                    scaleX = s
+                    scaleY = s
+                    alpha = clamped
+                    translationY = (1f - clamped) * liftPx
                 },
             shape = RoundedCornerShape(28.dp),
             color = prismFloatingColor(),
             tonalElevation = 0.dp,
-            shadowElevation = 6.dp,
+            shadowElevation = 8.dp,
         ) {
             Column(Modifier.padding(24.dp)) {
                 title()

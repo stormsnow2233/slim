@@ -546,8 +546,9 @@ fun SearchScreen(
                     .adaptiveOverScroll()
                     .navigationBarsPadding(),
             ) {
-                items(merged, key = { it.name + it.primary.sourceId }) { m ->
-                    Box(Modifier.animateItem()) {
+                items(merged.size, key = { merged[it].name + merged[it].primary.sourceId }) { idx ->
+                    val m = merged[idx]
+                    Box(Modifier.animateItem().prismStaggeredEnter(index = idx, maxAnimatedIndex = 8)) {
                         if (isMiuix) {
                             top.yukonga.miuix.kmp.basic.Card(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -573,7 +574,7 @@ private fun BookRow(m: MergedBook, onOpen: (Book) -> Unit, modifier: Modifier = 
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable { onOpen(b) }
+            .prismPressable(onClick = { onOpen(b) }, pressScale = 0.975f)
             .padding(vertical = 10.dp, horizontal = 4.dp),
     ) {
         BookCover(

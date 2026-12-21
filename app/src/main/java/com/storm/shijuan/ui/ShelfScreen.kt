@@ -5,6 +5,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +96,7 @@ fun ShelfScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
     val isLiquidGlass = LocalLiquidGlassEnabled.current
 
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
@@ -224,69 +233,136 @@ fun ShelfScreen(
         )
     }
 
+    val shelfListState = rememberPersistedLazyListState("shelf_main")
+    val isScrolledUnder by remember {
+        derivedStateOf {
+            shelfListState.firstVisibleItemIndex > 0 || shelfListState.firstVisibleItemScrollOffset > 14
+        }
+    }
+    var fabExpanded by remember { mutableStateOf(true) }
+    LaunchedEffect(shelfListState, isPrism) {
+        if (!isPrism) {
+            fabExpanded = true
+            return@LaunchedEffect
+        }
+        var prevIdx = shelfListState.firstVisibleItemIndex
+        var prevOff = shelfListState.firstVisibleItemScrollOffset
+        snapshotFlow { shelfListState.firstVisibleItemIndex to shelfListState.firstVisibleItemScrollOffset }
+            .collect { (idx, off) ->
+                if (idx == 0 && off < 24) {
+                    fabExpanded = true
+                } else if (idx > prevIdx || (idx == prevIdx && off > prevOff + 16)) {
+                    fabExpanded = false
+                } else if (idx < prevIdx || (idx == prevIdx && off < prevOff - 16)) {
+                    fabExpanded = true
+                }
+                prevIdx = idx
+                prevOff = off
+            }
+    }
+
+    val topBarBg by animateColorAsState(
+        targetValue = if (isPrism && isScrolledUnder) {
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(220, easing = PrismMotion.EmphasizedEasing),
+        label = "shelf-topbar-bg",
+    )
+    val topBarDividerAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isPrism && isScrolledUnder) 0.45f else 0f,
+        animationSpec = tween(220),
+        label = "shelf-topbar-div",
+    )
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            // 顶部总标题与抽屉按钮
+            // 顶部总标题与抽屉按钮（Prism 滚动时平滑浮现表面底色与微细分隔线）
             Surface(
-                color = Color.Transparent,
+                color = topBarBg,
                 contentColor = MaterialTheme.colorScheme.onBackground,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DrawerButton(onClick = onOpenDrawer)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "书架",
-                            style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        if (offline) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DrawerButton(onClick = onOpenDrawer)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                "离线模式（本地书架）",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                "书架",
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
-                        }
-                    }
-                    if (store.isNoticeEnabled) {
-                        val hasUnread = notices.firstOrNull()?.let { it.id != readNoticeId } == true
-                        IconButton(onClick = {
-                            notices.firstOrNull()?.let {
-                                readNoticeId = it.id
-                                store.setReadNoticeId(it.id)
-                            }
-                            showNoticeDialog = true
-                        }) {
-                            Box {
-                                Icon(
-                                    if (hasUnread) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone,
-                                    contentDescription = "公告",
-                                    tint = if (hasUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (offline) {
+                                Text(
+                                    "离线模式（本地书架）",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (hasUnread) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .align(Alignment.TopEnd)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        if (store.isNoticeEnabled) {
+                            val hasUnread = notices.firstOrNull()?.let { it.id != readNoticeId } == true
+                            val pulseScale = if (isPrism && hasUnread) {
+                                val inf = rememberInfiniteTransition(label = "notice-pulse")
+                                inf.animateFloat(
+                                    initialValue = 0.88f,
+                                    targetValue = 1.24f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(900),
+                                        repeatMode = RepeatMode.Reverse,
+                                    ),
+                                    label = "notice-dot",
+                                ).value
+                            } else 1f
+                            IconButton(onClick = {
+                                notices.firstOrNull()?.let {
+                                    readNoticeId = it.id
+                                    store.setReadNoticeId(it.id)
+                                }
+                                showNoticeDialog = true
+                            }) {
+                                Box {
+                                    Icon(
+                                        if (hasUnread) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone,
+                                        contentDescription = "公告",
+                                        tint = if (hasUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    if (hasUnread) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .align(Alignment.TopEnd)
+                                                .graphicsLayer {
+                                                    scaleX = pulseScale
+                                                    scaleY = pulseScale
+                                                }
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.error)
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
+                    if (topBarDividerAlpha > 0.01f) {
+                        HorizontalDivider(
+                            thickness = 0.6.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = topBarDividerAlpha),
+                        )
                     }
                 }
             }
 
             LazyColumn(
-                state = rememberPersistedLazyListState("shelf_main"),
+                state = shelfListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             ) {
@@ -351,7 +427,8 @@ fun ShelfScreen(
                                         modifier = Modifier
                                             .width(88.dp)
                                             .animateItem()
-                                            .combinedClickable(
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .prismCombinedPressable(
                                                 onClick = { onOpenNovelRecord(rec) },
                                                 onLongClick = { onRemoveNovelRecord(rec.book) },
                                             )
@@ -452,12 +529,17 @@ fun ShelfScreen(
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            for (item in chunk) {
-                                Box(modifier = Modifier.weight(1f)) {
+                            for ((colIdx, item) in chunk.withIndex()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .prismStaggeredEnter(index = rowIdx * 3 + colIdx, maxAnimatedIndex = 8),
+                                ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .combinedClickable(
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .prismCombinedPressable(
                                                 onClick = { onOpenNovel(item) },
                                                 onLongClick = { menuForNovel = item },
                                             )
@@ -606,7 +688,8 @@ fun ShelfScreen(
                                         modifier = Modifier
                                             .width(88.dp)
                                             .animateItem()
-                                            .clickable { onOpenComicRecord(rec) }
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .prismPressable(onClick = { onOpenComicRecord(rec) }, pressScale = 0.956f)
                                     ) {
                                         BookCover(
                                             cover = rec.comic.cover,
@@ -682,12 +765,17 @@ fun ShelfScreen(
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            for (c in chunk) {
-                                Box(modifier = Modifier.weight(1f)) {
+                            for ((colIdx, c) in chunk.withIndex()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .prismStaggeredEnter(index = rowIdx * 3 + colIdx, maxAnimatedIndex = 8),
+                                ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .combinedClickable(
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .prismCombinedPressable(
                                                 onClick = { onOpenComic(c) },
                                                 onLongClick = { menuForComic = c },
                                             )
@@ -790,6 +878,7 @@ fun ShelfScreen(
         }
         ExtendedFloatingActionButton(
             onClick = openPicker,
+            expanded = fabExpanded,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 20.dp, bottom = 24.dp)

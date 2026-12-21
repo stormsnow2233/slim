@@ -11,10 +11,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -37,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -405,11 +408,17 @@ fun DetailScreen(
                             BookCover(
                                 cover = full.cover,
                                 name = full.name,
-                                modifier = Modifier.size(width = 104.dp, height = 148.dp),
+                                modifier = Modifier
+                                    .size(width = 104.dp, height = 148.dp)
+                                    .prismStaggeredEnter(index = 0, offsetY = 14.dp),
                                 corner = 10.dp,
                             )
                             Spacer(Modifier.width(16.dp))
-                            Column(Modifier.weight(1f)) {
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .prismStaggeredEnter(index = 1, offsetY = 14.dp),
+                            ) {
                                 Text(
                                     full.name,
                                     style = MaterialTheme.typography.headlineMedium,
@@ -478,9 +487,14 @@ fun DetailScreen(
 
                         Spacer(Modifier.height(18.dp))
 
-                        // 简介
+                        // 简介（支持平滑弹簧展开/收起）
                         if (full.intro.isNotBlank()) {
-                            Column(Modifier.padding(horizontal = 20.dp)) {
+                            Column(
+                                Modifier
+                                    .padding(horizontal = 20.dp)
+                                    .prismStaggeredEnter(index = 2, offsetY = 12.dp)
+                                    .animateContentSize(animationSpec = PrismMotion.ContentSizeSpring),
+                            ) {
                                 Text(
                                     full.intro,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -500,11 +514,21 @@ fun DetailScreen(
                         }
 
                         // 操作行
+                        val isPrismDetail = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+                        val sortRotation by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = if (orderAscending) 0f else 180f,
+                            animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f),
+                            label = "detail-sort-rot",
+                        )
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                                .prismStaggeredEnter(index = 3, offsetY = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             TextButton(onClick = {
+                                if (isPrismDetail) HapticUtil.tick(ctx)
                                 if (inShelf) {
                                     store.removeFromShelf(full.url, full.sourceId)
                                     inShelf = false
@@ -520,10 +544,22 @@ fun DetailScreen(
                                 }
                                 onShelfChanged()
                             }) {
-                                Icon(
-                                    if (inShelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                    null, Modifier.size(18.dp),
-                                )
+                                androidx.compose.animation.AnimatedContent(
+                                    targetState = inShelf,
+                                    transitionSpec = {
+                                        (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                                            androidx.compose.animation.scaleIn(
+                                                androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 520f),
+                                                initialScale = 0.72f,
+                                            )) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))
+                                    },
+                                    label = "detail-shelf-icon",
+                                ) { saved ->
+                                    Icon(
+                                        if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                        null, Modifier.size(18.dp),
+                                    )
+                                }
                                 Spacer(Modifier.width(5.dp))
                                 Text(if (inShelf) "已在书架" else "加入书架")
                             }
@@ -533,11 +569,20 @@ fun DetailScreen(
                                 Text("目录")
                             }
                             TextButton(
-                                onClick = { orderAscending = !orderAscending },
+                                onClick = {
+                                    if (isPrismDetail) HapticUtil.tick(ctx)
+                                    orderAscending = !orderAscending
+                                },
                                 enabled = !full.external,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                             ) {
-                                Icon(Icons.Rounded.SwapVert, null, Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Rounded.SwapVert,
+                                    null,
+                                    Modifier
+                                        .size(16.dp)
+                                        .graphicsLayer { rotationZ = if (isPrismDetail) sortRotation else 0f },
+                                )
                                 Spacer(Modifier.width(4.dp))
                                 Text(if (orderAscending) "正序" else "倒序", fontSize = 12.sp)
                             }

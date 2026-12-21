@@ -237,4 +237,5 @@ object PrismMotion {
     /** 控件点击 / 开关切换：轻快、不过冲。 */
     val SnappySpring = spring<Float>(dampingRatio = 0.82f, stiffness = 650f)
     val SoftSpring = spring<Float>(dampingRatio = 0.90f, stiffness = 380f)
+    val ContentSizeSpring = spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 0.86f, stiffness = 400f)
 }

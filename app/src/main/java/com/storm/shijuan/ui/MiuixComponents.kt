@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -540,7 +541,7 @@ fun AdaptiveLinearProgressIndicator(
         }
     } else {
         LinearProgressIndicator(
-            progress = progress,
+            progress = { animatedProgress.coerceIn(0f, 1f) },
             modifier = modifier.clip(CircleShape),
             color = color,
             trackColor = trackColor,
@@ -550,7 +551,7 @@ fun AdaptiveLinearProgressIndicator(
 }
 
 /**
- * 分段选择器：MiuiX 是带阴影的 HyperOS 白药丸；Prism/FlClash 是 inset 轨道 + primary 实心选中块。
+ * 分段选择器：MiuiX 是带阴影的 HyperOS 白药丸；Prism/FlClash 是 inset 轨道 + 弹性滑动主色胶囊指示器。
  */
 @Composable
 fun <T> MiuixSegmentedPicker(
@@ -560,9 +561,31 @@ fun <T> MiuixSegmentedPicker(
     modifier: Modifier = Modifier,
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
+    val isEink = LocalEinkMode.current
+    val ctx = LocalContext.current
     val outerShape = if (isMiuix) RoundedCornerShape(22.dp) else CircleShape
     val itemShape = if (isMiuix) RoundedCornerShape(18.dp) else CircleShape
-    Row(
+    val selectedIndex = remember(items, selectedItem) {
+        items.indexOfFirst { it.first == selectedItem }.coerceAtLeast(0)
+    }
+    val itemRects = remember(items.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val targetRect = itemRects[selectedIndex]
+    val pillLeft by animateFloatAsState(
+        targetValue = targetRect?.first ?: 0f,
+        animationSpec = if (isEink) androidx.compose.animation.core.snap()
+        else spring(dampingRatio = 0.76f, stiffness = 460f),
+        label = "segmented-pill-x",
+    )
+    val pillWidth by animateFloatAsState(
+        targetValue = targetRect?.second ?: 0f,
+        animationSpec = if (isEink) androidx.compose.animation.core.snap()
+        else spring(dampingRatio = 0.76f, stiffness = 460f),
+        label = "segmented-pill-w",
+    )
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val pillBg = if (isMiuix) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary
+
+    Box(
         modifier = modifier
             .clip(outerShape)
             .background(
@@ -570,42 +593,70 @@ fun <T> MiuixSegmentedPicker(
                 else prismInsetColor()
             )
             .padding(if (isMiuix) 3.dp else 4.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        items.forEach { (key, label) ->
-            val isSelected = selectedItem == key
-
-            val pillBg = when {
-                !isSelected -> Color.Transparent
-                isMiuix -> MaterialTheme.colorScheme.surface
-                else -> MaterialTheme.colorScheme.primary
-            }
-
-            val textColor = when {
-                isSelected && isMiuix -> MaterialTheme.colorScheme.primary
-                isSelected -> MaterialTheme.colorScheme.onPrimary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-
+        // 底层弹性滑动胶囊：从上一个选中项平滑滑向当前选中项
+        if (targetRect != null && pillWidth > 0f) {
             Box(
                 modifier = Modifier
-                    .clip(itemShape)
-                    .then(
-                        if (isSelected && isMiuix) {
-                            Modifier.shadow(1.5.dp, itemShape)
-                        } else Modifier
-                    )
-                    .background(pillBg)
-                    .clickable { onSelect(key) }
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
+                    .matchParentSize(),
             ) {
-                Text(
-                    text = label,
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                    color = textColor
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .offset { IntOffset(pillLeft.roundToInt(), 0) }
+                        .width(with(density) { pillWidth.toDp() })
+                        .then(
+                            if (isMiuix) Modifier.shadow(1.5.dp, itemShape) else Modifier
+                        )
+                        .clip(itemShape)
+                        .background(pillBg),
                 )
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            items.forEachIndexed { idx, (key, label) ->
+                val isSelected = selectedItem == key
+                val textColor by animateColorAsState(
+                    targetValue = when {
+                        isSelected && isMiuix -> MaterialTheme.colorScheme.primary
+                        isSelected -> MaterialTheme.colorScheme.onPrimary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = if (isEink) androidx.compose.animation.core.snap()
+                    else androidx.compose.animation.core.tween(180),
+                    label = "segmented-text-color",
+                )
+                val fallbackBg = if (targetRect == null && isSelected) pillBg else Color.Transparent
+
+                Box(
+                    modifier = Modifier
+                        .clip(itemShape)
+                        .background(fallbackBg)
+                        .onGloballyPositioned { coords ->
+                            val x = coords.parentLayoutCoordinates?.localPositionOf(coords, androidx.compose.ui.geometry.Offset.Zero)?.x ?: 0f
+                            val w = coords.size.width.toFloat()
+                            if (itemRects[idx]?.first != x || itemRects[idx]?.second != w) {
+                                itemRects[idx] = x to w
+                            }
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (!isSelected && !isEink) HapticUtil.tick(ctx)
+                            onSelect(key)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = textColor,
+                    )
+                }
             }
         }
     }

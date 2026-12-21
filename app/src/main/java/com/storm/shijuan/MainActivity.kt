@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,6 +20,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -277,9 +280,10 @@ fun ShijuanApp(store: Store) {
     }
 
     val isPrismTheme = LocalAppThemeStyle.current == AppThemeStyle.Prism
+    val isEinkTop = LocalEinkMode.current
     val drawerOpenProgress by animateFloatAsState(
         targetValue = if (drawerState.targetValue == DrawerValue.Open) 1f else 0f,
-        animationSpec = tween(260, easing = PrismMotion.EmphasizedEasing),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
         label = "drawerOpen",
     )
 
@@ -291,6 +295,7 @@ fun ShijuanApp(store: Store) {
             SectionDrawer(
                 current = section,
                 showJm = isJmEnabled,
+                openProgress = drawerOpenProgress,
                 onPick = { s ->
                     section = s
                     route = Route.Main
@@ -308,9 +313,25 @@ fun ShijuanApp(store: Store) {
         },
     ) {
         val showOfflineBar = !online && route !is Route.Reader && route !is Route.ComicRead
+        val drawerDepthActive = isPrismTheme && !isEinkTop && drawerOpenProgress > 0.001f
+        val drawerCorner = (24f * drawerOpenProgress).dp
         Column(
             Modifier
                 .fillMaxSize()
+                .then(
+                    if (drawerDepthActive) {
+                        Modifier
+                            .graphicsLayer {
+                                val p = drawerOpenProgress.coerceIn(0f, 1f)
+                                val s = 1f - 0.035f * p
+                                scaleX = s
+                                scaleY = s
+                                translationX = 14.dp.toPx() * p
+                                shape = RoundedCornerShape(drawerCorner)
+                                clip = true
+                            }
+                    } else Modifier
+                )
                 .then(
                     if (showOfflineBar) Modifier.consumeWindowInsets(WindowInsets.statusBars)
                     else Modifier
@@ -333,8 +354,33 @@ fun ShijuanApp(store: Store) {
                         if (isEinkMode) {
                             EnterTransition.None togetherWith ExitTransition.None
                         } else if (isPrismStyle) {
-                            // Prism 主题：彻底去掉页面推入推出与淡入淡出动画，直接利落切换
-                            EnterTransition.None togetherWith ExitTransition.None
+                            // FlClash / Material 3 风格 Shared-Axis + 景深视差缩放转场
+                            val initialDepth = routeDepth(initialState)
+                            val targetDepth = routeDepth(targetState)
+                            val ease = PrismMotion.EmphasizedEasing
+                            if (targetDepth > initialDepth) {
+                                // Push 进入子页：新页从右侧轻推 + 淡入 + 轻放，旧页向后景深微缩退让
+                                (slideInHorizontally(tween(260, easing = ease)) { it / 7 } +
+                                    fadeIn(tween(210, easing = ease)) +
+                                    scaleIn(tween(260, easing = ease), initialScale = 0.975f)) togetherWith
+                                    (slideOutHorizontally(tween(240, easing = ease)) { -it / 16 } +
+                                        scaleOut(tween(240, easing = ease), targetScale = 0.955f) +
+                                        fadeOut(tween(170, easing = FastOutLinearInEasing)))
+                            } else if (targetDepth < initialDepth) {
+                                // Pop 返回上级：旧页轻推淡出微缩，底层页从景深恢复到 1.0
+                                (slideInHorizontally(tween(250, easing = ease)) { -it / 16 } +
+                                    scaleIn(tween(250, easing = ease), initialScale = 0.955f) +
+                                    fadeIn(tween(200, easing = ease))) togetherWith
+                                    (slideOutHorizontally(tween(220, easing = ease)) { it / 6 } +
+                                        scaleOut(tween(200, easing = FastOutLinearInEasing), targetScale = 0.97f) +
+                                        fadeOut(tween(150, easing = FastOutLinearInEasing)))
+                            } else {
+                                // 同级页面切换：FlClash FadeThrough 柔和缩放淡入淡出
+                                (fadeIn(tween(220, delayMillis = 50, easing = ease)) +
+                                    scaleIn(tween(240, delayMillis = 50, easing = ease), initialScale = 0.965f)) togetherWith
+                                    (fadeOut(tween(100, easing = FastOutLinearInEasing)) +
+                                        scaleOut(tween(100, easing = FastOutLinearInEasing), targetScale = 0.985f))
+                            }
                         } else {
                             val initialDepth = routeDepth(initialState)
                             val targetDepth = routeDepth(targetState)
@@ -365,8 +411,13 @@ fun ShijuanApp(store: Store) {
                                 if (isEinkMode) {
                                     EnterTransition.None togetherWith ExitTransition.None
                                 } else if (isPrismStyle) {
-                                    // FlClash 逻辑：一级主栏切换无位移动画，直接利落切换
-                                    EnterTransition.None togetherWith ExitTransition.None
+                                    // FlClash 一级主栏招牌 FadeThrough：微缩淡出 + 轻浮淡入，通透不晕人
+                                    val ease = PrismMotion.EmphasizedEasing
+                                    (fadeIn(tween(220, delayMillis = 55, easing = ease)) +
+                                        scaleIn(tween(240, delayMillis = 55, easing = ease), initialScale = 0.962f) +
+                                        slideInVertically(tween(240, delayMillis = 55, easing = ease)) { it / 28 }) togetherWith
+                                        (fadeOut(tween(105, easing = FastOutLinearInEasing)) +
+                                            scaleOut(tween(105, easing = FastOutLinearInEasing), targetScale = 0.982f))
                                 } else {
                                     val dur = if (isMiuixStyle) 210 else 260
                                     val ease = if (isMiuixStyle) miuixEasing else FastOutSlowInEasing
@@ -620,6 +671,7 @@ private fun OfflineBar(onRetry: () -> Unit) {
 private fun SectionDrawer(
     current: Section,
     showJm: Boolean = false,
+    openProgress: Float = 1f,
     onPick: (Section) -> Unit,
     onOpenCache: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
@@ -839,8 +891,18 @@ private fun SectionDrawer(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
             ) {
-                // 顶部标题区
-                Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 18.dp)) {
+                // 顶部标题区（随侧栏打开柔和浮入）
+                val p0 = openProgress.coerceIn(0f, 1f)
+                val p1 = ((openProgress - 0.08f) / 0.92f).coerceIn(0f, 1f)
+                val p2 = ((openProgress - 0.16f) / 0.84f).coerceIn(0f, 1f)
+                Column(
+                    Modifier
+                        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 18.dp)
+                        .graphicsLayer {
+                            alpha = 0.25f + 0.75f * p0
+                            translationX = -14.dp.toPx() * (1f - p0)
+                        },
+                ) {
                     Text(
                         "拾卷",
                         style = MaterialTheme.typography.headlineMedium,
@@ -859,6 +921,13 @@ private fun SectionDrawer(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = 0.20f + 0.80f * p1
+                            translationX = -20.dp.toPx() * (1f - p1)
+                            val s = 0.96f + 0.04f * p1
+                            scaleX = s
+                            scaleY = s
+                        }
                         .shadow(
                             elevation = if (isDark) 16.dp else 12.dp,
                             shape = outerShape,
@@ -1043,9 +1112,17 @@ private fun SectionDrawer(
             Spacer(Modifier.height(14.dp))
 
             // 2. 底部工具栏伪液态玻璃悬浮胶囊（下载 / 设置），固定在侧边栏最底部
+            val pBottom = ((openProgress - 0.16f) / 0.84f).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = 0.20f + 0.80f * pBottom
+                        translationX = -24.dp.toPx() * (1f - pBottom)
+                        val s = 0.96f + 0.04f * pBottom
+                        scaleX = s
+                        scaleY = s
+                    }
                     .shadow(
                         elevation = if (isDark) 14.dp else 10.dp,
                         shape = outerShape,
@@ -1064,7 +1141,7 @@ private fun SectionDrawer(
                             .fillMaxWidth()
                             .height(56.dp)
                             .clip(pillShape)
-                            .clickable { onOpenCache() }
+                            .prismPressable(onClick = onOpenCache, pressScale = 0.965f)
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1092,7 +1169,7 @@ private fun SectionDrawer(
                             .fillMaxWidth()
                             .height(56.dp)
                             .clip(pillShape)
-                            .clickable { onOpenSettings() }
+                            .prismPressable(onClick = onOpenSettings, pressScale = 0.965f)
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
