@@ -885,6 +885,7 @@ class Store(val context: Context) {
         indent = sp.getBoolean("indent", true),
         convertSimplified = sp.getBoolean("convert_simplified", false),
         fontId = sp.getString("reader_font_id", "") ?: "",
+        marginH = sp.getFloat("reader_margin_h", 14f).coerceIn(4f, 32f),
     )
 
     // ── 软件更新设置 ──
@@ -909,6 +910,7 @@ class Store(val context: Context) {
             .putBoolean("indent", p.indent)
             .putBoolean("convert_simplified", p.convertSimplified)
             .putString("reader_font_id", p.fontId)
+            .putFloat("reader_margin_h", p.marginH.coerceIn(4f, 32f))
             .apply()
     }
 

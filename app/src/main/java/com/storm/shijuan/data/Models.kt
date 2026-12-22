@@ -147,6 +147,7 @@ data class ReaderPrefs(
     val indent: Boolean = true,
     val convertSimplified: Boolean = false,
     val fontId: String = "",
+    val marginH: Float = 14f,
 ) {
     val isPaged: Boolean get() = pageMode != PAGE_MODE_SCROLL
 }

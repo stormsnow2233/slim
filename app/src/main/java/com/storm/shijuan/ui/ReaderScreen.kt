@@ -868,14 +868,14 @@ fun ReaderScreen(
                         TextPaginator.normalize(effectiveText, prefs.indent)
                     }
                     Box(Modifier.fillMaxSize()) {
-                        key(currentBook.url, index, prefs.fontSize, prefs.lineHeight, prefs.indent, prefs.convertSimplified, prefs.fontId, LocalGlobalFontId.current) {
+                        key(currentBook.url, index, prefs.fontSize, prefs.lineHeight, prefs.indent, prefs.convertSimplified, prefs.fontId, LocalGlobalFontId.current, prefs.marginH) {
                             PagedChapter(
                                 bodyText = bodyText,
                                 title = effectiveTitle,
                                 prefs = prefs,
                                 colors = theme,
                                 initialPage = targetPageForChapter,
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxSize().padding(horizontal = prefs.marginH.dp, vertical = 4.dp),
                                 hasNextChapter = index < currentChapters.lastIndex,
                                 highlights = chapterHighlights,
                                 activeSelection = activeSelection,
@@ -942,7 +942,7 @@ fun ReaderScreen(
                         Modifier
                             .fillMaxSize()
                             .verticalScroll(scrollState)
-                            .padding(horizontal = 22.dp)
+                            .padding(horizontal = prefs.marginH.dp)
                     ) {
                         Spacer(Modifier.height(10.dp))
                         ChapterTitle(effectiveTitle, chapter?.volume.orEmpty(), prefs, theme)
@@ -1694,6 +1694,14 @@ fun ReaderScreen(
                     value = prefs.lineHeight,
                     onValueChange = { prefs = prefs.copy(lineHeight = it); store.saveReaderPrefs(prefs) },
                     valueRange = 1.2f..2.4f, steps = 11,
+                )
+
+                Spacer(Modifier.height(8.dp))
+                Text("左右边距 ${prefs.marginH.roundToInt()} dp", style = MaterialTheme.typography.bodyMedium)
+                AdaptiveSlider(
+                    value = prefs.marginH,
+                    onValueChange = { prefs = prefs.copy(marginH = it); store.saveReaderPrefs(prefs) },
+                    valueRange = 4f..32f, steps = 13,
                 )
 
                 Spacer(Modifier.height(10.dp))
