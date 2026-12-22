@@ -868,7 +868,7 @@ fun ReaderScreen(
                         TextPaginator.normalize(effectiveText, prefs.indent)
                     }
                     Box(Modifier.fillMaxSize()) {
-                        key(currentBook.url, index, prefs.fontSize, prefs.lineHeight, prefs.indent, prefs.convertSimplified, prefs.fontId) {
+                        key(currentBook.url, index, prefs.fontSize, prefs.lineHeight, prefs.indent, prefs.convertSimplified, prefs.fontId, LocalGlobalFontId.current) {
                             PagedChapter(
                                 bodyText = bodyText,
                                 title = effectiveTitle,

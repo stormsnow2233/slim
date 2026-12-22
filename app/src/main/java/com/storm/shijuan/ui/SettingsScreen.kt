@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -195,8 +196,8 @@ fun SettingsScreen(
             MiuixSectionHeader("外观与主题")
             MiuixCardGroup {
                 MiuixPreferenceItem(
-                    title = "主题",
-                    subtitle = "调色盘、衍生颜色与显示模式",
+                    title = "主题与字体",
+                    subtitle = "调色盘、显示模式与全局字体",
                     icon = Icons.Rounded.Palette,
                     onClick = onOpenTheme,
                 )
@@ -1340,11 +1341,20 @@ fun ThemeSettingsScreen(store: Store, onBack: () -> Unit) {
         modifier = if (isMiuix) Modifier.nestedScroll(miuixScrollBehavior.nestedScrollConnection) else Modifier,
         containerColor = Color.Transparent,
         topBar = {
-            if (isMiuix) top.yukonga.miuix.kmp.basic.SmallTopAppBar(title = "主题", color = Color.Transparent, scrollBehavior = miuixScrollBehavior, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } })
-            else TopAppBar(title = { Text("主题") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent))
+            if (isMiuix) top.yukonga.miuix.kmp.basic.SmallTopAppBar(title = "主题与字体", color = Color.Transparent, scrollBehavior = miuixScrollBehavior, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } })
+            else TopAppBar(title = { Text("主题与字体") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent))
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).adaptiveOverScroll().verticalScroll(rememberPersistedScrollState("settings_theme")).padding(16.dp)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .adaptiveOverScroll()
+                .verticalScroll(rememberPersistedScrollState("settings_theme"))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            GlobalFontSettingsCard(store = store)
             ThemeSettingsCard(
                 currentStyle = store.currentThemeStyle,
                 onStyleChange = { store.setAppThemeStyle(it) },
@@ -1355,6 +1365,186 @@ fun ThemeSettingsScreen(store: Store, onBack: () -> Unit) {
                 isLiquidGlass = store.isLiquidGlassEnabled,
                 onLiquidGlassChange = { store.saveLiquidGlassEnabled(it) },
             )
+        }
+    }
+}
+
+@Composable
+private fun GlobalFontSettingsCard(store: Store) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var fontOptions by remember(ctx) { mutableStateOf(com.storm.shijuan.data.ReaderFontManager.listOptions(ctx)) }
+    var importingFont by remember { mutableStateOf(false) }
+    val activeFontId = store.globalFontId
+    val activeFontFamily = remember(ctx, activeFontId) {
+        com.storm.shijuan.data.ReaderFontManager.resolveComposeFontFamily(ctx, activeFontId)
+    }
+
+    val fontPicker = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null && !importingFont) {
+            importingFont = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { com.storm.shijuan.data.ReaderFontManager.importFont(ctx, uri) }
+                }
+                importingFont = false
+                result.onSuccess { added ->
+                    fontOptions = com.storm.shijuan.data.ReaderFontManager.listOptions(ctx)
+                    store.saveGlobalFontId(added.id)
+                    Toast.makeText(ctx, "已切换全局字体「${added.displayName}」", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(ctx, err.message ?: "无法导入该字体文件", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    MiuixCardGroup {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "全局字体",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "应用于书架、界面与默认正文",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                FilledTonalButton(
+                    enabled = !importingFont,
+                    onClick = { fontPicker.launch(arrayOf("*/*")) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (importingFont) "导入中…" else "导入字体", fontSize = 12.sp)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // 实时效果预览卡
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text(
+                        text = "拾卷 · 看小说，也看漫画",
+                        fontFamily = activeFontFamily,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "水光潋滟晴方好，山色空蒙雨亦奇。1234567890",
+                        fontFamily = activeFontFamily,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // 可选字体芯片列表（每个标签用自身字体渲染预览）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                fontOptions.forEach { opt ->
+                    val selected = activeFontId == opt.id
+                    val previewFamily = remember(ctx, opt.id) {
+                        com.storm.shijuan.data.ReaderFontManager.resolveComposeFontFamily(ctx, opt.id)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (selected) 1.2.dp else 0.8.dp,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            },
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                if (activeFontId != opt.id) {
+                                    store.saveGlobalFontId(opt.id)
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                start = 12.dp,
+                                end = if (opt.isCustom) 6.dp else 12.dp,
+                                top = 8.dp,
+                                bottom = 8.dp,
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = opt.displayName,
+                                fontFamily = previewFamily,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                            if (opt.isCustom) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            if (com.storm.shijuan.data.ReaderFontManager.deleteCustomFont(ctx, opt.id)) {
+                                                fontOptions = com.storm.shijuan.data.ReaderFontManager.listOptions(ctx)
+                                                if (store.globalFontId == opt.id) {
+                                                    store.saveGlobalFontId(com.storm.shijuan.data.ReaderFontManager.FONT_DEFAULT)
+                                                }
+                                                val rp = store.readerPrefs()
+                                                if (rp.fontId == opt.id) {
+                                                    store.saveReaderPrefs(rp.copy(fontId = com.storm.shijuan.data.ReaderFontManager.FONT_DEFAULT))
+                                                }
+                                                Toast.makeText(ctx, "已删除字体「${opt.displayName}」", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "删除字体",
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
             val isLiquidGlass = store.isLiquidGlassEnabled
             val isEinkMode = store.isEinkModeEnabled
             val isEinkDark = store.isEinkDarkBackground
+            val globalFontId = store.globalFontId
             ShijuanTheme(
                 style = style,
                 dark = dark,
@@ -109,6 +110,7 @@ class MainActivity : ComponentActivity() {
                 isLiquidGlass = isLiquidGlass,
                 isEinkMode = isEinkMode,
                 isEinkDark = isEinkDark,
+                globalFontId = globalFontId,
             ) {
                 LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
                     ShijuanApp(

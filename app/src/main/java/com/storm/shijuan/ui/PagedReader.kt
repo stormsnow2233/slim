@@ -299,12 +299,14 @@ fun PagedChapter(
         val hPx = with(density) { maxHeight.toPx() }
 
         val themeStyle = LocalAppThemeStyle.current
+        val globalFontId = LocalGlobalFontId.current
+        val effectiveFontId = prefs.fontId.ifBlank { globalFontId }
         val context = LocalContext.current
-        val readerTypeface = remember(themeStyle, prefs.fontId) {
-            com.storm.shijuan.data.ReaderFontManager.resolveTypeface(context, prefs.fontId, themeStyle, bold = false)
+        val readerTypeface = remember(themeStyle, effectiveFontId) {
+            com.storm.shijuan.data.ReaderFontManager.resolveTypeface(context, effectiveFontId, themeStyle, bold = false)
         }
-        val titleTypeface = remember(themeStyle, prefs.fontId) {
-            com.storm.shijuan.data.ReaderFontManager.resolveTypeface(context, prefs.fontId, themeStyle, bold = true)
+        val titleTypeface = remember(themeStyle, effectiveFontId) {
+            com.storm.shijuan.data.ReaderFontManager.resolveTypeface(context, effectiveFontId, themeStyle, bold = true)
         }
 
         val bodyPaint = remember(density, prefs.fontSize, colors.text, readerTypeface) {
@@ -366,7 +368,7 @@ fun PagedChapter(
             val curlImageLoader = remember(context, imageScope) {
                 CurlBitmapLoader(context, imageScope, maxEntries = 10)
             }
-            key(wPx, hPx, bodyText, title, colors.bg, colors.text, prefs.fontSize, prefs.lineHeight, prefs.fontId) {
+            key(wPx, hPx, bodyText, title, colors.bg, colors.text, prefs.fontSize, prefs.lineHeight, effectiveFontId) {
                 val curlView = remember(context) { BookCurlView(context) }
                 LaunchedEffect(curlView, pages.size, hasNextChapter) {
                     curlView.jumpToPage(initialPage.coerceIn(0, pages.lastIndex))

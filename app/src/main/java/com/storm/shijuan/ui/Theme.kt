@@ -331,6 +331,8 @@ private val EinkDarkColors = darkColorScheme(
     onError = Color.Black,
 )
 
+val LocalGlobalFontId = compositionLocalOf { "" }
+
 @Composable
 fun ShijuanTheme(
     style: Int = 0,
@@ -340,6 +342,7 @@ fun ShijuanTheme(
     isEinkMode: Boolean = false,
     isEinkDark: Boolean = false,
     isM3Expressive: Boolean = false,
+    globalFontId: String = "",
     content: @Composable () -> Unit
 ) {
     val themeStyle = AppThemeStyle.fromId(style)
@@ -406,14 +409,18 @@ fun ShijuanTheme(
             Pair(m3Scheme, mColors)
         }
     }
-    val currentFontFamily = if (themeStyle == AppThemeStyle.MiuiX) MiSansFontFamily else GoogleSansFontFamily
+    val view = LocalView.current
+    val context = LocalContext.current
+    val customGlobalFont = remember(context, globalFontId) {
+        if (globalFontId.isBlank()) null
+        else com.storm.shijuan.data.ReaderFontManager.resolveComposeFontFamily(context, globalFontId)
+    }
+    val currentFontFamily = customGlobalFont ?: if (themeStyle == AppThemeStyle.MiuiX) MiSansFontFamily else GoogleSansFontFamily
     val miuixTextStyles = remember(currentFontFamily) { buildMiuixTextStyles(currentFontFamily) }
     val typography = remember(currentFontFamily, themeStyle) {
         createTypography(currentFontFamily, isMiuix = themeStyle == AppThemeStyle.MiuiX)
     }
 
-    val view = LocalView.current
-    val context = LocalContext.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (context as? Activity)?.window ?: return@SideEffect
@@ -442,6 +449,7 @@ fun ShijuanTheme(
         LocalEinkMode provides isEinkMode,
         LocalEinkDark provides isEinkDark,
         LocalM3ExpressiveEnabled provides false,
+        LocalGlobalFontId provides globalFontId,
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = currentFontFamily),
     ) {
         MaterialTheme(

@@ -1100,6 +1100,15 @@ class Store(val context: Context) {
         }
     }
 
+    // ── 全局自定义字体（应用于全应用 UI 与默认阅读器正文） ──
+    var globalFontId: String by mutableStateOf(sp.getString("global_font_id", "") ?: "")
+        private set
+
+    fun saveGlobalFontId(fontId: String) {
+        globalFontId = fontId
+        sp.edit().putString("global_font_id", fontId).apply()
+    }
+
     // ── 液态玻璃质感 (Liquid Glass · 方案三透镜折射算法) 全局开关 ──
     var isLiquidGlassEnabled: Boolean by mutableStateOf(
         sp.getBoolean("liquid_glass_enabled", false)
