@@ -921,6 +921,26 @@ fun ComicDetailScreen(
                 }
             }
             item {
+                val finishedComicRec = remember(full.url, store.finishedTick) {
+                    store.finishedRecordOf(full.url, isComic = true)
+                }
+                var showFinishedComicDialog by remember { mutableStateOf(false) }
+                if (showFinishedComicDialog) {
+                    FinishedDateDialog(
+                        title = full.name,
+                        initialDate = finishedComicRec?.finishedDate.orEmpty(),
+                        alreadyFinished = finishedComicRec != null,
+                        onDismiss = { showFinishedComicDialog = false },
+                        onConfirm = { pickedDate ->
+                            store.markComicFinished(full, pickedDate)
+                            android.widget.Toast.makeText(ctx, "已记录读完日期：$pickedDate", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        onUnmark = {
+                            store.unmarkFinished(full.url, isComic = true)
+                            android.widget.Toast.makeText(ctx, "已取消已读完标记", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
                 Row(Modifier.padding(horizontal = 18.dp)) {
                     BookCover(
                         cover = full.cover,
@@ -930,6 +950,7 @@ fun ComicDetailScreen(
                             .aspectRatio(0.72f)
                             .offset(y = (-46).dp),
                         corner = 12.dp,
+                        finished = finishedComicRec != null,
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f).padding(top = 6.dp)) {
@@ -970,6 +991,23 @@ fun ComicDetailScreen(
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        val goldAccent = Color(0xFFD49B35)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (finishedComicRec != null) goldAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showFinishedComicDialog = true },
+                        ) {
+                            Text(
+                                text = if (finishedComicRec != null) "✓ 已读完 · ${finishedComicRec.finishedDate}" else "✓ 标记已读完",
+                                fontSize = 12.sp,
+                                fontWeight = if (finishedComicRec != null) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (finishedComicRec != null) goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                         Spacer(Modifier.height(8.dp))

@@ -666,7 +666,10 @@ fun ShijuanApp(
                         )
 
                         is Route.Stats -> StatsScreen(
+                            store = store,
                             onBack = { route = Route.Main },
+                            onOpenBook = { b -> route = Route.Detail(b, fromSearch = false) },
+                            onOpenComic = { c -> route = Route.ComicDetail(c, fromCache = false) },
                         )
 
                         is Route.Cache -> CacheScreen(

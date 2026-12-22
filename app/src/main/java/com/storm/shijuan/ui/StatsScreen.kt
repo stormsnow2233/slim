@@ -70,25 +70,41 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 
+private enum class StatsTab(val label: String, val periodKind: StatsPeriodKind?) {
+    Week("周报", StatsPeriodKind.Week),
+    Month("月报", StatsPeriodKind.Month),
+    Year("年报", StatsPeriodKind.Year),
+    All("总览", StatsPeriodKind.All),
+    Timeline("时间线", null),
+}
+
 /**
  * 应用内阅读统计中心：
- * - 支持周报 / 月报 / 年报 / 总览自由切换与历史周期翻页
+ * - 支持周报 / 月报 / 年报 / 总览 / 读完时间线 5 项自由切换
  * - 展示阅读时长、小说字数、漫画页数、活跃天数、连续打卡、趣味换算
  * - 趋势柱状图（可点选查看明细）、近 13 周热力图、24 小时高峰时段与阅读画像、周期书单排行
+ * - 读完时间线：按年月归档已读完小说/漫画，带香槟金边框封面、支持随时修改读完日期与点击直达
  * - 支持一键导出/分享当前周期的精装阅读报告长图
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatsScreen(onBack: () -> Unit) {
+fun StatsScreen(
+    store: com.storm.shijuan.data.Store,
+    onBack: () -> Unit,
+    onOpenBook: (com.storm.shijuan.data.Book) -> Unit = {},
+    onOpenComic: (com.storm.shijuan.data.Comic) -> Unit = {},
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-    var periodKind by remember { mutableStateOf(StatsPeriodKind.Week) }
+    var selectedTab by remember { mutableStateOf(StatsTab.Week) }
+    val periodKind = selectedTab.periodKind ?: StatsPeriodKind.All
     var periodOffset by remember { mutableIntStateOf(0) }
     var selectedBarIndex by remember { mutableIntStateOf(-1) }
     var exporting by remember { mutableStateOf(false) }
+    var editingFinishedRecord by remember { mutableStateOf<com.storm.shijuan.data.FinishedBookRecord?>(null) }
 
     val allStats = remember { ReadingStatsStore.loadAll(ctx) }
     val report = remember(allStats, periodKind, periodOffset) {
@@ -97,9 +113,29 @@ fun StatsScreen(onBack: () -> Unit) {
     val heatmap = remember(allStats) {
         ReadingStatsStore.buildHeatmapSummary(allStats, weeks = 13)
     }
+    val finishedBooks = remember(store.finishedTick) {
+        store.finishedBooks()
+    }
 
-    LaunchedEffect(periodKind, periodOffset) {
+    LaunchedEffect(selectedTab, periodOffset) {
         selectedBarIndex = -1
+    }
+
+    editingFinishedRecord?.let { rec ->
+        FinishedDateDialog(
+            title = rec.name,
+            initialDate = rec.finishedDate,
+            alreadyFinished = true,
+            onDismiss = { editingFinishedRecord = null },
+            onConfirm = { pickedDate ->
+                store.updateFinishedDate(rec.key, pickedDate)
+                Toast.makeText(ctx, "已更新读完日期：$pickedDate", Toast.LENGTH_SHORT).show()
+            },
+            onUnmark = {
+                store.unmarkFinishedByKey(rec.key)
+                Toast.makeText(ctx, "已取消已读完标记", Toast.LENGTH_SHORT).show()
+            },
+        )
     }
 
     Scaffold(
@@ -107,7 +143,7 @@ fun StatsScreen(onBack: () -> Unit) {
             TopAppBar(
                 title = {
                     Text(
-                        text = "阅读统计",
+                        text = if (selectedTab == StatsTab.Timeline) "读完时间线" else "阅读统计",
                         fontWeight = FontWeight.Bold,
                     )
                 },
@@ -117,43 +153,45 @@ fun StatsScreen(onBack: () -> Unit) {
                     }
                 },
                 actions = {
-                    IconButton(
-                        enabled = !exporting,
-                        onClick = {
-                            if (exporting) return@IconButton
-                            exporting = true
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    saveReportPosterToGallery(ctx, report, isDark)
+                    if (selectedTab != StatsTab.Timeline) {
+                        IconButton(
+                            enabled = !exporting,
+                            onClick = {
+                                if (exporting) return@IconButton
+                                exporting = true
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        saveReportPosterToGallery(ctx, report, isDark)
+                                    }
+                                    exporting = false
+                                    Toast.makeText(
+                                        ctx,
+                                        if (ok) "已保存${report.kind.label}长图到相册" else "保存失败，请重试",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
-                                exporting = false
-                                Toast.makeText(
-                                    ctx,
-                                    if (ok) "已保存${report.kind.label}长图到相册" else "保存失败，请重试",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = "保存报告长图")
-                    }
-                    IconButton(
-                        enabled = !exporting,
-                        onClick = {
-                            if (exporting) return@IconButton
-                            exporting = true
-                            scope.launch {
-                                val err = withContext(Dispatchers.IO) {
-                                    shareReportPoster(ctx, report, isDark)
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = "保存报告长图")
+                        }
+                        IconButton(
+                            enabled = !exporting,
+                            onClick = {
+                                if (exporting) return@IconButton
+                                exporting = true
+                                scope.launch {
+                                    val err = withContext(Dispatchers.IO) {
+                                        shareReportPoster(ctx, report, isDark)
+                                    }
+                                    exporting = false
+                                    if (err != null) {
+                                        Toast.makeText(ctx, err, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
-                                exporting = false
-                                if (err != null) {
-                                    Toast.makeText(ctx, err, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = "分享阅读报告")
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = "分享阅读报告")
+                        }
                     }
                 },
             )
@@ -166,17 +204,17 @@ fun StatsScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. 周期选择器（周报 / 月报 / 年报 / 总览）+ 历史步进器
+            // 1. 顶部切换条（周报 / 月报 / 年报 / 总览 / 时间线）
             item(key = "period_selector") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val items = remember { StatsPeriodKind.entries.map { it to it.label } }
+                    val items = remember { StatsTab.entries.map { it to it.label } }
                     if (isPrism) {
                         PrismLiquidSegmentedBar(
                             items = items,
-                            selectedItem = periodKind,
+                            selectedItem = selectedTab,
                             onSelect = {
-                                if (it != periodKind) {
-                                    periodKind = it
+                                if (it != selectedTab) {
+                                    selectedTab = it
                                     periodOffset = 0
                                 }
                             },
@@ -186,10 +224,10 @@ fun StatsScreen(onBack: () -> Unit) {
                     } else {
                         MiuixSegmentedPicker(
                             items = items,
-                            selectedItem = periodKind,
+                            selectedItem = selectedTab,
                             onSelect = {
-                                if (it != periodKind) {
-                                    periodKind = it
+                                if (it != selectedTab) {
+                                    selectedTab = it
                                     periodOffset = 0
                                 }
                             },
@@ -198,7 +236,7 @@ fun StatsScreen(onBack: () -> Unit) {
                     }
 
                     // 时间段翻页导航条
-                    if (periodKind != StatsPeriodKind.All) {
+                    if (selectedTab != StatsTab.All && selectedTab != StatsTab.Timeline) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -240,53 +278,309 @@ fun StatsScreen(onBack: () -> Unit) {
                 }
             }
 
-            // 2. 核心统计大卡片
-            item(key = "hero_summary") {
-                AnimatedContent(
-                    targetState = report,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "statsHero",
-                ) { r ->
-                    StatsHeroCard(report = r, isDark = isDark)
+            if (selectedTab == StatsTab.Timeline) {
+                item(key = "timeline_view") {
+                    FinishedTimelineSection(
+                        records = finishedBooks,
+                        onOpen = { rec ->
+                            if (rec.isComic) onOpenComic(rec.toComic()) else onOpenBook(rec.toBook())
+                        },
+                        onEditDate = { rec -> editingFinishedRecord = rec },
+                    )
                 }
-            }
-
-            // 3. 阅读趋势柱状图（可点击某天/某月查看明细）
-            item(key = "trend_chart") {
-                StatsTrendCard(
-                    report = report,
-                    selectedIndex = selectedBarIndex,
-                    onSelectBar = { idx ->
-                        selectedBarIndex = if (selectedBarIndex == idx) -1 else idx
-                    },
-                )
-            }
-
-            // 4. 24 小时阅读高峰期与画像
-            item(key = "peak_hours") {
-                PeakHoursCard(
-                    hourlySeconds = report.hourlySeconds,
-                    insight = report.peakInsight,
-                )
-            }
-
-            // 5. 总览或月报下的近 13 周热力图
-            if (periodKind == StatsPeriodKind.All || periodKind == StatsPeriodKind.Month) {
-                item(key = "heatmap_card") {
-                    StatsHeatmapCard(heatmap = heatmap, isDark = isDark)
+            } else {
+                // 2. 核心统计大卡片
+                item(key = "hero_summary") {
+                    AnimatedContent(
+                        targetState = report,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "statsHero",
+                    ) { r ->
+                        StatsHeroCard(report = r, isDark = isDark)
+                    }
                 }
-            }
 
-            // 6. 本周期书单排行
-            item(key = "top_books") {
-                TopBooksCard(
-                    periodLabel = report.kind.label,
-                    books = report.topBooks,
-                )
+                // 3. 阅读趋势柱状图（可点击某天/某月查看明细）
+                item(key = "trend_chart") {
+                    StatsTrendCard(
+                        report = report,
+                        selectedIndex = selectedBarIndex,
+                        onSelectBar = { idx ->
+                            selectedBarIndex = if (selectedBarIndex == idx) -1 else idx
+                        },
+                    )
+                }
+
+                // 4. 24 小时阅读高峰期与画像
+                item(key = "peak_hours") {
+                    PeakHoursCard(
+                        hourlySeconds = report.hourlySeconds,
+                        insight = report.peakInsight,
+                    )
+                }
+
+                // 5. 总览或月报下的近 13 周热力图
+                if (periodKind == StatsPeriodKind.All || periodKind == StatsPeriodKind.Month) {
+                    item(key = "heatmap_card") {
+                        StatsHeatmapCard(heatmap = heatmap, isDark = isDark)
+                    }
+                }
+
+                // 6. 本周期书单排行
+                item(key = "top_books") {
+                    TopBooksCard(
+                        periodLabel = report.kind.label,
+                        books = report.topBooks,
+                    )
+                }
             }
 
             item(key = "bottom_spacer") {
                 Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinishedTimelineSection(
+    records: List<com.storm.shijuan.data.FinishedBookRecord>,
+    onOpen: (com.storm.shijuan.data.FinishedBookRecord) -> Unit,
+    onEditDate: (com.storm.shijuan.data.FinishedBookRecord) -> Unit,
+) {
+    val goldAccent = Color(0xFFD49B35)
+    val novelCount = remember(records) { records.count { !it.isComic } }
+    val comicCount = remember(records) { records.count { it.isComic } }
+    val grouped = remember(records) {
+        records.groupBy { rec ->
+            val parts = rec.finishedDate.split("-")
+            if (parts.size >= 2) "${parts[0]}年${parts[1].toIntOrNull() ?: parts[1]}月" else "其他时间"
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // 顶部读完汇总卡
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 1.dp,
+                    color = goldAccent.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(22.dp),
+                ),
+        ) {
+            Row(
+                modifier = Modifier.padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "累计读完",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = "${records.size}",
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = goldAccent,
+                            lineHeight = 40.sp,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "本作品",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 5.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "小说 $novelCount 本 · 漫画 $comicCount 本",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = goldAccent.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        text = "点日期可修改",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = goldAccent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+
+        if (records.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "时间线还是空的",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "在任意小说或漫画详情页点击「标记已读完」，即可设定读完日期并点亮香槟金边框。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            grouped.forEach { (monthHeader, monthItems) ->
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(goldAccent),
+                        )
+                        Text(
+                            text = monthHeader,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${monthItems.size} 本",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    monthItems.forEach { rec ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            // 左侧时间线竖轨 + 节点
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .width(18.dp)
+                                    .fillMaxHeight(),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(14.dp)
+                                        .background(goldAccent.copy(alpha = 0.30f)),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(goldAccent),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .weight(1f)
+                                        .background(goldAccent.copy(alpha = 0.30f)),
+                                )
+                            }
+
+                            // 右侧读完作品卡片
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onOpen(rec) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    BookCover(
+                                        cover = rec.cover,
+                                        name = rec.name,
+                                        modifier = Modifier.size(width = 54.dp, height = 74.dp),
+                                        corner = 8.dp,
+                                        finished = true,
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = rec.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (rec.author.isNotBlank()) {
+                                            Text(
+                                                text = rec.author,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            ) {
+                                                Text(
+                                                    text = if (rec.isComic) "漫画" else "小说",
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = goldAccent.copy(alpha = 0.14f),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable { onEditDate(rec) },
+                                            ) {
+                                                Text(
+                                                    text = "${rec.finishedDate} ✎",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = goldAccent,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

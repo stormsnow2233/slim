@@ -151,3 +151,56 @@ data class ReaderPrefs(
 ) {
     val isPaged: Boolean get() = pageMode != PAGE_MODE_SCROLL
 }
+
+/** 已读完作品记录（支持自定义读完日期与时间线展示）。 */
+data class FinishedBookRecord(
+    val key: String, // "novel|<url>" or "comic|<url>"
+    val isComic: Boolean,
+    val sourceId: String,
+    val url: String,
+    val name: String,
+    val author: String = "",
+    val cover: String = "",
+    val finishedDate: String, // yyyy-MM-dd
+    val finishedAtMs: Long = System.currentTimeMillis(),
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("key", key)
+        put("isComic", isComic)
+        put("sourceId", sourceId)
+        put("url", url)
+        put("name", name)
+        put("author", author)
+        put("cover", cover)
+        put("finishedDate", finishedDate)
+        put("finishedAtMs", finishedAtMs)
+    }
+
+    fun toBook(): Book = Book(sourceId = sourceId, url = url, name = name, author = author, cover = cover)
+
+    fun toComic(): Comic = Comic(sourceId = sourceId, url = url, name = name, author = author, cover = cover)
+
+    companion object {
+        fun keyOf(url: String, isComic: Boolean): String = "${if (isComic) "comic" else "novel"}|${url.trim()}"
+
+        fun fromJson(o: JSONObject): FinishedBookRecord? {
+            val url = o.optString("url").trim()
+            val name = o.optString("name").trim()
+            if (url.isBlank() || name.isBlank()) return null
+            val isComic = o.optBoolean("isComic", false)
+            val key = o.optString("key").trim().ifBlank { keyOf(url, isComic) }
+            val date = o.optString("finishedDate").trim().ifBlank { ReadingStatsStore.todayKey() }
+            return FinishedBookRecord(
+                key = key,
+                isComic = isComic,
+                sourceId = o.optString("sourceId").trim(),
+                url = url,
+                name = name,
+                author = o.optString("author").trim(),
+                cover = o.optString("cover").trim(),
+                finishedDate = date,
+                finishedAtMs = o.optLong("finishedAtMs", System.currentTimeMillis()),
+            )
+        }
+    }
+}

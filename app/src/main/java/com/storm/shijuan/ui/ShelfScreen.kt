@@ -98,6 +98,7 @@ fun ShelfScreen(
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
     val isLiquidGlass = LocalLiquidGlassEnabled.current
+    val finishedKeys = remember(store.finishedTick) { store.finishedKeys() }
 
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
     var pendingDetection by remember { mutableStateOf<DetectionResult?>(null) }
@@ -439,6 +440,7 @@ fun ShelfScreen(
                                                 name = rec.book.name,
                                                 modifier = Modifier.fillMaxWidth().aspectRatio(0.72f),
                                                 corner = 8.dp,
+                                                finished = com.storm.shijuan.data.FinishedBookRecord.keyOf(rec.book.url, false) in finishedKeys,
                                             )
                                             if (rec.progress > 0f) {
                                                 val pct = (rec.progress * 100).toInt().coerceIn(1, 100)
@@ -550,6 +552,7 @@ fun ShelfScreen(
                                                 name = item.book.name,
                                                 modifier = Modifier.fillMaxWidth().aspectRatio(0.72f),
                                                 corner = 9.dp,
+                                                finished = com.storm.shijuan.data.FinishedBookRecord.keyOf(item.book.url, false) in finishedKeys,
                                             )
                                             if (item.totalChapters > 0) {
                                                 val pct = ((item.chapterIndex + 1).toFloat() / item.totalChapters * 100)
@@ -696,6 +699,7 @@ fun ShelfScreen(
                                             name = rec.comic.name,
                                             modifier = Modifier.fillMaxWidth().aspectRatio(0.72f),
                                             corner = 8.dp,
+                                            finished = com.storm.shijuan.data.FinishedBookRecord.keyOf(rec.comic.url, true) in finishedKeys,
                                         )
                                         Spacer(Modifier.height(4.dp))
                                         Text(
@@ -786,6 +790,7 @@ fun ShelfScreen(
                                                 name = c.name,
                                                 modifier = Modifier.fillMaxWidth().aspectRatio(0.72f),
                                                 corner = 9.dp,
+                                                finished = com.storm.shijuan.data.FinishedBookRecord.keyOf(c.url, true) in finishedKeys,
                                             )
                                             val comicRec = comicRecords.firstOrNull { it.comic.url == c.url }
                                             val totalCh = ComicDownloader.localChapters(c).size

@@ -2,12 +2,15 @@ package com.storm.shijuan.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,13 +114,14 @@ fun AdaptiveModalBottomSheet(
     }
 }
 
-/** 书籍封面：无图时按书名生成一个稳定的色块底纹 */
+/** 书籍封面：无图时按书名生成一个稳定的色块底纹；已读完时附加香槟金边框与徽章 */
 @Composable
 fun BookCover(
     cover: String,
     name: String,
     modifier: Modifier = Modifier,
     corner: Dp = 8.dp,
+    finished: Boolean = false,
 ) {
     val einkMode = LocalEinkMode.current
     val palette = listOf(
@@ -129,6 +133,22 @@ fun BookCover(
     val grayscaleFilter = remember(einkMode) {
         if (einkMode) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
     }
+    val finishedBorderModifier = if (finished) {
+        val borderBrush = if (einkMode) {
+            Brush.linearGradient(listOf(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurface))
+        } else {
+            Brush.linearGradient(
+                listOf(
+                    Color(0xFFF6D365),
+                    Color(0xFFD49B35),
+                    Color(0xFFF2C85B),
+                ),
+            )
+        }
+        Modifier.border(width = 2.4.dp, brush = borderBrush, shape = shape)
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier
@@ -137,6 +157,7 @@ fun BookCover(
                 if (einkMode) Brush.linearGradient(listOf(color, color))
                 else Brush.linearGradient(listOf(color, color.copy(alpha = 0.72f)))
             )
+            .then(finishedBorderModifier)
     ) {
         if (cover.isNotBlank()) {
             val ctx = LocalContext.current
@@ -179,7 +200,138 @@ fun BookCover(
                 )
             }
         }
+
+        if (finished) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .background(
+                        color = if (einkMode) MaterialTheme.colorScheme.onSurface else Color(0xE6C98F28),
+                        shape = RoundedCornerShape(999.dp),
+                    )
+                    .padding(horizontal = 5.dp, vertical = 1.5.dp),
+            ) {
+                Text(
+                    text = "已读完",
+                    color = if (einkMode) MaterialTheme.colorScheme.surface else Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+        }
     }
+}
+
+/** Apple Books 风格的「标记已读完 / 设定读完日期」弹窗（支持今天/昨天/系统日历任意选日）。 */
+@Composable
+fun FinishedDateDialog(
+    title: String,
+    initialDate: String,
+    alreadyFinished: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+    onUnmark: (() -> Unit)? = null,
+) {
+    val ctx = LocalContext.current
+    val today = remember { com.storm.shijuan.data.ReadingStatsStore.todayKey() }
+    val yesterday = remember {
+        val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
+        com.storm.shijuan.data.ReadingStatsStore.formatDateKey(
+            cal.get(java.util.Calendar.YEAR),
+            cal.get(java.util.Calendar.MONTH) + 1,
+            cal.get(java.util.Calendar.DAY_OF_MONTH),
+        )
+    }
+    var selectedDate by remember(initialDate) {
+        mutableStateOf(initialDate.trim().ifBlank { today })
+    }
+
+    fun openSystemDatePicker() {
+        val parts = selectedDate.split("-")
+        val cal = java.util.Calendar.getInstance()
+        val y = parts.getOrNull(0)?.toIntOrNull() ?: cal.get(java.util.Calendar.YEAR)
+        val m = ((parts.getOrNull(1)?.toIntOrNull() ?: (cal.get(java.util.Calendar.MONTH) + 1)) - 1).coerceIn(0, 11)
+        val d = (parts.getOrNull(2)?.toIntOrNull() ?: cal.get(java.util.Calendar.DAY_OF_MONTH)).coerceIn(1, 31)
+        android.app.DatePickerDialog(
+            ctx,
+            { _, pickedY, pickedM, pickedD ->
+                selectedDate = com.storm.shijuan.data.ReadingStatsStore.formatDateKey(pickedY, pickedM + 1, pickedD)
+            },
+            y,
+            m,
+            d,
+        ).show()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (alreadyFinished) "编辑读完日期" else "标记为已读完") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "《$title》",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "读完日期：$selectedDate",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = selectedDate == today,
+                        onClick = { selectedDate = today },
+                        label = { Text("今天", fontSize = 12.sp) },
+                    )
+                    FilterChip(
+                        selected = selectedDate == yesterday,
+                        onClick = { selectedDate = yesterday },
+                        label = { Text("昨天", fontSize = 12.sp) },
+                    )
+                    FilterChip(
+                        selected = selectedDate != today && selectedDate != yesterday,
+                        onClick = { openSystemDatePicker() },
+                        label = { Text("选日期", fontSize = 12.sp) },
+                    )
+                }
+                if (alreadyFinished && onUnmark != null) {
+                    TextButton(
+                        onClick = {
+                            onUnmark()
+                            onDismiss()
+                        },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    ) {
+                        Text("取消已读完标记", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm(selectedDate)
+                    onDismiss()
+                },
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+    )
 }
 
 /** 进度条（细） */
