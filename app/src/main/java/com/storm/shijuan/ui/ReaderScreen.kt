@@ -902,6 +902,7 @@ fun ReaderScreen(
                                     if (activeSelection != null) activeSelection = null
                                     else showBar = !showBar
                                 },
+                                onTap = { x, w -> handleTap(x, w) },
                                 onTextLongPress = { pageIdx, pageText, charOffset, yFrac ->
                                     val range = ReaderTextSelection.findSentenceRange(pageText, charOffset)
                                     if (range != null) {
@@ -952,6 +953,7 @@ fun ReaderScreen(
                             highlights = chapterHighlights,
                             activeSelection = activeSelection,
                             onImageClick = { previewImageUrl = it },
+                            onTap = { x, w -> handleTap(x, w) },
                             onParagraphLongPress = { paraIdx, paraText, charOffset, yFrac ->
                                 val range = ReaderTextSelection.findSentenceRange(paraText, charOffset)
                                 if (range != null) {
@@ -2161,6 +2163,7 @@ private fun BodyText(
     highlights: List<String> = emptyList(),
     activeSelection: ActiveReaderSelection? = null,
     onImageClick: (String) -> Unit = {},
+    onTap: (x: Float, width: Int) -> Unit = { _, _ -> },
     onParagraphLongPress: (paraIdx: Int, paraText: String, charOffset: Int, anchorYFraction: Float) -> Unit = { _, _, _, _ -> },
 ) {
     val ctx = LocalContext.current
@@ -2175,7 +2178,11 @@ private fun BodyText(
     val highlightBg = if (isDarkPaper) Color(0x4CD4A84F) else Color(0x44E8A838)
     val selectionBg = if (isDarkPaper) Color(0x667C9BFF) else Color(0x554F6EF7)
     val haptic = LocalHapticFeedback.current
-    val screenHeightPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val density = LocalDensity.current
+    val cfg = LocalConfiguration.current
+    val screenWidthPx = with(density) { cfg.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val screenHeightPx = with(density) { cfg.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val tapState = rememberUpdatedState(onTap)
     val longPressState = rememberUpdatedState(onParagraphLongPress)
 
     Column {
@@ -2237,6 +2244,7 @@ private fun BodyText(
                     )
                 }
                 val layoutResultRef = remember(paraIdx) { mutableStateOf<TextLayoutResult?>(null) }
+                val leftInWindowPx = remember(paraIdx) { mutableFloatStateOf(0f) }
                 val topInWindowPx = remember(paraIdx) { mutableFloatStateOf(0f) }
                 Text(
                     text = annotated,
@@ -2249,10 +2257,15 @@ private fun BodyText(
                         .fillMaxWidth()
                         .padding(bottom = (prefs.fontSize * 0.45f).dp)
                         .onGloballyPositioned { coords ->
-                            topInWindowPx.floatValue = coords.positionInWindow().y
+                            val pos = coords.positionInWindow()
+                            leftInWindowPx.floatValue = pos.x
+                            topInWindowPx.floatValue = pos.y
                         }
                         .pointerInput(displayText, paraIdx) {
                             detectTapGestures(
+                                onTap = { offset ->
+                                    tapState.value(leftInWindowPx.floatValue + offset.x, screenWidthPx.toInt())
+                                },
                                 onLongPress = { offset ->
                                     val charIdx = layoutResultRef.value?.getOffsetForPosition(offset)
                                         ?.coerceIn(0, (displayText.length - 1).coerceAtLeast(0)) ?: 0

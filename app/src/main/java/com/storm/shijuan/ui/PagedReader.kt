@@ -291,6 +291,7 @@ fun PagedChapter(
     onImageClick: (String) -> Unit = {},
     onPagesContent: (List<String>) -> Unit = {},
     onCenterTap: () -> Unit = {},
+    onTap: (x: Float, width: Int) -> Unit = { _, _ -> },
     onTextLongPress: (pageIndex: Int, pageText: String, charOffset: Int, anchorYFraction: Float) -> Unit = { _, _, _, _ -> },
 ) {
     BoxWithConstraints(modifier) {
@@ -355,6 +356,7 @@ fun PagedChapter(
         val highlightBgInt = if (isDarkPaper) 0x4CD4A84F else 0x44E8A838
         val selectionBgInt = if (isDarkPaper) 0x667C9BFF else 0x554F6EF7
         val textLongPressState = rememberUpdatedState(onTextLongPress)
+        val tapState = rememberUpdatedState(onTap)
         val highlightsState = rememberUpdatedState(highlights)
         val activeSelectionState = rememberUpdatedState(activeSelection)
         val haptic = LocalHapticFeedback.current
@@ -561,6 +563,9 @@ fun PagedChapter(
                                     .fillMaxSize()
                                     .pointerInput(page.content, i) {
                                         detectTapGestures(
+                                            onTap = { offset ->
+                                                tapState.value(offset.x, size.width)
+                                            },
                                             onLongPress = { offset ->
                                                 if (page.content.isNotBlank()) {
                                                     val charIdx = pageViewRef.value?.getCharOffsetAt(offset.x, offset.y) ?: 0
