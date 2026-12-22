@@ -259,6 +259,28 @@ fun ReaderScreen(
         }
     }
 
+    var fontOptions by remember(ctx) { mutableStateOf(ReaderFontManager.listOptions(ctx)) }
+    var importingFont by remember { mutableStateOf(false) }
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !importingFont) {
+            importingFont = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { ReaderFontManager.importFont(ctx, uri) }
+                }
+                importingFont = false
+                result.onSuccess { added ->
+                    fontOptions = ReaderFontManager.listOptions(ctx)
+                    prefs = prefs.copy(fontId = added.id)
+                    store.saveReaderPrefs(prefs)
+                    Toast.makeText(ctx, "已导入字体「${added.displayName}」", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(ctx, err.message ?: "无法导入该字体文件", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     fun persistProgress() {
         val p = when {
             prefs.isPaged -> if (pageCount > 0) (currentPage + 1).toFloat() / pageCount else 0f
@@ -846,7 +868,7 @@ fun ReaderScreen(
                         TextPaginator.normalize(effectiveText, prefs.indent)
                     }
                     Box(Modifier.fillMaxSize()) {
-                        key(currentBook.url, index, prefs.fontSize, prefs.lineHeight, prefs.indent, prefs.convertSimplified) {
+                        key(currentBook.url, index, prefs.fontSize, prefs.lineHeight, prefs.indent, prefs.convertSimplified, prefs.fontId) {
                             PagedChapter(
                                 bodyText = bodyText,
                                 title = effectiveTitle,
@@ -1725,6 +1747,111 @@ fun ReaderScreen(
                     }
                 }
 
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "阅读字体",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = !importingFont,
+                        onClick = { fontPicker.launch(arrayOf("*/*")) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text(if (importingFont) "正在导入…" else "导入字体 (.ttf/.otf)", fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    fontOptions.forEach { opt ->
+                        val selected = prefs.fontId == opt.id
+                        val previewFamily = remember(opt.id) {
+                            ReaderFontManager.resolveComposeFontFamily(ctx, opt.id)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 1.2.dp else 0.8.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                },
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (prefs.fontId != opt.id) {
+                                        prefs = prefs.copy(fontId = opt.id)
+                                        store.saveReaderPrefs(prefs)
+                                    }
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    start = 12.dp,
+                                    end = if (opt.isCustom) 6.dp else 12.dp,
+                                    top = 8.dp,
+                                    bottom = 8.dp,
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = opt.displayName,
+                                    fontFamily = previewFamily,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                                if (opt.isCustom) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                if (ReaderFontManager.deleteCustomFont(ctx, opt.id)) {
+                                                    fontOptions = ReaderFontManager.listOptions(ctx)
+                                                    if (prefs.fontId == opt.id) {
+                                                        prefs = prefs.copy(fontId = ReaderFontManager.FONT_DEFAULT)
+                                                        store.saveReaderPrefs(prefs)
+                                                    }
+                                                    Toast.makeText(ctx, "已删除字体「${opt.displayName}」", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "删除字体",
+                                            modifier = Modifier.size(13.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(18.dp))
                 Text("翻页方式", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
@@ -2000,12 +2127,17 @@ private fun importReaderBackground(context: Context, uri: Uri, destination: File
 @Composable
 private fun ChapterTitle(title: String, volume: String = "", prefs: ReaderPrefs, theme: ReaderTheme) {
     if (title.isBlank()) return
+    val ctx = LocalContext.current
+    val readerFontFamily = remember(prefs.fontId) {
+        ReaderFontManager.resolveComposeFontFamily(ctx, prefs.fontId)
+    }
     Column(Modifier.padding(top = 8.dp, bottom = 14.dp)) {
         if (volume.isNotBlank()) {
             Text(
                 volume,
                 color = theme.text.copy(alpha = 0.55f),
                 fontSize = (prefs.fontSize * 0.72f).sp,
+                fontFamily = readerFontFamily,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(bottom = 3.dp),
             )
@@ -2014,6 +2146,7 @@ private fun ChapterTitle(title: String, volume: String = "", prefs: ReaderPrefs,
             title,
             color = theme.text,
             fontSize = (prefs.fontSize + 3).sp,
+            fontFamily = readerFontFamily,
             fontWeight = FontWeight.SemiBold,
             lineHeight = (prefs.fontSize * prefs.lineHeight).sp,
         )
@@ -2030,6 +2163,10 @@ private fun BodyText(
     onImageClick: (String) -> Unit = {},
     onParagraphLongPress: (paraIdx: Int, paraText: String, charOffset: Int, anchorYFraction: Float) -> Unit = { _, _, _, _ -> },
 ) {
+    val ctx = LocalContext.current
+    val readerFontFamily = remember(prefs.fontId) {
+        ReaderFontManager.resolveComposeFontFamily(ctx, prefs.fontId)
+    }
     val paragraphs = remember(text) {
         text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
     }
@@ -2105,6 +2242,7 @@ private fun BodyText(
                     text = annotated,
                     color = theme.text,
                     fontSize = prefs.fontSize.sp,
+                    fontFamily = readerFontFamily,
                     lineHeight = (prefs.fontSize * prefs.lineHeight).sp,
                     onTextLayout = { layoutResultRef.value = it },
                     modifier = Modifier

@@ -146,6 +146,7 @@ data class ReaderPrefs(
     val pageMode: Int = PAGE_MODE_SLIDE, // 0 上下滚动 1 左右翻页 2 日漫翻书 3 仿真翻书
     val indent: Boolean = true,
     val convertSimplified: Boolean = false,
+    val fontId: String = "",
 ) {
     val isPaged: Boolean get() = pageMode != PAGE_MODE_SCROLL
 }

@@ -300,35 +300,11 @@ fun PagedChapter(
 
         val themeStyle = LocalAppThemeStyle.current
         val context = LocalContext.current
-        val readerTypeface = remember(themeStyle) {
-            if (themeStyle == AppThemeStyle.MiuiX) {
-                runCatching {
-                    android.graphics.Typeface.create("misans", android.graphics.Typeface.NORMAL)
-                }.getOrNull() ?: runCatching {
-                    androidx.core.content.res.ResourcesCompat.getFont(context, R.font.misans_latin)
-                }.getOrNull() ?: android.graphics.Typeface.SANS_SERIF
-            } else {
-                runCatching {
-                    androidx.core.content.res.ResourcesCompat.getFont(context, R.font.google_sans_regular)
-                }.getOrNull() ?: runCatching {
-                    android.graphics.Typeface.create("google-sans", android.graphics.Typeface.NORMAL)
-                }.getOrNull() ?: android.graphics.Typeface.SANS_SERIF
-            }
+        val readerTypeface = remember(themeStyle, prefs.fontId) {
+            com.storm.shijuan.data.ReaderFontManager.resolveTypeface(context, prefs.fontId, themeStyle, bold = false)
         }
-        val titleTypeface = remember(themeStyle) {
-            if (themeStyle == AppThemeStyle.MiuiX) {
-                runCatching {
-                    android.graphics.Typeface.create("misans", android.graphics.Typeface.BOLD)
-                }.getOrNull() ?: runCatching {
-                    androidx.core.content.res.ResourcesCompat.getFont(context, R.font.misans_latin)
-                }.getOrNull() ?: android.graphics.Typeface.DEFAULT_BOLD
-            } else {
-                runCatching {
-                    androidx.core.content.res.ResourcesCompat.getFont(context, R.font.google_sans_bold)
-                }.getOrNull() ?: runCatching {
-                    android.graphics.Typeface.create("google-sans-bold", android.graphics.Typeface.BOLD)
-                }.getOrNull() ?: android.graphics.Typeface.DEFAULT_BOLD
-            }
+        val titleTypeface = remember(themeStyle, prefs.fontId) {
+            com.storm.shijuan.data.ReaderFontManager.resolveTypeface(context, prefs.fontId, themeStyle, bold = true)
         }
 
         val bodyPaint = remember(density, prefs.fontSize, colors.text, readerTypeface) {
@@ -390,7 +366,7 @@ fun PagedChapter(
             val curlImageLoader = remember(context, imageScope) {
                 CurlBitmapLoader(context, imageScope, maxEntries = 10)
             }
-            key(wPx, hPx, bodyText, title, colors.bg, colors.text, prefs.fontSize, prefs.lineHeight) {
+            key(wPx, hPx, bodyText, title, colors.bg, colors.text, prefs.fontSize, prefs.lineHeight, prefs.fontId) {
                 val curlView = remember(context) { BookCurlView(context) }
                 LaunchedEffect(curlView, pages.size, hasNextChapter) {
                     curlView.jumpToPage(initialPage.coerceIn(0, pages.lastIndex))
