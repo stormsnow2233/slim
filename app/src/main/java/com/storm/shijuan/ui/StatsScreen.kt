@@ -219,6 +219,7 @@ fun StatsScreen(
                                 }
                             },
                             height = 40.dp,
+                            fontSize = 11.5.sp,
                             useLiquidGlassPill = true,
                         )
                     } else {
