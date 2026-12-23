@@ -263,7 +263,7 @@ fun LocalTtsModelsScreen(
                     subtitle = when {
                         isDownloading && activeKind == "suxin" -> "下载中 ${(progress * 100).toInt()}%"
                         hasSuxin -> "极速自然女声，点此重下"
-                        else -> "约 66 MB，极致响应自然女声"
+                        else -> "约 38 MB，极致响应自然女声"
                     },
                     icon = Icons.Rounded.CloudDownload,
                     onClick = {
@@ -283,8 +283,8 @@ fun LocalTtsModelsScreen(
                     title = if (hasXiaoYa) "小雅女声包（已安装）" else "下载小雅女声包（备用）",
                     subtitle = when {
                         isDownloading && activeKind == "female" -> "下载中 ${(progress * 100).toInt()}%"
-                        hasXiaoYa -> "Piper FP32，点此重下"
-                        else -> "约 57 MB，国内加速节点下载"
+                        hasXiaoYa -> "无损瘦身版，点此重下"
+                        else -> "约 28 MB，国内加速节点下载"
                     },
                     icon = Icons.Rounded.CloudDownload,
                     onClick = {
@@ -306,7 +306,7 @@ fun LocalTtsModelsScreen(
                         subtitle = when {
                             isDownloading && activeKind == "male" -> "下载中 ${(progress * 100).toInt()}%"
                             hasMale -> "已与女声共存，支持男女对白"
-                            else -> "叠加包约 57 MB，支持男声对白"
+                            else -> "叠加包约 28 MB，支持男声对白"
                         },
                         icon = Icons.Rounded.CloudDownload,
                         onClick = {

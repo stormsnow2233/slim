@@ -29,28 +29,29 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 漠北本地 ONNX 模型包管理器：
- * - 默认主包：Piper VITS 中文女声 FP32（`vits-piper-zh_CN-xiao_ya-medium.tar.bz2`, ~57MB，实测 RTF=0.150 / 22050Hz）
- * - 可选增补男声包：Piper VITS 中文男声 FP32（`vits-piper-zh_CN-chaowen-medium.tar.bz2`, ~57MB，叠加安装即可实现离线男女对白切换）
- * - 同时兼容导入 Piper INT8 或 Kokoro-82M `.tar.bz2` 本地语音包
+ * - 默认主包：Piper VITS 中文女声 Weight-Only FP16（`vits-piper-zh_CN-xiao_ya-medium-wfp16.tar.bz2`, ~28MB，无损听感 SNR > 31dB / RTF=0.141）
+ * - 可选增补男声包：Piper VITS 中文男声 Weight-Only FP16（`vits-piper-zh_CN-chaowen-medium-wfp16.tar.bz2`, ~28MB，叠加安装即可实现离线男女对白切换）
+ * - 苏心极速女声：Weight-Only FP16 优化版（`zh_en-suxin-light.int8-excldec-wfp16.onnx`, ~38MB）
+ * - 同时兼容导入 Piper FP32/INT8 或 Kokoro-82M `.tar.bz2` 本地语音包
  * - 下载内置 GitHub 多路加速镜像回退，国内直连同样稳定快速
  */
 object MobeiModelManager {
 
     const val MODEL_NAME = "漠北离线语音（本地神经语音）"
-    const val FEMALE_PACK_LABEL = "小雅女声（高速版 ~57 MB）"
-    const val SUXIN_PACK_LABEL = "苏心轻语（极速版 ~66 MB）"
-    const val MALE_PACK_LABEL = "超文男声（男女对白 +57 MB）"
+    const val FEMALE_PACK_LABEL = "小雅女声（无损瘦身版 ~28 MB）"
+    const val SUXIN_PACK_LABEL = "苏心轻语（极速瘦身版 ~38 MB）"
+    const val MALE_PACK_LABEL = "超文男声（男女对白 +28 MB）"
 
     const val MODEL_DOWNLOAD_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-zh_CN-xiao_ya-medium.tar.bz2"
+        "https://github.com/stormsnow2233/mobei-tts/releases/download/models-v1/vits-piper-zh_CN-xiao_ya-medium-wfp16.tar.bz2"
     const val MALE_ADDON_DOWNLOAD_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-zh_CN-chaowen-medium.tar.bz2"
+        "https://github.com/stormsnow2233/mobei-tts/releases/download/models-v1/vits-piper-zh_CN-chaowen-medium-wfp16.tar.bz2"
     const val KOKORO_DOWNLOAD_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"
     const val SUXIN_ONNX_URL =
-        "https://huggingface.co/TEQUILA123/suxin-light/resolve/main/zh_en-suxin-light.int8-excldec.onnx"
+        "https://github.com/stormsnow2233/mobei-tts/releases/download/models-v1/zh_en-suxin-light.int8-excldec-wfp16.onnx"
     const val SUXIN_JSON_URL =
-        "https://huggingface.co/TEQUILA123/suxin-light/resolve/main/zh_en-suxin-light.int8-excldec.onnx.json"
+        "https://github.com/stormsnow2233/mobei-tts/releases/download/models-v1/zh_en-suxin-light.int8-excldec-wfp16.onnx.json"
     const val PIPER_ZH_LEXICON_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-zh-g2pw.txt"
 
