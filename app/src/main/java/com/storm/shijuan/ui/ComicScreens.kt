@@ -1,6 +1,7 @@
 package com.storm.shijuan.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.rememberScrollState
@@ -803,6 +804,7 @@ fun ComicDetailScreen(
     var chapterPicker by remember { mutableStateOf(false) }
     var selectedChapters by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var orderAscending by remember(comic.url) { mutableStateOf(true) }
+    var expandedIntro by remember(comic.url) { mutableStateOf(false) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -1090,14 +1092,38 @@ fun ComicDetailScreen(
             }
             if (full.intro.isNotBlank()) {
                 item {
-                    Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    var introHasOverflow by remember(comic.url, full.intro) { mutableStateOf(false) }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .animateContentSize(animationSpec = PrismMotion.ContentSizeSpring),
+                    ) {
                         Text("简介", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
                         Text(
                             full.intro,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (expandedIntro) 40 else 3,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 21.sp,
+                            onTextLayout = { res ->
+                                if (!expandedIntro) introHasOverflow = res.hasVisualOverflow
+                            },
+                            modifier = Modifier.clickable(enabled = introHasOverflow || expandedIntro) {
+                                expandedIntro = !expandedIntro
+                            },
                         )
+                        if (introHasOverflow || expandedIntro) {
+                            TextButton(
+                                onClick = { expandedIntro = !expandedIntro },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.height(30.dp),
+                            ) {
+                                Text(if (expandedIntro) "收起" else "展开简介", fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }
