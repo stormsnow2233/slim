@@ -31,11 +31,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -876,6 +878,30 @@ fun ComicDetailScreen(
         if (orderAscending) chapters else chapters.asReversed()
     }
 
+    val finishedComicRec = remember(full.url, comic.url, store.finishedTick) {
+        store.finishedRecordOf(full.url, isComic = true)
+            ?: store.finishedRecordOf(comic.url, isComic = true)
+    }
+    var showFinishedComicDialog by remember { mutableStateOf(false) }
+    if (showFinishedComicDialog) {
+        FinishedDateDialog(
+            title = full.name,
+            initialDate = finishedComicRec?.finishedDate.orEmpty(),
+            alreadyFinished = finishedComicRec != null,
+            onDismiss = { showFinishedComicDialog = false },
+            onConfirm = { pickedDate ->
+                store.markComicFinished(full, pickedDate)
+                android.widget.Toast.makeText(ctx, "已记录读完日期：$pickedDate", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onUnmark = {
+                finishedComicRec?.let { store.unmarkFinishedByKey(it.key) }
+                store.unmarkFinished(full.url, isComic = true)
+                store.unmarkFinished(comic.url, isComic = true)
+                android.widget.Toast.makeText(ctx, "已取消已读完标记", android.widget.Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         LazyColumn(
             contentPadding = PaddingValues(bottom = 32.dp),
@@ -893,12 +919,27 @@ fun ComicDetailScreen(
                         Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         FilledTonalIconButton(onClick = onBack, shape = CircleShape) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
                         }
                         Spacer(Modifier.weight(1f))
+                        FilledTonalIconButton(
+                            onClick = { showFinishedComicDialog = true },
+                            shape = CircleShape,
+                        ) {
+                            Icon(
+                                imageVector = if (finishedComicRec != null) {
+                                    androidx.compose.material.icons.Icons.Rounded.CheckCircle
+                                } else {
+                                    androidx.compose.material.icons.Icons.Rounded.TaskAlt
+                                },
+                                contentDescription = if (finishedComicRec != null) "编辑读完日期" else "标记已读完",
+                                tint = if (finishedComicRec != null) Color(0xFFD49B35) else LocalContentColor.current,
+                            )
+                        }
                         FilledTonalIconButton(
                             onClick = {
                                 val shareText = com.storm.shijuan.data.ShijuanDeepLink.buildComicShareText(full)
@@ -921,26 +962,6 @@ fun ComicDetailScreen(
                 }
             }
             item {
-                val finishedComicRec = remember(full.url, store.finishedTick) {
-                    store.finishedRecordOf(full.url, isComic = true)
-                }
-                var showFinishedComicDialog by remember { mutableStateOf(false) }
-                if (showFinishedComicDialog) {
-                    FinishedDateDialog(
-                        title = full.name,
-                        initialDate = finishedComicRec?.finishedDate.orEmpty(),
-                        alreadyFinished = finishedComicRec != null,
-                        onDismiss = { showFinishedComicDialog = false },
-                        onConfirm = { pickedDate ->
-                            store.markComicFinished(full, pickedDate)
-                            android.widget.Toast.makeText(ctx, "已记录读完日期：$pickedDate", android.widget.Toast.LENGTH_SHORT).show()
-                        },
-                        onUnmark = {
-                            store.unmarkFinished(full.url, isComic = true)
-                            android.widget.Toast.makeText(ctx, "已取消已读完标记", android.widget.Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                }
                 Row(Modifier.padding(horizontal = 18.dp)) {
                     BookCover(
                         cover = full.cover,
@@ -975,6 +996,16 @@ fun ComicDetailScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        if (finishedComicRec != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "已读完 · ${finishedComicRec.finishedDate}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFD49B35),
+                                modifier = Modifier.clickable { showFinishedComicDialog = true },
+                            )
+                        }
                         Spacer(Modifier.height(10.dp))
                         Button(
                             onClick = { if (chapters.isNotEmpty()) onRead(full, chapters, startIdx, record?.pageIndex ?: 0) },
@@ -991,23 +1022,6 @@ fun ComicDetailScreen(
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        val goldAccent = Color(0xFFD49B35)
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (finishedComicRec != null) goldAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { showFinishedComicDialog = true },
-                        ) {
-                            Text(
-                                text = if (finishedComicRec != null) "✓ 已读完 · ${finishedComicRec.finishedDate}" else "✓ 标记已读完",
-                                fontSize = 12.sp,
-                                fontWeight = if (finishedComicRec != null) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (finishedComicRec != null) goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                         Spacer(Modifier.height(8.dp))

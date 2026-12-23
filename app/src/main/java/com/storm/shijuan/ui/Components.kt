@@ -304,14 +304,17 @@ fun FinishedDateDialog(
                     )
                 }
                 if (alreadyFinished && onUnmark != null) {
-                    TextButton(
+                    Spacer(Modifier.height(2.dp))
+                    OutlinedButton(
                         onClick = {
                             onUnmark()
                             onDismiss()
                         },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("取消已读完标记", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                        Text("取消已读完标记", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -323,12 +326,12 @@ fun FinishedDateDialog(
                     onDismiss()
                 },
             ) {
-                Text("保存")
+                Text("保存日期")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text("关闭")
             }
         },
     )

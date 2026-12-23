@@ -718,6 +718,11 @@ internal object Fanqie {
             ?: error("未获取到章节数据（可能是付费/VIP 章节）")
         val raw = cd.optString("content")
         val decoded = decode(htmlToText(raw))
+        val isLocked = cd.optBoolean("isChapterLock", false)
+        val expectedWords = cd.optString("chapterWordNumber").toIntOrNull() ?: 0
+        if (isLocked || (expectedWords >= 600 && decoded.length < expectedWords / 3)) {
+            error("番茄网页版仅开放前 19 章完整试读，本章受网页端锁章限制，请点击下方「换个源看这本」继续阅读")
+        }
         check(decoded.isNotBlank()) { "本章内容为空（可能是番茄付费/VIP 章节）" }
         val title = decode(cd.optString("title")).ifBlank { chapter.name }
         Content(title = title, text = decoded, html = raw)

@@ -296,6 +296,30 @@ fun DetailScreen(
         ) {
             Column(Modifier.fillMaxSize()) {
 
+                val finishedRec = remember(full.url, book.url, store.finishedTick) {
+                    store.finishedRecordOf(full.url, isComic = false)
+                        ?: store.finishedRecordOf(book.url, isComic = false)
+                }
+                var showFinishedDialog by remember { mutableStateOf(false) }
+                if (showFinishedDialog) {
+                    FinishedDateDialog(
+                        title = full.name,
+                        initialDate = finishedRec?.finishedDate.orEmpty(),
+                        alreadyFinished = finishedRec != null,
+                        onDismiss = { showFinishedDialog = false },
+                        onConfirm = { pickedDate ->
+                            store.markBookFinished(full, pickedDate)
+                            Toast.makeText(ctx, "已记录读完日期：$pickedDate", Toast.LENGTH_SHORT).show()
+                        },
+                        onUnmark = {
+                            finishedRec?.let { store.unmarkFinishedByKey(it.key) }
+                            store.unmarkFinished(full.url, isComic = false)
+                            store.unmarkFinished(book.url, isComic = false)
+                            Toast.makeText(ctx, "已取消已读完标记", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+
                 // ── 顶栏（右上角三点菜单） ──
                 val tocCountText = if (!loading && toc.isNotEmpty()) "${toc.size} 章" else null
                 val moreMenuBlock: @Composable () -> Unit = {
@@ -311,6 +335,23 @@ fun DetailScreen(
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false },
                         ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (finishedRec != null) "已读完 · ${finishedRec.finishedDate}" else "标记为已读完")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (finishedRec != null) Icons.Rounded.CheckCircle else Icons.Rounded.TaskAlt,
+                                        null,
+                                        tint = if (finishedRec != null) Color(0xFFD49B35) else LocalContentColor.current,
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    showFinishedDialog = true
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                             if (!full.isLocalOrImported && !full.external) {
                                 DropdownMenuItem(
                                     text = { Text("下载 TXT") },
@@ -425,27 +466,6 @@ fun DetailScreen(
                     moreMenuBlock()
                 }
 
-                val finishedRec = remember(full.url, store.finishedTick) {
-                    store.finishedRecordOf(full.url, isComic = false)
-                }
-                var showFinishedDialog by remember { mutableStateOf(false) }
-                if (showFinishedDialog) {
-                    FinishedDateDialog(
-                        title = full.name,
-                        initialDate = finishedRec?.finishedDate.orEmpty(),
-                        alreadyFinished = finishedRec != null,
-                        onDismiss = { showFinishedDialog = false },
-                        onConfirm = { pickedDate ->
-                            store.markBookFinished(full, pickedDate)
-                            Toast.makeText(ctx, "已记录读完日期：$pickedDate", Toast.LENGTH_SHORT).show()
-                        },
-                        onUnmark = {
-                            store.unmarkFinished(full.url, isComic = false)
-                            Toast.makeText(ctx, "已取消已读完标记", Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                }
-
                 val headerContent: @Composable () -> Unit = {
                     Column(Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(horizontal = 20.dp)) {
@@ -488,6 +508,16 @@ fun DetailScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                if (finishedRec != null) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "已读完 · ${finishedRec.finishedDate}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFD49B35),
+                                        modifier = Modifier.clickable { showFinishedDialog = true },
+                                    )
+                                }
                                 Spacer(Modifier.height(10.dp))
                                 if (full.external) {
                                     Button(
@@ -524,34 +554,6 @@ fun DetailScreen(
                                             },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                val goldAccent = Color(0xFFD49B35)
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (finishedRec != null) goldAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { showFinishedDialog = true },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (finishedRec != null) Icons.Rounded.CheckCircle else Icons.Rounded.TaskAlt,
-                                            contentDescription = null,
-                                            tint = if (finishedRec != null) goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = if (finishedRec != null) "已读完 · ${finishedRec.finishedDate}" else "标记已读完",
-                                            fontSize = 12.sp,
-                                            fontWeight = if (finishedRec != null) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (finishedRec != null) goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
