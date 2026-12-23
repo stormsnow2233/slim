@@ -176,6 +176,7 @@ class MobeiLocalOnnxEngine private constructor(
         for ((pIdx, piecePair) in pausePieces.withIndex()) {
             if (!shouldContinue()) return
             val (pieceText, nextGapKind) = piecePair
+            val clauseProsody = resolveClauseProsody(pieceText)
             val chunks = activeLex.tokenizeToChunks(
                 rawText = pieceText,
                 maxInnerTokens = maxTokens,
@@ -193,6 +194,7 @@ class MobeiLocalOnnxEngine private constructor(
                         tokens = chunk,
                         logicalSid = sid,
                         speed = safeSpeed,
+                        prosody = clauseProsody,
                     )
                 }
                 if (rawFloat.isNotEmpty()) {
@@ -249,6 +251,7 @@ class MobeiLocalOnnxEngine private constructor(
 
         for ((pIdx, piecePair) in pausePieces.withIndex()) {
             val (pieceText, nextGapKind) = piecePair
+            val clauseProsody = resolveClauseProsody(pieceText)
             val chunks = activeLex.tokenizeToChunks(
                 rawText = pieceText,
                 maxInnerTokens = maxTokens,
@@ -265,6 +268,7 @@ class MobeiLocalOnnxEngine private constructor(
                         tokens = chunk,
                         logicalSid = sid,
                         speed = safeSpeed,
+                        prosody = clauseProsody,
                     )
                 }
                 if (rawFloat.isNotEmpty()) {
@@ -302,6 +306,24 @@ class MobeiLocalOnnxEngine private constructor(
         }
     }
 
+    private val maleWarmupStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 在后台静默预热男声副模型，消除首次切换到男声对话时的 ~1s 冷加载停顿。 */
+    fun warmupSecondaryMaleSessionAsync() {
+        if (closed || secondaryMaleFile == null || secondaryMaleSession != null) return
+        if (!maleWarmupStarted.compareAndSet(false, true)) return
+        Thread(
+            {
+                runCatching { getOrLoadMaleSession() }
+            },
+            "mobei-male-warmup",
+        ).apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+            start()
+        }
+    }
+
     private fun getOrLoadMaleSession(): OrtSession? {
         if (closed || secondaryMaleFile == null) return null
         secondaryMaleSession?.let { return it }
@@ -314,7 +336,12 @@ class MobeiLocalOnnxEngine private constructor(
         }
     }
 
-    private fun runPiperChunk(tokens: LongArray, logicalSid: Int, speed: Float): FloatArray {
+    private fun runPiperChunk(
+        tokens: LongArray,
+        logicalSid: Int,
+        speed: Float,
+        prosody: ClauseProsody = ClauseProsody.NEUTRAL,
+    ): FloatArray {
         val maleSession = if (logicalSid == PIPER_MALE_SID) getOrLoadMaleSession() else null
         val useMaleSession = maleSession != null
         val activeSession = maleSession ?: primarySession
@@ -328,19 +355,22 @@ class MobeiLocalOnnxEngine private constructor(
         val baseLengthScale = (piperLengthScale / speed).coerceIn(0.35f, 2.5f)
         val baseNoiseScale = if (useMaleSession) maleNoiseScale else piperNoiseScale
         val baseNoiseW = if (useMaleSession) maleNoiseW else piperNoiseW
-        val (activeNoiseScale, lengthScale, activeNoiseW) = when (toneStyle) {
+        val (styleNoiseScale, styleLengthScale, styleNoiseW) = when (toneStyle) {
             "calm" -> Triple(
-                (baseNoiseScale * 0.72f).coerceIn(0.20f, 0.85f),
-                (baseLengthScale * 1.03f).coerceIn(0.35f, 2.5f),
-                (baseNoiseW * 0.75f).coerceIn(0.25f, 0.95f),
+                baseNoiseScale * 0.72f,
+                baseLengthScale * 1.03f,
+                baseNoiseW * 0.75f,
             )
             "expressive" -> Triple(
-                (baseNoiseScale * 1.24f).coerceIn(0.20f, 0.85f),
-                (baseLengthScale * 0.97f).coerceIn(0.35f, 2.5f),
-                (baseNoiseW * 1.18f).coerceIn(0.25f, 0.95f),
+                baseNoiseScale * 1.24f,
+                baseLengthScale * 0.97f,
+                baseNoiseW * 1.18f,
             )
             else -> Triple(baseNoiseScale, baseLengthScale, baseNoiseW)
         }
+        val activeNoiseScale = (styleNoiseScale * prosody.noiseScaleMult).coerceIn(0.20f, 0.88f)
+        val lengthScale = (styleLengthScale * prosody.lengthScaleMult).coerceIn(0.35f, 2.5f)
+        val activeNoiseW = (styleNoiseW * prosody.noiseWMult).coerceIn(0.25f, 0.98f)
         val scalesArr = floatArrayOf(activeNoiseScale, lengthScale, activeNoiseW)
         val lenArr = longArrayOf(tokens.size.toLong())
         val modelSid = if (!useMaleSession && primarySessionNumSpeakers > 1) {
@@ -852,6 +882,34 @@ class MobeiLocalOnnxEngine private constructor(
             val int8 = File(dir, "model.int8.onnx")
             if (int8.exists()) return int8
             return File(dir, "model.onnx")
+        }
+
+        internal data class ClauseProsody(
+            val noiseScaleMult: Float = 1.0f,
+            val lengthScaleMult: Float = 1.0f,
+            val noiseWMult: Float = 1.0f,
+        ) {
+            companion object {
+                val NEUTRAL = ClauseProsody()
+            }
+        }
+
+        /** 按子句标点与句长动态调制 VITS 的 noiseScale / lengthScale / noiseW，减少长篇平推的机械腔。 */
+        internal fun resolveClauseProsody(clauseText: String): ClauseProsody {
+            val trimmed = clauseText.trimEnd('”', '」', '』', '"', '’', '）', ')', ' ', '\t')
+            if (trimmed.isEmpty()) return ClauseProsody.NEUTRAL
+            val effectiveChars = trimmed.count { it.isLetterOrDigit() || it.code in 0x4E00..0x9FFF }
+            return when {
+                trimmed.endsWith("……") || trimmed.endsWith("...") || trimmed.endsWith("——") ->
+                    ClauseProsody(noiseScaleMult = 0.86f, lengthScaleMult = 1.06f, noiseWMult = 0.90f)
+                trimmed.endsWith("！") || trimmed.endsWith("!") ->
+                    ClauseProsody(noiseScaleMult = 1.12f, lengthScaleMult = 0.97f, noiseWMult = 1.16f)
+                trimmed.endsWith("？") || trimmed.endsWith("?") ->
+                    ClauseProsody(noiseScaleMult = 1.08f, lengthScaleMult = 0.985f, noiseWMult = 1.12f)
+                effectiveChars in 1..6 ->
+                    ClauseProsody(noiseScaleMult = 0.94f, lengthScaleMult = 1.02f, noiseWMult = 0.90f)
+                else -> ClauseProsody.NEUTRAL
+            }
         }
 
         @JvmStatic

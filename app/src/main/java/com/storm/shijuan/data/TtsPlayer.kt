@@ -587,6 +587,7 @@ object TtsPlayer {
                             channel.trySend(piece to gapBefore)
                             if (!playStarted) {
                                 playStarted = true
+                                engine.warmupSecondaryMaleSessionAsync()
                                 withContext(Dispatchers.Main.immediate) {
                                     if (isPlaying && gen == speakGeneration) {
                                         isBuffering = false

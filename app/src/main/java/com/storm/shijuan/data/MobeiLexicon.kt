@@ -452,7 +452,7 @@ class MobeiLexicon private constructor(
     companion object {
         const val MAX_INNER_TOKENS = 480
         private const val BIN_MAGIC = 0x4D424C58 // "MBLX"
-        private const val BIN_VERSION = 1
+        private const val BIN_VERSION = 2
 
         fun load(
             tokensFile: File,
@@ -845,6 +845,49 @@ class MobeiLexicon private constructor(
             "变得" to arrayOf("b", "ian", "4", "d", "e", "5"),
             "隐藏" to arrayOf("Ø", "in", "3", "c", "ang", "2"),
             "露出" to arrayOf("l", "u", "4", "ch", "u", "1"),
+            // 高频网文多音字词组消歧（重/长/行/觉/朝/降/强/弹/角/藏/背/血/差）
+            "重生" to arrayOf("ch", "ong", "2", "sh", "eng", "1"),
+            "重逢" to arrayOf("ch", "ong", "2", "f", "eng", "2"),
+            "重塑" to arrayOf("ch", "ong", "2", "s", "u", "4"),
+            "重伤" to arrayOf("zh", "ong", "4", "sh", "ang", "1"),
+            "沉重" to arrayOf("ch", "en", "2", "zh", "ong", "4"),
+            "长老" to arrayOf("zh", "ang", "2", "l", "ao", "3"),
+            "成长" to arrayOf("ch", "eng", "2", "zh", "ang", "3"),
+            "长辈" to arrayOf("zh", "ang", "3", "b", "ei", "4"),
+            "长生" to arrayOf("ch", "ang", "2", "sh", "eng", "1"),
+            "修行" to arrayOf("x", "iu", "1", "x", "ing", "2"),
+            "行为" to arrayOf("x", "ing", "2", "w", "ei", "2"),
+            "同行" to arrayOf("t", "ong", "2", "x", "ing", "2"),
+            "觉醒" to arrayOf("j", "ue", "2", "x", "ing", "3"),
+            "觉悟" to arrayOf("j", "ue", "2", "w", "u", "4"),
+            "直觉" to arrayOf("zh", "i", "2", "j", "ue", "2"),
+            "错觉" to arrayOf("c", "uo", "4", "j", "ue", "2"),
+            "王朝" to arrayOf("w", "ang", "2", "ch", "ao", "2"),
+            "朝代" to arrayOf("ch", "ao", "2", "d", "ai", "4"),
+            "朝廷" to arrayOf("ch", "ao", "2", "t", "ing", "2"),
+            "朝阳" to arrayOf("zh", "ao", "1", "Ø", "iang", "2"),
+            "降临" to arrayOf("j", "iang", "4", "l", "in", "2"),
+            "降落" to arrayOf("j", "iang", "4", "l", "uo", "4"),
+            "投降" to arrayOf("t", "ou", "2", "x", "iang", "2"),
+            "降服" to arrayOf("x", "iang", "2", "f", "u", "2"),
+            "倔强" to arrayOf("j", "ue", "2", "j", "iang", "4"),
+            "勉强" to arrayOf("m", "ian", "2", "q", "iang", "3"),
+            "强迫" to arrayOf("q", "iang", "3", "p", "o", "4"),
+            "弹指" to arrayOf("t", "an", "2", "zh", "i", "3"),
+            "子弹" to arrayOf("z", "i", "3", "d", "an", "4"),
+            "主角" to arrayOf("zh", "u", "3", "j", "ue", "2"),
+            "配角" to arrayOf("p", "ei", "4", "j", "ue", "2"),
+            "角色" to arrayOf("j", "ue", "2", "s", "e", "4"),
+            "宝藏" to arrayOf("b", "ao", "3", "z", "ang", "4"),
+            "躲藏" to arrayOf("d", "uo", "3", "c", "ang", "2"),
+            "背负" to arrayOf("b", "ei", "1", "f", "u", "4"),
+            "违背" to arrayOf("w", "ei", "2", "b", "ei", "4"),
+            "鲜血" to arrayOf("x", "ian", "1", "x", "ue", "4"),
+            "血脉" to arrayOf("x", "ue", "4", "m", "ai", "4"),
+            "流血" to arrayOf("l", "iu", "2", "x", "ue", "4"),
+            "差错" to arrayOf("ch", "a", "1", "c", "uo", "4"),
+            "差别" to arrayOf("ch", "a", "1", "b", "ie", "2"),
+            "出差" to arrayOf("ch", "u", "1", "ch", "ai", "1"),
         )
 
         private fun injectNovelCompoundFallbacks(
