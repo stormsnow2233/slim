@@ -170,7 +170,6 @@ fun CloudflareVerifyDialog(
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
-                                databaseEnabled = true
                                 userAgentString = Net.UA
                                 useWideViewPort = true
                                 loadWithOverviewMode = true

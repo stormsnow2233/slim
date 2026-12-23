@@ -27,6 +27,17 @@ object Rules {
     }
 
     private val ONCLICK_URL_REGEX = Regex("""(?:location\.href|window\.open)\s*(?:=|\()\s*['"]([^'"]+)['"]""")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val SCHEME_HOST_REGEX = Regex("https?://[^/]+")
+    private val DIGITS_REGEX = Regex("\\d+")
+    private val DIGITS_4_REGEX = Regex("\\d{4,}")
+    private val DIGITS_2_REGEX = Regex("\\d{2,}")
+    private val CHAPTER_TITLE_REGEX = Regex("第.{1,8}[章节回]")
+    private val AUTHOR_REGEX = Regex("作\\s*者[:：]\\s*([^\\s|/]{1,20})")
+    private val BR_TAG_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+    private val HSPACE_REGEX = Regex("[ \t]+")
+    private val MULTI_NEWLINE_REGEX = Regex("\n{3,}")
+    private val regexCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
 
     internal fun applyRegex(s: String, spec: String): String {
         if (spec.isBlank()) return s
@@ -38,14 +49,16 @@ object Rules {
         val pattern = parts[0]
         val replacement = if (parts.size > 1) parts[1] else ""
         return runCatching {
-            s.replace(Regex(pattern), replacement)
+            if (regexCache.size > 128) regexCache.clear()
+            val compiled = regexCache.getOrPut(pattern) { Regex(pattern) }
+            s.replace(compiled, replacement)
         }.getOrDefault(s)
     }
 
     private fun readValue(el: Element?, field: String): String {
         if (el == null) return ""
         return when (field) {
-            "text" -> el.text().replace(Regex("\\s+"), " ").trim()
+            "text" -> el.text().replace(WHITESPACE_REGEX, " ").trim()
             "html" -> el.html()
             "outer" -> el.outerHtml()
             "own" -> {
@@ -150,10 +163,10 @@ object Rules {
     private val BOOK_HREF = Regex("/(?:book|novel|read|txt|info|html)?/?\\d+(?:[_-]\\d+)?(?:\\.html?|/)?$|/\\d+[_-]\\d+/?$|/book/\\d+/")
 
     private fun normPattern(href: String): String =
-        href.replace(Regex("https?://[^/]+"), "").replace(Regex("\\d+"), "N")
+        href.replace(SCHEME_HOST_REGEX, "").replace(DIGITS_REGEX, "N")
 
     private fun linkText(a: Element): String =
-        (a.attr("title").ifBlank { a.text() }).replace(Regex("\\s+"), " ").trim()
+        (a.attr("title").ifBlank { a.text() }).replace(WHITESPACE_REGEX, " ").trim()
 
     private val CATEGORY_HREF = Regex(
         "/(?:sort|fenlei|category|cate|type|top|rank|quanben|over|all|history|user|login|register|tags|author)/",
@@ -187,9 +200,9 @@ object Rules {
             if (text.isEmpty() || text.length > 60) continue
             if (!chapterMode && isCategoryOrNav(a, href, text)) continue
             val looks = if (chapterMode) {
-                Regex("\\d{4,}").containsMatchIn(href) || Regex("第.{1,8}[章节回]").containsMatchIn(text)
+                DIGITS_4_REGEX.containsMatchIn(href) || CHAPTER_TITLE_REGEX.containsMatchIn(text)
             } else {
-                BOOK_HREF.containsMatchIn(href) || Regex("\\d{2,}").containsMatchIn(href)
+                BOOK_HREF.containsMatchIn(href) || DIGITS_2_REGEX.containsMatchIn(href)
             }
             if (!looks) continue
             val key = normPattern(href)
@@ -214,10 +227,10 @@ object Rules {
             } ?: ""
             var author = ""
             if (box != null) {
-                val t = box.text().replace(Regex("\\s+"), " ")
-                Regex("作\\s*者[:：]\\s*([^\\s|/]{1,20})").find(t)?.let { author = it.groupValues[1] }
+                val t = box.text().replace(WHITESPACE_REGEX, " ")
+                AUTHOR_REGEX.find(t)?.let { author = it.groupValues[1] }
             }
-            val intro = box?.selectFirst("p, dd")?.text()?.replace(Regex("\\s+"), " ")?.take(200) ?: ""
+            val intro = box?.selectFirst("p, dd")?.text()?.replace(WHITESPACE_REGEX, " ")?.take(200) ?: ""
             if (text.isEmpty()) null else Book(name = text, cover = cover, url = abs, author = author, intro = intro)
         }
     }
@@ -227,7 +240,7 @@ object Rules {
         var best: Element? = null
         var bestScore = 0
         for (el in doc.select("div, article, section, td, main")) {
-            val text = el.text().replace(Regex("\\s+"), "")
+            val text = el.text().replace(WHITESPACE_REGEX, "")
             if (text.length < 200) continue
             val linkLen = el.select("a").sumOf { it.text().length }
             // 链接字占比高的多半是目录/导航
@@ -244,8 +257,8 @@ object Rules {
         if (ps.size >= 3) return ps.joinToString("") { "<p>${it.html()}</p>" }
         val text = b.html()
         // 没有 <p> 的站，正文是一整段用 <br> 分行的
-        return if (text.contains(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE))) {
-            text.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "</p><p>")
+        return if (BR_TAG_REGEX.containsMatchIn(text)) {
+            text.replace(BR_TAG_REGEX, "</p><p>")
                 .let { "<p>$it</p>" }
         } else {
             text
@@ -255,8 +268,8 @@ object Rules {
     fun cleanText(html: String): String {
         val d = Jsoup.parse("<div>$html</div>")
         return d.text()
-            .replace(Regex("[ \t]+"), " ")
-            .replace(Regex("\n{3,}"), "\n\n")
+            .replace(HSPACE_REGEX, " ")
+            .replace(MULTI_NEWLINE_REGEX, "\n\n")
             .trim()
     }
 

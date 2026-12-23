@@ -287,7 +287,7 @@ fun DetailScreen(
             )
         }
 
-        // 背景：封面虚化（MD2 模式下保持纯净浅灰/深灰底色）
+        // 背景：封面虚化
         if (full.cover.isNotBlank()) AsyncImageBlur(full.cover)
 
         AnimatedVisibility(
@@ -726,7 +726,7 @@ fun DetailScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (isRunning && dlTask != null) {
+                                if (dlTask != null && dlTask.state == STATE_RUNNING) {
                                     Spacer(Modifier.height(4.dp))
                                     AdaptiveLinearProgressIndicator(
                                         progress = { dlTask.percent },

@@ -149,28 +149,31 @@ class TtsMediaService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
+                    android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_previous),
                     "上一句",
                     prevIntent,
                 ).build()
             )
             .addAction(
                 Notification.Action.Builder(
-                    if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    android.graphics.drawable.Icon.createWithResource(
+                        this,
+                        if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    ),
                     if (playing) "暂停" else "播放",
                     toggleIntent,
                 ).build()
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
+                    android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_next),
                     "下一句",
                     nextIntent,
                 ).build()
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_menu_close_clear_cancel,
+                    android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
                     "关闭",
                     stopIntent,
                 ).build()

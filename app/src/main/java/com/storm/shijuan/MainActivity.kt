@@ -244,6 +244,7 @@ fun ShijuanApp(
     var route by remember { mutableStateOf<Route>(Route.Main) }
     val searchState = remember { SearchState() }
     val comicSearchState = remember { ComicSearchState() }
+    val jmComicState = remember { JmComicState() }
     val shelf = remember(store.shelfTick) { store.shelf() }
     var enabled by remember { mutableStateOf(store.enabledSources()) }
     var isJmEnabled by remember { mutableStateOf(store.isJmEnabled()) }
@@ -599,6 +600,8 @@ fun ShijuanApp(
                                     store = store,
                                     onOpen = { route = Route.ComicDetail(it) },
                                     onOpenDrawer = openDrawer,
+                                    offline = !online,
+                                    state = jmComicState,
                                 )
                             }
                         }

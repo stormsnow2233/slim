@@ -29,8 +29,21 @@ import com.storm.shijuan.data.ComicDownloader
 import com.storm.shijuan.data.ComicRepo
 import com.storm.shijuan.data.Store
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** JM 源浏览状态容器：进入漫画详情返回后保留分类、搜索词、列表与滚动位置，除非手动点刷新或切换分类否则不重新拉取 */
+class JmComicState {
+    var query by mutableStateOf("")
+    var selectedCat by mutableStateOf("mr")
+    var list by mutableStateOf<List<Comic>>(emptyList())
+    var error by mutableStateOf("")
+    var refreshKey by mutableIntStateOf(0)
+    var searchToken by mutableIntStateOf(0)
+    var lastLoadedCat by mutableStateOf("")
+    var lastRefreshKey by mutableIntStateOf(-1)
+    var lastSearchToken by mutableIntStateOf(0)
+    val gridState = androidx.compose.foundation.lazy.grid.LazyGridState()
+}
 
 /**
  * JM源（JMcomic 禁漫天堂）独立搜索与探索界面
@@ -43,17 +56,15 @@ fun JmComicScreen(
     onOpen: (Comic) -> Unit,
     onOpenDrawer: () -> Unit = {},
     offline: Boolean = false,
-    onOpenCache: () -> Unit = {},
+    state: JmComicState = remember { JmComicState() },
 ) {
-    var query by remember { mutableStateOf("") }
-    var selectedCat by remember { mutableStateOf("mr") }
-    var list by remember { mutableStateOf<List<Comic>>(emptyList()) }
+    var query by state::query
+    var selectedCat by state::selectedCat
+    var list by state::list
+    var error by state::error
+    var refreshKey by state::refreshKey
+    var searchToken by state::searchToken
     var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    var refreshKey by remember { mutableIntStateOf(0) }
-    var searchToken by remember { mutableIntStateOf(0) }
-
-    val scope = rememberCoroutineScope()
 
     val records = remember(store.comicTick, offline) {
         val all = store.comicRecords().filter { it.comic.sourceId == "jm" }
@@ -77,10 +88,13 @@ fun JmComicScreen(
         )
     }
 
-    // 默认加载或切换分类时触发
+    // 默认加载、切换分类或手动点刷新时触发；从详情返回时直接复用缓存列表
     LaunchedEffect(selectedCat, refreshKey) {
         if (offline) return@LaunchedEffect
         if (query.isNotBlank()) return@LaunchedEffect
+        if (list.isNotEmpty() && selectedCat == state.lastLoadedCat && refreshKey == state.lastRefreshKey) {
+            return@LaunchedEffect
+        }
         loading = true
         error = ""
         val got = withContext(Dispatchers.IO) {
@@ -91,15 +105,20 @@ fun JmComicScreen(
         loading = false
         if (got.isNotEmpty()) {
             list = got
+            state.lastLoadedCat = selectedCat
+            state.lastRefreshKey = refreshKey
         } else if (list.isEmpty()) {
             error = "JMcomic 加载失败，请检查网络或稍后重试"
         }
     }
 
-    // 搜索触发
+    // 仅在主动提交新搜索或点击刷新时触发；从详情返回时不重复搜索
     LaunchedEffect(searchToken) {
         val kw = query.trim()
-        if (searchToken == 0 || kw.isEmpty() || offline) return@LaunchedEffect
+        if (searchToken == 0 || searchToken == state.lastSearchToken || kw.isEmpty() || offline) {
+            return@LaunchedEffect
+        }
+        state.lastSearchToken = searchToken
         loading = true
         error = ""
         val got = withContext(Dispatchers.IO) {
@@ -110,6 +129,7 @@ fun JmComicScreen(
         loading = false
         if (got.isNotEmpty()) {
             list = got
+            state.lastLoadedCat = ""
         } else {
             error = "未搜到「$kw」，换个关键词试试"
         }
@@ -206,8 +226,13 @@ fun JmComicScreen(
                 FilterChip(
                     selected = isSelected,
                     onClick = {
+                        val wasSearching = query.isNotBlank()
                         query = ""
-                        selectedCat = key
+                        if (wasSearching && selectedCat == key) {
+                            refreshKey++
+                        } else {
+                            selectedCat = key
+                        }
                     },
                     shape = if (isPrism) prismShape(12.dp) else RoundedCornerShape(10.dp),
                     label = { Text(name, fontSize = 13.sp) },
@@ -273,6 +298,7 @@ fun JmComicScreen(
         } else {
             // 漫画网格
             LazyVerticalGrid(
+                state = state.gridState,
                 columns = GridCells.Fixed(3),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
