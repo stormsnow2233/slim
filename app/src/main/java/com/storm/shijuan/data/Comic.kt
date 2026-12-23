@@ -1142,6 +1142,11 @@ object ComicRepo {
     }
 
     /** 把多个源的结果交替合并去重（避免单一源霸屏），并根据搜索词相关度智能置顶 */
+    private val COMIC_NORM_REGEX = Regex("[\\s·:：\\-—_()（）\\[\\]]")
+    private val CHAP_NUM_DI_REGEX = Regex("""第\s*(\d+(?:\.\d+)?)\s*[话回章节卷]""")
+    private val CHAP_NUM_UNIT_REGEX = Regex("""(\d+(?:\.\d+)?)\s*[话回章节卷]""")
+    private val CHAP_NUM_PURE_REGEX = Regex("""^\s*(\d+(?:\.\d+)?)\s*$""")
+
     fun merge(hits: List<ComicHit>, keyword: String = ""): List<Comic> {
         val out = ArrayList<Comic>()
         val seen = HashSet<String>()
@@ -1151,8 +1156,8 @@ object ComicRepo {
         for (i in 0 until maxLen) {
             for (h in orderedHits) {
                 val c = h.list.getOrNull(i) ?: continue
-                val normName = c.name.replace(Regex("[\\s·:：\\-—_()（）\\[\\]]"), "").lowercase()
-                val normAuthor = c.author.replace(Regex("[\\s·:：\\-—_()（）\\[\\]]"), "").lowercase()
+                val normName = c.name.replace(COMIC_NORM_REGEX, "").lowercase()
+                val normAuthor = c.author.replace(COMIC_NORM_REGEX, "").lowercase()
                 val key = if (normAuthor.isNotBlank()) "$normName|$normAuthor" else normName
                 if (normName.isBlank() || !seen.add(key)) continue
                 out.add(c)
@@ -1252,9 +1257,9 @@ object ComicRepo {
     }
 
     private fun extractChapterNumber(name: String): Double? {
-        Regex("""第\s*(\d+(?:\.\d+)?)\s*[话回章节卷]""").find(name)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
-        Regex("""(\d+(?:\.\d+)?)\s*[话回章节卷]""").find(name)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
-        val m3 = Regex("""^\s*(\d+(?:\.\d+)?)\s*$""").find(name)?.groupValues?.get(1)?.toDoubleOrNull()
+        CHAP_NUM_DI_REGEX.find(name)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+        CHAP_NUM_UNIT_REGEX.find(name)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+        val m3 = CHAP_NUM_PURE_REGEX.find(name)?.groupValues?.get(1)?.toDoubleOrNull()
         if (m3 != null) {
             if (m3 in 1900.0..2100.0) return null
             return m3

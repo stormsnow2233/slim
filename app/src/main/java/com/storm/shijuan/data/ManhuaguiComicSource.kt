@@ -75,41 +75,33 @@ class ManhuaguiComicSource : ComicSource {
 
     private fun parseComics(html: String): List<Comic> {
         val list = mutableListOf<Comic>()
-        val itemRegex = Regex("""<li[^>]*>([\s\S]*?)</li>""", RegexOption.IGNORE_CASE)
-        val linkRegex = Regex("""<a[^>]+href="(/comic/\d+/?)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
 
-        for (item in itemRegex.findAll(html)) {
+        for (item in LI_ITEM_REGEX.findAll(html)) {
             val content = item.groupValues[1]
-            val linkMatch = linkRegex.find(content) ?: continue
+            val linkMatch = COMIC_LINK_REGEX.find(content) ?: continue
             val href = linkMatch.groupValues[1]
             val inner = linkMatch.groupValues[2]
 
-            var title = Regex("""<h3[^>]*>([\s\S]*?)</h3>""", RegexOption.IGNORE_CASE)
-                .find(inner)?.groupValues?.get(1).orEmpty()
+            var title = H3_REGEX.find(inner)?.groupValues?.get(1).orEmpty()
             if (title.isBlank()) {
-                title = Regex("""alt="([^"]+)"""", RegexOption.IGNORE_CASE).find(inner)?.groupValues?.get(1).orEmpty()
+                title = ALT_ATTR_REGEX.find(inner)?.groupValues?.get(1).orEmpty()
             }
             if (title.isBlank()) {
-                title = Regex("""title="([^"]+)"""", RegexOption.IGNORE_CASE).find(linkMatch.value)?.groupValues?.get(1).orEmpty()
+                title = TITLE_ATTR_REGEX.find(linkMatch.value)?.groupValues?.get(1).orEmpty()
             }
             title = stripHtml(title).removePrefix("《").removeSuffix("》").trim()
             if (title.isBlank()) continue
 
-            val cover = Regex("""<img[^>]+(?:data-src|src)="([^"]+)"""", RegexOption.IGNORE_CASE)
-                .find(inner)?.groupValues?.get(1).orEmpty()
+            val cover = IMG_SRC_REGEX.find(inner)?.groupValues?.get(1).orEmpty()
 
             val author = (
-                Regex("""(?:作\s*者|原\s*著)[：:]\s*</dt>\s*<dd[^>]*>([\s\S]*?)</dd>""", RegexOption.IGNORE_CASE)
-                    .find(content)?.groupValues?.get(1)?.let { stripHtml(it) }
-                    ?: Regex("""(?:作\s*者|原\s*著)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
-                        .find(content)?.groupValues?.get(1)
+                LIST_AUTHOR_DD_REGEX.find(content)?.groupValues?.get(1)?.let { stripHtml(it) }
+                    ?: LIST_AUTHOR_A_REGEX.find(content)?.groupValues?.get(1)
                 )?.trim().orEmpty()
 
             val latest = (
-                Regex("""(?:更新至|最\s*新)[：:]\s*</dt>\s*<dd[^>]*>([\s\S]*?)</dd>""", RegexOption.IGNORE_CASE)
-                    .find(content)?.groupValues?.get(1)?.let { stripHtml(it) }
-                    ?: Regex("""(?:更新至|最\s*新)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
-                        .find(content)?.groupValues?.get(1)
+                LIST_LATEST_DD_REGEX.find(content)?.groupValues?.get(1)?.let { stripHtml(it) }
+                    ?: LIST_LATEST_A_REGEX.find(content)?.groupValues?.get(1)
                 )?.trim().orEmpty()
 
             val cleanUrl = if (href.startsWith("http")) href else "$base$href"
@@ -133,23 +125,18 @@ class ManhuaguiComicSource : ComicSource {
         if (!r.ok) return comic
         val s = r.body
 
-        val name = Regex("""<div[^>]*class="[^"]*book-title[^"]*"[^>]*>\s*<h1>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE)
-            .find(s)?.groupValues?.get(1)?.let { stripHtml(it) }?.removePrefix("《")?.removeSuffix("》")
-            ?: Regex("""<h1[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)?.let { stripHtml(it) }
+        val name = BOOK_TITLE_H1_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it) }?.removePrefix("《")?.removeSuffix("》")
+            ?: H1_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it) }
             ?: comic.name
 
-        val cover = Regex("""<p[^>]*class="[^"]*hcover[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"""", RegexOption.IGNORE_CASE)
-            .find(s)?.groupValues?.get(1)
-            ?: Regex("""<img[^>]+src="([^"]+cover[^"]*)"""", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)
+        val cover = HCOVER_IMG_REGEX.find(s)?.groupValues?.get(1)
+            ?: COVER_IMG_FALLBACK_REGEX.find(s)?.groupValues?.get(1)
             ?: comic.cover
 
-        val author = Regex("""(?:作者|原著)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
-            .find(s)?.groupValues?.get(1)?.trim().orEmpty()
+        val author = DETAIL_AUTHOR_REGEX.find(s)?.groupValues?.get(1)?.trim().orEmpty()
 
-        val intro = Regex("""<div[^>]*id="intro-all"[^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
-            .find(s)?.groupValues?.get(1)?.let { stripHtml(it) }
-            ?: Regex("""<div[^>]*class="[^"]*book-intro[^"]*"[^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
-                .find(s)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
+        val intro = INTRO_ALL_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it) }
+            ?: BOOK_INTRO_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
 
         val status = if (s.contains("已完结")) "已完结" else if (s.contains("连载中")) "连载中" else comic.status
 
@@ -171,7 +158,7 @@ class ManhuaguiComicSource : ComicSource {
         var s = r.body
 
         // 检查是否有隐藏分卷 (#__VIEWSTATE)
-        val viewState = Regex("""id="__VIEWSTATE"[^>]+value="([^"]+)"""", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)
+        val viewState = VIEWSTATE_REGEX.find(s)?.groupValues?.get(1)
         if (!viewState.isNullOrBlank()) {
             val decoded = runCatching { LZString.decompressFromBase64(viewState) }.getOrNull()
             if (!decoded.isNullOrBlank()) {
@@ -180,11 +167,11 @@ class ManhuaguiComicSource : ComicSource {
         }
 
         // 提取全量章节 <a href="/comic/32263/917610.html"><span>第99话</span></a>
-        val cid = Regex("""/comic/(\d+)""").find(comic.url)?.groupValues?.get(1).orEmpty()
+        val cid = COMIC_CID_REGEX.find(comic.url)?.groupValues?.get(1).orEmpty()
         val chRegex = if (cid.isNotBlank()) {
             Regex("""<a[^>]+href="(/comic/$cid/\d+\.html)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
         } else {
-            Regex("""<a[^>]+href="(/comic/\d+/\d+\.html)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+            GENERIC_CHAPTER_LINK_REGEX
         }
 
         val rawList = mutableListOf<ComicChapter>()
@@ -195,7 +182,7 @@ class ManhuaguiComicSource : ComicSource {
             val inner = m.groupValues[2]
             var title = stripHtml(inner).trim()
             if (title.isBlank()) {
-                title = Regex("""title="([^"]+)"""", RegexOption.IGNORE_CASE).find(m.value)?.groupValues?.get(1)?.trim().orEmpty()
+                title = TITLE_ATTR_REGEX.find(m.value)?.groupValues?.get(1)?.trim().orEmpty()
             }
             val absUrl = if (href.startsWith("http")) href else "$base$href"
             if (!seen.add(absUrl)) continue
@@ -226,17 +213,14 @@ class ManhuaguiComicSource : ComicSource {
         val html = r.body
 
         // 匹配 window["eval"](function(p,a,c,k,e,d)...{...}('payload', a, c, 'dict'...))
-        val packedMatch = Regex("""window\[".*?"\]\(\s*function\(p,a,c,k,e,d\)[\s\S]*?\}\(([\s\S]*?)\)\)""", RegexOption.IGNORE_CASE)
-            .find(html)
-            ?: Regex("""eval\(\s*function\(p,a,c,k,e,d\)[\s\S]*?\}\(([\s\S]*?)\)\)""", RegexOption.IGNORE_CASE)
-                .find(html)
+        val packedMatch = PACKED_WINDOW_REGEX.find(html)
+            ?: PACKED_EVAL_REGEX.find(html)
             ?: throw IllegalStateException("未能在章节页解析到漫画数据壳")
 
         val callArgs = packedMatch.groupValues[1]
 
         // 提取 'payload', a, c, 'dict'
-        val pMatch = Regex("""^'([\s\S]*?)',\s*(\d+),\s*(\d+),\s*(['"][0-9A-Za-z+/=]+['"])""")
-            .find(callArgs)
+        val pMatch = PACKED_ARGS_REGEX.find(callArgs)
             ?: throw IllegalStateException("漫画加密参数解析失败")
 
         val payload = pMatch.groupValues[1]
@@ -312,8 +296,7 @@ class ManhuaguiComicSource : ComicSource {
             }
         }
 
-        val tokenRegex = Regex("""\b[0-9a-zA-Z]+\b""")
-        return tokenRegex.replace(payload) { m ->
+        return PACKER_TOKEN_REGEX.replace(payload) { m ->
             map[m.value] ?: m.value
         }
     }
@@ -346,9 +329,8 @@ class ManhuaguiComicSource : ComicSource {
     }
 
     private fun extractBalancedJson(text: String): String? {
-        val anchor = Regex("""(?:SMH\.(?:reader|imgData)\s*\(|)\s*\{(?=(?:[^}]*)"(?:images|b|files|path)"\s*:)""")
-            .find(text)
-            ?: Regex("""\{""").find(text)
+        val anchor = JSON_ANCHOR_REGEX.find(text)
+            ?: OPEN_BRACE_REGEX.find(text)
             ?: return null
         val start = text.indexOf('{', anchor.range.first)
         if (start < 0) return null
@@ -381,6 +363,36 @@ class ManhuaguiComicSource : ComicSource {
     }
 
     private fun stripHtml(s: String): String =
-        s.replace(Regex("""<[^>]+>"""), "").replace("&nbsp;", " ")
+        s.replace(HTML_TAG_REGEX, "").replace("&nbsp;", " ")
             .replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").trim()
+
+    private companion object {
+        val LI_ITEM_REGEX = Regex("""<li[^>]*>([\s\S]*?)</li>""", RegexOption.IGNORE_CASE)
+        val COMIC_LINK_REGEX = Regex("""<a[^>]+href="(/comic/\d+/?)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+        val H3_REGEX = Regex("""<h3[^>]*>([\s\S]*?)</h3>""", RegexOption.IGNORE_CASE)
+        val ALT_ATTR_REGEX = Regex("""alt="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val TITLE_ATTR_REGEX = Regex("""title="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val IMG_SRC_REGEX = Regex("""<img[^>]+(?:data-src|src)="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val LIST_AUTHOR_DD_REGEX = Regex("""(?:作\s*者|原\s*著)[：:]\s*</dt>\s*<dd[^>]*>([\s\S]*?)</dd>""", RegexOption.IGNORE_CASE)
+        val LIST_AUTHOR_A_REGEX = Regex("""(?:作\s*者|原\s*著)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
+        val LIST_LATEST_DD_REGEX = Regex("""(?:更新至|最\s*新)[：:]\s*</dt>\s*<dd[^>]*>([\s\S]*?)</dd>""", RegexOption.IGNORE_CASE)
+        val LIST_LATEST_A_REGEX = Regex("""(?:更新至|最\s*新)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
+        val BOOK_TITLE_H1_REGEX = Regex("""<div[^>]*class="[^"]*book-title[^"]*"[^>]*>\s*<h1>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE)
+        val H1_REGEX = Regex("""<h1[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE)
+        val HCOVER_IMG_REGEX = Regex("""<p[^>]*class="[^"]*hcover[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val COVER_IMG_FALLBACK_REGEX = Regex("""<img[^>]+src="([^"]+cover[^"]*)"""", RegexOption.IGNORE_CASE)
+        val DETAIL_AUTHOR_REGEX = Regex("""(?:作者|原著)[：:]\s*<a[^>]*>([^<]+)</a>""", RegexOption.IGNORE_CASE)
+        val INTRO_ALL_REGEX = Regex("""<div[^>]*id="intro-all"[^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
+        val BOOK_INTRO_REGEX = Regex("""<div[^>]*class="[^"]*book-intro[^"]*"[^>]*>([\s\S]*?)</div>""", RegexOption.IGNORE_CASE)
+        val VIEWSTATE_REGEX = Regex("""id="__VIEWSTATE"[^>]+value="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val COMIC_CID_REGEX = Regex("""/comic/(\d+)""")
+        val GENERIC_CHAPTER_LINK_REGEX = Regex("""<a[^>]+href="(/comic/\d+/\d+\.html)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+        val PACKED_WINDOW_REGEX = Regex("""window\[".*?"\]\(\s*function\(p,a,c,k,e,d\)[\s\S]*?\}\(([\s\S]*?)\)\)""", RegexOption.IGNORE_CASE)
+        val PACKED_EVAL_REGEX = Regex("""eval\(\s*function\(p,a,c,k,e,d\)[\s\S]*?\}\(([\s\S]*?)\)\)""", RegexOption.IGNORE_CASE)
+        val PACKED_ARGS_REGEX = Regex("""^'([\s\S]*?)',\s*(\d+),\s*(\d+),\s*(['"][0-9A-Za-z+/=]+['"])""")
+        val PACKER_TOKEN_REGEX = Regex("""\b[0-9a-zA-Z]+\b""")
+        val JSON_ANCHOR_REGEX = Regex("""(?:SMH\.(?:reader|imgData)\s*\(|)\s*\{(?=(?:[^}]*)"(?:images|b|files|path)"\s*:)""")
+        val OPEN_BRACE_REGEX = Regex("""\{""")
+        val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+    }
 }

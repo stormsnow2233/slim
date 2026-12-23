@@ -437,6 +437,7 @@ object TtsPlayer {
                         }
                     }
 
+                    @Suppress("OVERRIDE_DEPRECATION")
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
                         if (utteranceId != activeUtteranceId) return

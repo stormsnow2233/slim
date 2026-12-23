@@ -397,3 +397,14 @@ fun TinyTag(text: String, color: Color = MaterialTheme.colorScheme.primary) {
         maxLines = 1,
     )
 }
+
+/** 通用剪贴板复制工具（替代已废弃的 LocalClipboardManager） */
+fun copyTextToClipboard(
+    context: android.content.Context,
+    text: String,
+    label: String = "拾卷",
+) {
+    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+    cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+}
+

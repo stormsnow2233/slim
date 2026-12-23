@@ -692,12 +692,28 @@ object BookRepo {
         else -> "https://rs.sfacg.com/web/novel/images/NovelCover/Big/" + path
     }
 
+    private val TOC_BOOK_ID_REGEX = Regex("/(?:b|Novel|book|info)/(\\d+)")
+    private val DIGITS_3PLUS_REGEX = Regex("(\\d{3,})")
+    private val FAKE_CAT_URL_REGEX = Regex("/(?:sort|fenlei|category|cate|type|top|rank|quanben|over)/")
+    private val WENKU8_BOOK_ID_REGEX = Regex("""/book/(\d+)\.htm""")
+    private val WENKU8_BOOK_LINK_REGEX = Regex("""/book/(\d+)\.htm"[^>]*>([^<]{1,60})</a>""")
+    private val WHITESPACE_MULTI_REGEX = Regex("\\s+")
+    private val WHITESPACE_SINGLE_REGEX = Regex("\\s")
+    private val DIGITS_RUN_REGEX = Regex("\\d+")
+    private val NEXT_PAGE_URL_REGEX = Regex("[_\\-/]\\d+(_\\d+)?\\.html?$")
+    private val BOOK_TITLE_PATTERNS = listOf(
+        Regex("^《(.+?)》"),
+        Regex("^(.+?)[-_|｜（(]"),
+        Regex("^(.+?)最新章节"),
+    )
+    private val BOOK_GUILLEMET_REGEX = Regex("[《》]")
+
     /** 把目录页模板里的 {id}/{idk}/{book}/{page} 换成真值 */
     private fun fillTocPage(tpl: String, bookUrl: String): String = fillTocPage(tpl, bookUrl, 1)
 
     private fun fillTocPage(tpl: String, bookUrl: String, page: Int): String {
-        val id = Regex("/(?:b|Novel|book|info)/(\\d+)").find(bookUrl)?.groupValues?.get(1)
-            ?: Regex("(\\d{3,})").find(bookUrl)?.groupValues?.get(1).orEmpty()
+        val id = TOC_BOOK_ID_REGEX.find(bookUrl)?.groupValues?.get(1)
+            ?: DIGITS_3PLUS_REGEX.find(bookUrl)?.groupValues?.get(1).orEmpty()
         val idk = (id.toLongOrNull()?.let { it / 1000 } ?: 0).toString()
         return tpl.replace("{book}", bookUrl)
             .replace("{id}", id)
@@ -719,7 +735,7 @@ object BookRepo {
     fun isFakeBook(name: String, url: String): Boolean {
         val lowerUrl = url.lowercase()
         if (lowerUrl.contains("login") || lowerUrl.contains("register") || lowerUrl.contains("getpass")) return true
-        if (Regex("/(?:sort|fenlei|category|cate|type|top|rank|quanben|over)/").containsMatchIn(lowerUrl)) return true
+        if (FAKE_CAT_URL_REGEX.containsMatchIn(lowerUrl)) return true
         val blockedNames = listOf(
             "新用户注册", "用户登录", "注册新用户", "取回密码", "忘记密码", "退出登录",
             "玄幻小说", "奇幻小说", "武侠小说", "仙侠小说", "修真小说", "都市小说",
@@ -737,7 +753,7 @@ object BookRepo {
         if (c.isBlank() && src.id == QqReading.ID) return QqReading.cover(bookUrl)
         if (src.id == "wenku8" || c.contains("wenku8") || c.contains("777743")) {
             if (c.isBlank() && bookUrl.isNotBlank()) {
-                val aid = Regex("""/book/(\d+)\.htm""").find(bookUrl)?.groupValues?.get(1)
+                val aid = WENKU8_BOOK_ID_REGEX.find(bookUrl)?.groupValues?.get(1)
                 if (aid != null) {
                     val gid = (aid.toLongOrNull() ?: 0L) / 1000L
                     c = "https://img.wenku8.com/image/$gid/$aid/${aid}s.jpg"
@@ -780,8 +796,7 @@ object BookRepo {
         // Wenku8 专用正则兜底（参考 wenku8_client.py）
         if (books.isEmpty() && src.id == "wenku8") {
             val base = if (pageUrl.startsWith("http")) pageUrl.substringBefore("/modules").substringBefore("/book") else src.base
-            val pat = Regex("""/book/(\d+)\.htm"[^>]*>([^<]{1,60})</a>""")
-            val hits = pat.findAll(html)
+            val hits = WENKU8_BOOK_LINK_REGEX.findAll(html)
             val seen = mutableSetOf<String>()
             val blockedTexts = listOf("我要阅读", "立即阅读", "点击阅读", "加入书架", "放入书架", "推荐", "投推荐票", "小说目录", "最新章节")
             val fallbackBooks = mutableListOf<Book>()
@@ -827,7 +842,7 @@ object BookRepo {
     private fun metaText(doc: org.jsoup.nodes.Document, key: String): String {
         val el = doc.selectFirst("meta[property=\"$key\"]") ?: doc.selectFirst("meta[name=\"$key\"]")
             ?: return ""
-        return el.attr("content").replace(Regex("\\s+"), " ").trim()
+        return el.attr("content").replace(WHITESPACE_MULTI_REGEX, " ").trim()
     }
 
     /** 一眼像「书页」：og:type=book，或者标题里写着「最新章节 / 全文阅读」（速读谷的书页标题就是这样） */
@@ -855,9 +870,9 @@ object BookRepo {
             .ifBlank { runCatching { doc.selectFirst("h1 a")?.text().orEmpty() }.getOrDefault("") }
             .ifBlank { runCatching { doc.selectFirst("h1")?.text().orEmpty() }.getOrDefault("") }
             .ifBlank { runCatching { doc.title() }.getOrDefault("") }
-        val name = (listOf(Regex("^《(.+?)》"), Regex("^(.+?)[-_|｜（(]"), Regex("^(.+?)最新章节"))
+        val name = (BOOK_TITLE_PATTERNS
             .firstNotNullOfOrNull { p -> p.find(raw)?.groupValues?.get(1)?.trim()?.takeIf { it.length >= 2 } }
-            ?: raw).replace(Regex("[《》]"), "").trim()
+            ?: raw).replace(BOOK_GUILLEMET_REGEX, "").trim()
         if (name.isBlank() || isFakeBook(name, landed)) return null
         return Book(
             name = name,
@@ -956,11 +971,11 @@ object BookRepo {
                 var prev = n.previousElementSibling()
                 while (prev != null) {
                     if (runCatching { prev.`is`(sel) }.getOrDefault(false)) {
-                        return prev.text().replace(Regex("\\s+"), " ").trim()
+                        return prev.text().replace(WHITESPACE_MULTI_REGEX, " ").trim()
                     }
                     val found = runCatching { prev.selectFirst(sel) }.getOrNull()
                     if (found != null) {
-                        return found.text().replace(Regex("\\s+"), " ").trim()
+                        return found.text().replace(WHITESPACE_MULTI_REGEX, " ").trim()
                     }
                     prev = prev.previousElementSibling()
                 }
@@ -982,9 +997,9 @@ object BookRepo {
                     val target = if (el.tagName().equals("a", true)) el else el.selectFirst("a") ?: el
                     val name = when {
                         t.name.isBlank() || t.name == "@text" || t.name == "text" ->
-                            target.text().replace(Regex("\\s+"), " ").trim()
+                            target.text().replace(WHITESPACE_MULTI_REGEX, " ").trim()
                         else -> Rules.extract(el, t.name, pageUrl).ifBlank {
-                            target.text().replace(Regex("\\s+"), " ").trim()
+                            target.text().replace(WHITESPACE_MULTI_REGEX, " ").trim()
                         }
                     }
                     val url = when {
@@ -1155,7 +1170,7 @@ object BookRepo {
                 return Result.failure(Exception("该书已下架（源站因版权或作者要求已停止提供在线阅读）"))
             }
             val textLen = runCatching {
-                doc.body()?.text()?.replace(Regex("\\s"), "")?.length ?: 0
+                doc.body()?.text()?.replace(WHITESPACE_SINGLE_REGEX, "")?.length ?: 0
             }.getOrDefault(0)
             val scripts = runCatching { doc.select("script").size }.getOrDefault(0)
             if (textLen < 400 && scripts >= 3) {
@@ -1437,7 +1452,7 @@ object BookRepo {
                     }
                     val hasImg = el.select("img").isNotEmpty() || text.contains("<img") || text.contains("<!--image-->")
                     val minLen = if (src.id == "esjzone" || src.id == "sfacg") 15 else 80
-                    if (text.replace(Regex("\\s"), "").length >= minLen || hasImg) {
+                    if (text.replace(WHITESPACE_SINGLE_REGEX, "").length >= minLen || hasImg) {
                         html = if (field == "html") text else "<p>" + text.replace("\n", "</p><p>") + "</p>"
                         break
                     }
@@ -1447,13 +1462,13 @@ object BookRepo {
         val hasHtmlImages = html.contains("<img") || html.contains("<!--image-->")
         if (html.isBlank()) html = guessContent(doc)
         // 规则命中的东西太短，多半抓到的是导航/提示条，换成整页里最像正文的那块（有插图章节不覆盖）
-        if (html.replace(Regex("\\s"), "").length < 180 && src.id != "esjzone" && src.id != "sfacg" && !hasHtmlImages) {
+        if (html.replace(WHITESPACE_SINGLE_REGEX, "").length < 180 && src.id != "esjzone" && src.id != "sfacg" && !hasHtmlImages) {
             val guess = guessContent(doc)
-            if (guess.replace(Regex("\\s"), "").length > html.replace(Regex("\\s"), "").length) html = guess
+            if (guess.replace(WHITESPACE_SINGLE_REGEX, "").length > html.replace(WHITESPACE_SINGLE_REGEX, "").length) html = guess
         }
         // 有的站免费章节正常给正文，付费章节只给一段购买提示——这时别报"被拦截"，要报准
         val minLenCheck = if (src.id == "esjzone" || src.id == "sfacg") 15 else 120
-        if (html.replace(Regex("\\s"), "").length < minLenCheck && !hasHtmlImages) {
+        if (html.replace(WHITESPACE_SINGLE_REGEX, "").length < minLenCheck && !hasHtmlImages) {
             val page = doc.text()
             val isSfacgSfacgSoftError = src.id == "sfacg" && (page.contains("暂未开放") || page.contains("已下线") || page.contains("外链") || page.contains("公告"))
             val vipMark = listOf("VIP章节", "vip章节", "购买本章", "订阅本章", "本章需购买", "余额不足", "充值后阅读", "登录后阅读", "请支持作者", "VIP章节必须登录购买")
@@ -1495,7 +1510,7 @@ object BookRepo {
                 val href = nextEl.attr("href")
                 if (href.isBlank()) break
                 val nextUrl = Rules.absUrl(curUrl, href)
-                if (!Regex("[_\\-/]\\d+(_\\d+)?\\.html?$").containsMatchIn(nextUrl)) break
+                if (!NEXT_PAGE_URL_REGEX.containsMatchIn(nextUrl)) break
                 val r2 = Net.get(nextUrl, src.charset, base + "/", slow = isSlow, profile = src.requestProfile)
                 if (!r2.ok) break
                 val d2 = Rules.parse(r2.body)
@@ -1518,12 +1533,12 @@ object BookRepo {
             return Result.failure(Exception("这章是源站的付费/VIP 章节，得先在源站登录购买才能看，建议换个源搜同名书"))
         }
         val hasImages = text.contains("<!--image-->") || cleaned.contains("<img")
-        val len = text.replace(Regex("\\s"), "").length
+        val len = text.replace(WHITESPACE_SINGLE_REGEX, "").length
         // 一百字以下且没有插图的通常不是正文：要么被拦，要么抓到的是书页/推荐列表那几行字
         if (len < 120 && !hasImages) {
             if (isTakenDownPage(doc, text)) {
                 recordContentResult(src.id, ok = false, error = "书籍已下架")
-                return Result.failure(Exception("该书已下架（源站因版权或作者要求已停止提供在线阅读）"))
+                return Result.failure(Exception("该书已下架（源站因版权或作者要求已停止提供在线阅读），建议换源搜索"))
             }
             if (isErrorPage(doc)) {
                 recordContentResult(src.id, ok = false, error = "源站错误页")
@@ -1571,7 +1586,7 @@ object BookRepo {
 
     /** 地址形态：数字统一抹成 N。/b/785881/ 和 /b/142354/ 是同形，/c/9958959/ 不是 */
     private fun shapeOf(url: String): String = runCatching {
-        java.net.URI(url).path.orEmpty().replace(Regex("\\d+"), "N").lowercase()
+        java.net.URI(url).path.orEmpty().replace(DIGITS_RUN_REGEX, "N").lowercase()
     }.getOrDefault("")
 
     /**
@@ -1608,7 +1623,7 @@ object BookRepo {
             if (anchors.size < 2) continue
             val items = anchors.mapNotNull { el ->
                 val target = if (el.tagName().equals("a", true)) el else el.selectFirst("a") ?: el
-                val name = target.text().replace(Regex("\\s+"), " ").trim()
+                val name = target.text().replace(WHITESPACE_MULTI_REGEX, " ").trim()
                 val href = target.attr("href").ifBlank { target.attr("data-href") }.trim()
                 if (name.isEmpty() || href.isEmpty()) return@mapNotNull null
                 if (href.startsWith("#") || href.startsWith("javascript")) return@mapNotNull null
@@ -1642,7 +1657,7 @@ object BookRepo {
         var bestLen = 0
         for (sel in CONTENT_SELECTORS) {
             val el = runCatching { doc.selectFirst(sel) }.getOrNull() ?: continue
-            val len = el.text().replace(Regex("\\s"), "").length
+            val len = el.text().replace(WHITESPACE_SINGLE_REGEX, "").length
             if (len >= 180 && len > bestLen) { bestLen = len; bestHtml = el.html() }
         }
         if (bestHtml.isNotBlank()) return bestHtml

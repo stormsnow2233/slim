@@ -108,28 +108,24 @@ class BaoziComicSource : ComicSource {
 
     private fun parseComics(html: String): List<Comic> {
         // 包子漫画条目形式：<a href="/comic/..." title="..."> 或者内部带有 h3 class="text-truncate"
-        val regex = Regex("""<a[^>]+href="(/comic/[^"]+)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
         val list = mutableListOf<Comic>()
-        regex.findAll(html).forEach { m ->
+        COMIC_LINK_REGEX.findAll(html).forEach { m ->
             val href = m.groupValues[1]
             val inner = m.groupValues[2]
             // 从 inner 中提取标题
-            var title = Regex("""<h3[^>]*class="[^"]*text-truncate[^"]*"[^>]*>([\s\S]*?)</h3>""", RegexOption.IGNORE_CASE)
-                .find(inner)?.groupValues?.get(1)?.trim().orEmpty()
+            var title = H3_TRUNCATE_REGEX.find(inner)?.groupValues?.get(1)?.trim().orEmpty()
             if (title.isBlank()) {
-                title = Regex("""alt="([^"]+)"""", RegexOption.IGNORE_CASE).find(inner)?.groupValues?.get(1)?.trim().orEmpty()
+                title = ALT_ATTR_REGEX.find(inner)?.groupValues?.get(1)?.trim().orEmpty()
             }
             if (title.isBlank()) {
-                title = Regex("""title="([^"]+)"""", RegexOption.IGNORE_CASE).find(m.value)?.groupValues?.get(1)?.trim().orEmpty()
+                title = TITLE_ATTR_REGEX.find(m.value)?.groupValues?.get(1)?.trim().orEmpty()
             }
             title = stripHtml(title)
             if (title.isBlank() || href.contains("/comic/chapter/")) return@forEach
 
             // 提取封面（过滤站内 logo / 占位图）
-            val cover = Regex("""(?:src|data-src)="([^"]+cover[^"]*)"""", RegexOption.IGNORE_CASE)
-                .find(inner)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
-                ?: Regex("""amp-img[^>]+src="([^"]+)"""", RegexOption.IGNORE_CASE)
-                    .findAll(inner).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }.orEmpty()
+            val cover = COVER_SRC_REGEX.find(inner)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
+                ?: AMP_IMG_SRC_REGEX.findAll(inner).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }.orEmpty()
 
             val cleanUrl = if (href.startsWith("http")) href else "$base$href"
             list.add(
@@ -149,31 +145,22 @@ class BaoziComicSource : ComicSource {
         val r = fetch(comic.url)
         if (!r.ok) return comic
         val s = r.body
-        val name = Regex("""<h1[^>]*class="[^"]*comics-detail__title[^"]*"[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE)
-            .find(s)?.groupValues?.get(1)?.let { stripHtml(it) }?.ifBlank { null }
-            ?: Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)?.let { stripHtml(it).split(" - ").firstOrNull() }
+        val name = DETAIL_TITLE_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it) }?.ifBlank { null }
+            ?: PAGE_TITLE_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it).split(" - ").firstOrNull() }
             ?: comic.name
 
-        val detailBox = Regex("""class="[^"]*comics-detail__cover[^"]*"[\s\S]{0,600}""", RegexOption.IGNORE_CASE)
-            .find(s)?.value.orEmpty()
-        val cover = Regex("""<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-            .find(s)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
-            ?: Regex("""<(?:amp-img|img)[^>]+(?:src|data-src)="([^"]+)"""", RegexOption.IGNORE_CASE)
-                .findAll(detailBox).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }
-            ?: Regex("""<(?:amp-img|img)[^>]+class="[^"]*comics-detail__cover[^"]*"[^>]+(?:src|data-src)="([^"]+)"""", RegexOption.IGNORE_CASE)
-                .find(s)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
-            ?: Regex("""<amp-img[^>]+src="([^"]+)"[^>]*alt=""", RegexOption.IGNORE_CASE)
-                .findAll(s).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }
+        val detailBox = DETAIL_COVER_BOX_REGEX.find(s)?.value.orEmpty()
+        val cover = OG_IMAGE_REGEX.find(s)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
+            ?: IMG_SRC_ANY_REGEX.findAll(detailBox).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }
+            ?: DETAIL_COVER_IMG_REGEX.find(s)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
+            ?: AMP_IMG_ALT_REGEX.findAll(s).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }
             ?: comic.cover.takeIf { isValidCoverUrl(it) }.orEmpty()
 
-        val author = Regex("""<h2[^>]*class="[^"]*comics-detail__author[^"]*"[^>]*>([\s\S]*?)</h2>""", RegexOption.IGNORE_CASE)
-            .find(s)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
+        val author = DETAIL_AUTHOR_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
 
-        val intro = Regex("""<p[^>]*class="[^"]*comics-detail__desc[^"]*"[^>]*>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
-            .find(s)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
+        val intro = DETAIL_DESC_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
 
-        val latest = Regex("""<span[^>]*class="[^"]*tag[^"]*"[^>]*>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
-            .findAll(s).map { stripHtml(it.groupValues[1]) }.firstOrNull { it.contains("话") || it.contains("更新") }.orEmpty()
+        val latest = DETAIL_TAG_REGEX.findAll(s).map { stripHtml(it.groupValues[1]) }.firstOrNull { it.contains("话") || it.contains("更新") }.orEmpty()
 
         return comic.copy(
             name = name,
@@ -207,10 +194,9 @@ class BaoziComicSource : ComicSource {
         // 包子漫画章节有两种形式：
         // 形式 1: <a href="/user/page_direct?comic_id=...&section_slot=...&chapter_slot=..."><span>第1话</span></a>
         // 形式 2: <a href="/comic/chapter/...">第1话</a>
-        val regex = Regex("""<a[^>]+href="(/user/page_direct\?[^"]+|/comic/chapter/[^"]+)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
-        var matches = regex.findAll(catalogHtml).toList()
+        var matches = CHAPTER_LINK_REGEX.findAll(catalogHtml).toList()
         if (matches.isEmpty() && catalogStart > 0) {
-            matches = regex.findAll(s).toList()
+            matches = CHAPTER_LINK_REGEX.findAll(s).toList()
         }
 
         val rawList = mutableListOf<ComicChapter>()
@@ -244,7 +230,7 @@ class BaoziComicSource : ComicSource {
         }
 
         // 若链接带有 section_slot 和 chapter_slot 参数或 /section_slot.html，按槽位升序做最终排序校准，保证 100% 正序排列
-        val hasSlot = rawList.any { it.url.contains("chapter_slot=") || Regex("""/\d+_\d+\.html""").containsMatchIn(it.url) }
+        val hasSlot = rawList.any { it.url.contains("chapter_slot=") || SLOT_PATH_REGEX.containsMatchIn(it.url) }
         val sortedList = if (hasSlot) {
             rawList.sortedWith(compareBy(
                 { extractSlot(it.url, "section_slot") },
@@ -258,9 +244,10 @@ class BaoziComicSource : ComicSource {
     }
 
     private fun extractSlot(url: String, key: String): Int {
-        val querySlot = Regex("""[?&]$key=(\d+)""").find(url)?.groupValues?.get(1)?.toIntOrNull()
+        val slotRe = if (key == "section_slot") SECTION_SLOT_QUERY_REGEX else CHAPTER_SLOT_QUERY_REGEX
+        val querySlot = slotRe.find(url)?.groupValues?.get(1)?.toIntOrNull()
         if (querySlot != null) return querySlot
-        val pathMatch = Regex("""/(\d+)_(\d+)\.html""").find(url)
+        val pathMatch = SLOT_PATH_REGEX.find(url)
         if (pathMatch != null) {
             return if (key == "section_slot") {
                 pathMatch.groupValues[1].toIntOrNull() ?: 0
@@ -273,8 +260,8 @@ class BaoziComicSource : ComicSource {
 
     override fun pages(comic: Comic, chapter: ComicChapter): ComicPages {
         val cleanPath = normalizeChapterPath(chapter.url)
-        val comicSlug = Regex("""/comic/chapter/([^/]+)/""").find(cleanPath)?.groupValues?.get(1)
-            ?: Regex("""/comic/([^/?#]+)""").find(comic.url)?.groupValues?.get(1).orEmpty()
+        val comicSlug = CHAPTER_SLUG_REGEX.find(cleanPath)?.groupValues?.get(1)
+            ?: COMIC_SLUG_REGEX.find(comic.url)?.groupValues?.get(1).orEmpty()
 
         val imgs = mutableListOf<String>()
 
@@ -355,16 +342,14 @@ class BaoziComicSource : ComicSource {
 
     private fun parseAppImages(html: String, comicSlug: String): List<String> {
         val list = mutableListOf<String>()
-        val regex = Regex("""data-src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-        regex.findAll(html).forEach { m ->
+        DATA_SRC_REGEX.findAll(html).forEach { m ->
             val src = m.groupValues[1]
             if (isValidComicImage(src, comicSlug)) {
                 list.add(normalizeImageUrl(src))
             }
         }
         if (list.isEmpty()) {
-            val srcRegex = Regex("""<img[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-            srcRegex.findAll(html).forEach { m ->
+            IMG_SRC_TAG_REGEX.findAll(html).forEach { m ->
                 val src = m.groupValues[1]
                 if (isValidComicImage(src, comicSlug)) {
                     list.add(normalizeImageUrl(src))
@@ -377,8 +362,7 @@ class BaoziComicSource : ComicSource {
     private fun parseWebImages(html: String, comicSlug: String): List<String> {
         val list = mutableListOf<String>()
         // 1. amp-state json 数据块
-        val ampStateRegex = Regex("""<amp-state[^>]*id="chapter[^"]*Src"[^>]*>[\s\S]*?<script[^>]*type="application/json"[^>]*>([\s\S]*?)</script>[\s\S]*?</amp-state>""", RegexOption.IGNORE_CASE)
-        ampStateRegex.findAll(html).forEach { m ->
+        AMP_STATE_REGEX.findAll(html).forEach { m ->
             val jsonStr = m.groupValues[1].trim()
             runCatching {
                 val json = JSONObject(jsonStr)
@@ -389,8 +373,7 @@ class BaoziComicSource : ComicSource {
             }
         }
         // 2. amp-img 或 img src/data-src
-        val imgRegex = Regex("""<(?:amp-img|img)[^>]+(?:src|data-src)="([^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
-        imgRegex.findAll(html).forEach { m ->
+        AMP_OR_IMG_REGEX.findAll(html).forEach { m ->
             val tag = m.value
             if (tag.contains("""width="1"""") && tag.contains("""height="1"""")) return@forEach
             val src = m.groupValues[1]
@@ -439,10 +422,8 @@ class BaoziComicSource : ComicSource {
         return clean
     }
 
-    private fun extractNextSubpage(html: String): String? {
-        val nextRegex = Regex("""<a[^>]+href=["']([^"']+)["'][^>]*>(?:[\s\S]*?)(?:点击进入下一页|點擊進入下一頁)""", RegexOption.IGNORE_CASE)
-        return nextRegex.find(html)?.groupValues?.get(1)
-    }
+    private fun extractNextSubpage(html: String): String? =
+        NEXT_SUBPAGE_REGEX.find(html)?.groupValues?.get(1)
 
     override fun headers(): Map<String, String> = mapOf(
         "User-Agent" to "baozimh_android/1.0.31/gb/adset",
@@ -454,6 +435,37 @@ class BaoziComicSource : ComicSource {
     )
 
     private fun stripHtml(s: String): String =
-        s.replace(Regex("""<[^>]+>"""), "").replace("&nbsp;", " ")
+        s.replace(HTML_TAG_REGEX, "").replace("&nbsp;", " ")
             .replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").trim()
+
+    private companion object {
+        val COMIC_LINK_REGEX = Regex("""<a[^>]+href="(/comic/[^"]+)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+        val H3_TRUNCATE_REGEX = Regex("""<h3[^>]*class="[^"]*text-truncate[^"]*"[^>]*>([\s\S]*?)</h3>""", RegexOption.IGNORE_CASE)
+        val ALT_ATTR_REGEX = Regex("""alt="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val TITLE_ATTR_REGEX = Regex("""title="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val COVER_SRC_REGEX = Regex("""(?:src|data-src)="([^"]+cover[^"]*)"""", RegexOption.IGNORE_CASE)
+        val AMP_IMG_SRC_REGEX = Regex("""amp-img[^>]+src="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val DETAIL_TITLE_REGEX = Regex("""<h1[^>]*class="[^"]*comics-detail__title[^"]*"[^>]*>([\s\S]*?)</h1>""", RegexOption.IGNORE_CASE)
+        val PAGE_TITLE_REGEX = Regex("""<title>([^<]+)</title>""", RegexOption.IGNORE_CASE)
+        val DETAIL_COVER_BOX_REGEX = Regex("""class="[^"]*comics-detail__cover[^"]*"[\s\S]{0,600}""", RegexOption.IGNORE_CASE)
+        val OG_IMAGE_REGEX = Regex("""<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val IMG_SRC_ANY_REGEX = Regex("""<(?:amp-img|img)[^>]+(?:src|data-src)="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val DETAIL_COVER_IMG_REGEX = Regex("""<(?:amp-img|img)[^>]+class="[^"]*comics-detail__cover[^"]*"[^>]+(?:src|data-src)="([^"]+)"""", RegexOption.IGNORE_CASE)
+        val AMP_IMG_ALT_REGEX = Regex("""<amp-img[^>]+src="([^"]+)"[^>]*alt=""", RegexOption.IGNORE_CASE)
+        val DETAIL_AUTHOR_REGEX = Regex("""<h2[^>]*class="[^"]*comics-detail__author[^"]*"[^>]*>([\s\S]*?)</h2>""", RegexOption.IGNORE_CASE)
+        val DETAIL_DESC_REGEX = Regex("""<p[^>]*class="[^"]*comics-detail__desc[^"]*"[^>]*>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
+        val DETAIL_TAG_REGEX = Regex("""<span[^>]*class="[^"]*tag[^"]*"[^>]*>([\s\S]*?)</span>""", RegexOption.IGNORE_CASE)
+        val CHAPTER_LINK_REGEX = Regex("""<a[^>]+href="(/user/page_direct\?[^"]+|/comic/chapter/[^"]+)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+        val SLOT_PATH_REGEX = Regex("""/(\d+)_(\d+)\.html""")
+        val SECTION_SLOT_QUERY_REGEX = Regex("""[?&]section_slot=(\d+)""")
+        val CHAPTER_SLOT_QUERY_REGEX = Regex("""[?&]chapter_slot=(\d+)""")
+        val CHAPTER_SLUG_REGEX = Regex("""/comic/chapter/([^/]+)/""")
+        val COMIC_SLUG_REGEX = Regex("""/comic/([^/?#]+)""")
+        val DATA_SRC_REGEX = Regex("""data-src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val IMG_SRC_TAG_REGEX = Regex("""<img[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val AMP_STATE_REGEX = Regex("""<amp-state[^>]*id="chapter[^"]*Src"[^>]*>[\s\S]*?<script[^>]*type="application/json"[^>]*>([\s\S]*?)</script>[\s\S]*?</amp-state>""", RegexOption.IGNORE_CASE)
+        val AMP_OR_IMG_REGEX = Regex("""<(?:amp-img|img)[^>]+(?:src|data-src)="([^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
+        val NEXT_SUBPAGE_REGEX = Regex("""<a[^>]+href=["']([^"']+)["'][^>]*>(?:[\s\S]*?)(?:点击进入下一页|點擊進入下一頁)""", RegexOption.IGNORE_CASE)
+        val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+    }
 }

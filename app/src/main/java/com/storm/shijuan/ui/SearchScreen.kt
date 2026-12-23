@@ -347,7 +347,7 @@ fun SearchScreen(
         // ── 开发者模式：搜索框下方展示所有源的详细诊断 + 完整日志入口 ──
         if (store.isDevModeEnabled) {
             var showDevLogDialog by remember { mutableStateOf(false) }
-            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            val devLogCtx = androidx.compose.ui.platform.LocalContext.current
             Surface(
                 shape = if (isPrism) prismShape(16.dp) else RoundedCornerShape(14.dp),
                 color = if (isPrism) prismCardColor() else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -442,7 +442,7 @@ fun SearchScreen(
                         Row {
                             TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
                             TextButton(onClick = {
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                                copyTextToClipboard(devLogCtx, com.storm.shijuan.data.DevLog.dumpText(), "拾卷日志")
                             }) { Text("复制") }
                         }
                     },

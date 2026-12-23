@@ -252,7 +252,6 @@ fun SourcesScreen(
             }
         } else {
             var showSrcDevLog by remember { mutableStateOf(false) }
-            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
             if (showSrcDevLog) {
                 val rev = com.storm.shijuan.data.DevLog.revision
                 val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
@@ -280,7 +279,7 @@ fun SourcesScreen(
                         Row {
                             TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
                             TextButton(onClick = {
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                                copyTextToClipboard(context, com.storm.shijuan.data.DevLog.dumpText(), "拾卷日志")
                             }) { Text("复制") }
                         }
                     },

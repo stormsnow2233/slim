@@ -856,7 +856,7 @@ fun ExperimentalSettingsScreen(
     onBack: () -> Unit,
 ) {
     var showLogDialog by remember { mutableStateOf(false) }
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val devLogCtx = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -1000,7 +1000,7 @@ fun ExperimentalSettingsScreen(
                 Row {
                     TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
                     TextButton(onClick = {
-                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                        copyTextToClipboard(devLogCtx, com.storm.shijuan.data.DevLog.dumpText(), "拾卷日志")
                     }) { Text("复制") }
                 }
             },

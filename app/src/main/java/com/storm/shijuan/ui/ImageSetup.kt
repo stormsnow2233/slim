@@ -163,7 +163,7 @@ object CoverCache {
         return if (f.isFile && f.length() > 64L) f else null
     }
 
-    @coil.annotation.ExperimentalCoilApi
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     fun ensureCached(ctx: Context, url: String) {
         if (!url.startsWith("http")) return
         val dst = java.io.File(dir(ctx), "${keyOf(url)}.img")

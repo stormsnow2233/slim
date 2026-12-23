@@ -62,9 +62,16 @@ object NovelAliasHelper {
         }
     }
 
+    private val NORMALIZE_PUNCT_REGEX = Regex("[\\s·:：\\-—_()（）\\[\\]！!？?~～,，.。\"'“”]")
+    private val STRIP_SUFFIX_REGEX = Regex("(太多了|这档事|果然有问题|的养成方法|不会梦到|的故事|同人).*$")
+    private val CHAPTER_NORM_PUNCT_REGEX = Regex("[\\s\\-_（）()《》【】\\[\\]·]+")
+    private val CHAPTER_VOL_PREFIX_REGEX = Regex("^(第[0-9一二三四五六七八九十百]+卷|卷[0-9一二三四五六七八九十百]+)")
+    private val CHAPTER_CN_NUM_REGEX = Regex("第\\s*([0-9]+|[零一二三四五六七八九十百千万]+)\\s*[章话回节]")
+    private val CHAPTER_LEAD_NUM_REGEX = Regex("^\\s*([0-9]+)\\b")
+
     /** 标准化清洗：去除空格、标点、转小写 */
     fun normalize(s: String): String =
-        s.replace(Regex("[\\s·:：\\-—_()（）\\[\\]！!？?~～,，.。\"'“”]"), "").lowercase()
+        s.replace(NORMALIZE_PUNCT_REGEX, "").lowercase()
 
     /**
      * 扩展搜索词列表：包含原词清洗版、别名映射、核心主体词提取。
@@ -107,7 +114,7 @@ object NovelAliasHelper {
         }
 
         // 3. 提取主体前缀（去除末尾冗余词如 "太多了"、"这档事" 等）
-        val stripped = q.replace(Regex("(太多了|这档事|果然有问题|的养成方法|不会梦到|的故事|同人).*$"), "").trim()
+        val stripped = q.replace(STRIP_SUFFIX_REGEX, "").trim()
         if (stripped.length >= 2 && stripped != q) {
             result.add(stripped)
             normalize(stripped).let { ALIAS_MAP[it]?.let { a -> result.addAll(a) } }
@@ -184,8 +191,8 @@ object NovelAliasHelper {
         if (exact >= 0) return exact
 
         // 2. 规范化后相同（去除空格、标点、括号、卷号）
-        fun norm(s: String): String = s.replace(Regex("[\\s\\-_（）()《》【】\\[\\]·]+"), "")
-            .replace(Regex("^(第[0-9一二三四五六七八九十百]+卷|卷[0-9一二三四五六七八九十百]+)"), "")
+        fun norm(s: String): String = s.replace(CHAPTER_NORM_PUNCT_REGEX, "")
+            .replace(CHAPTER_VOL_PREFIX_REGEX, "")
             .lowercase()
 
         val normTarget = norm(targetName)
@@ -203,13 +210,13 @@ object NovelAliasHelper {
 
         // 4. 章节数字序号匹配（第 X 章 / 第 X 话 / X ）
         fun extractNum(s: String): Int? {
-            val m = Regex("第\\s*([0-9]+|[零一二三四五六七八九十百千万]+)\\s*[章话回节]").find(s)
+            val m = CHAPTER_CN_NUM_REGEX.find(s)
             if (m != null) {
                 val raw = m.groupValues[1]
                 raw.toIntOrNull()?.let { return it }
                 return chineseToInt(raw)
             }
-            val m2 = Regex("^\\s*([0-9]+)\\b").find(s)
+            val m2 = CHAPTER_LEAD_NUM_REGEX.find(s)
             return m2?.groupValues?.get(1)?.toIntOrNull()
         }
 

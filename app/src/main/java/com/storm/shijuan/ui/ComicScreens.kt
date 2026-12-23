@@ -349,7 +349,7 @@ fun ComicScreen(
 
         if (store.isDevModeEnabled) {
             var showComicDevLog by remember { mutableStateOf(false) }
-            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            val devLogCtx = LocalContext.current
             Surface(
                 shape = if (isPrism) prismShape(16.dp) else RoundedCornerShape(14.dp),
                 color = if (isPrism) prismCardColor() else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -429,7 +429,7 @@ fun ComicScreen(
                         Row {
                             TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
                             TextButton(onClick = {
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.storm.shijuan.data.DevLog.dumpText()))
+                                copyTextToClipboard(devLogCtx, com.storm.shijuan.data.DevLog.dumpText(), "拾卷日志")
                             }) { Text("复制") }
                         }
                     },
