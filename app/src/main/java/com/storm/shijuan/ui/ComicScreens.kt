@@ -1013,6 +1013,7 @@ fun ComicDetailScreen(
                             onClick = { if (chapters.isNotEmpty()) onRead(full, chapters, startIdx, record?.pageIndex ?: 0) },
                             enabled = chapters.isNotEmpty(),
                             shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 when {
@@ -1029,7 +1030,10 @@ fun ComicDetailScreen(
                         Spacer(Modifier.height(8.dp))
                         val inShelf = remember(full.url, shelfTick) { store.inComicShelf(full) }
                         val dlTask = ComicDownloader.tasks.firstOrNull { it.key == ComicDownloader.keyOf(full) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             if (full.sourceId != "jm") {
                                 OutlinedButton(
                                     onClick = {
@@ -1050,9 +1054,15 @@ fun ComicDetailScreen(
                                         onShelfChanged()
                                     },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(1f),
                                 ) {
-                                    Text(if (inShelf) "已加入书架" else "加入书架", fontSize = 12.sp)
+                                    Text(
+                                        if (inShelf) "已加入书架" else "加入书架",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                             OutlinedButton(
@@ -1065,7 +1075,8 @@ fun ComicDetailScreen(
                                 },
                                 enabled = chapters.isNotEmpty() && !loading && Offline.isOnline(ctx),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
                                 val online = Offline.isOnline(ctx)
                                 val label = when {
@@ -1084,7 +1095,12 @@ fun ComicDetailScreen(
                                     CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
                                     Spacer(Modifier.width(5.dp))
                                 }
-                                Text(label, fontSize = 12.sp)
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
