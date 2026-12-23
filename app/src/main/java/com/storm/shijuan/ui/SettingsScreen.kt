@@ -202,6 +202,14 @@ fun SettingsScreen(
                     onClick = onOpenTheme,
                 )
                 MiuixDivider(hasIcon = true)
+                MiuixSwitchPreference(
+                    title = "看板娘 SLIM酱",
+                    subtitle = "迎宾动画、书架互动与阅读陪伴",
+                    icon = Icons.Rounded.AutoAwesome,
+                    checked = store.isMascotEnabled,
+                    onCheckedChange = { store.saveMascotEnabled(it) },
+                )
+                MiuixDivider(hasIcon = true)
                 Column(Modifier.padding(16.dp)) {
                     Text("主题风格", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(10.dp))

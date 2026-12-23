@@ -456,11 +456,7 @@ fun ComicScreen(
 
         if (loading && shown.isEmpty() && error.isBlank()) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(36.dp),
-                    strokeWidth = 3.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                SlimLoadingIndicator(message = "正在加载漫画…")
             }
         } else {
             LazyVerticalGrid(
@@ -1616,11 +1612,9 @@ fun ComicReaderScreen(
     ) {
         when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(strokeWidth = 2.dp)
-                    Spacer(Modifier.height(10.dp))
-                    Text(chapter?.name.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                SlimLoadingIndicator(
+                    message = chapter?.name.orEmpty().ifBlank { "正在加载画页…" },
+                )
             }
 
             error.isNotBlank() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {

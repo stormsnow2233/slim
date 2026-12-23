@@ -367,8 +367,13 @@ fun EmptyState(title: String, subtitle: String = "", action: (@Composable () -> 
         modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("卷", fontSize = 44.sp, color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(Modifier.height(14.dp))
+        if (LocalMascotEnabled.current) {
+            SlimEmptyCompanion(size = 132.dp)
+            Spacer(Modifier.height(10.dp))
+        } else {
+            Text("卷", fontSize = 44.sp, color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(14.dp))
+        }
         Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (subtitle.isNotBlank()) {
             Spacer(Modifier.height(6.dp))

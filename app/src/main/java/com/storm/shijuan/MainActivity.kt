@@ -102,7 +102,11 @@ class MainActivity : ComponentActivity() {
             val isLiquidGlass = store.isLiquidGlassEnabled
             val isEinkMode = store.isEinkModeEnabled
             val isEinkDark = store.isEinkDarkBackground
+            val isMascotEnabled = store.isMascotEnabled
             val globalFontId = store.globalFontId
+            var showMascotSplash by remember {
+                mutableStateOf(isMascotEnabled && !isEinkMode && pendingDeepLink == null)
+            }
             ShijuanTheme(
                 style = style,
                 dark = dark,
@@ -110,15 +114,22 @@ class MainActivity : ComponentActivity() {
                 isLiquidGlass = isLiquidGlass,
                 isEinkMode = isEinkMode,
                 isEinkDark = isEinkDark,
+                isMascotEnabled = isMascotEnabled,
                 globalFontId = globalFontId,
             ) {
-                LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
-                    ShijuanApp(
-                        store = store,
-                        pendingDeepLink = pendingDeepLink,
-                        onDeepLinkConsumed = { pendingDeepLink = null },
-                        clipboardLinkPrompt = clipboardLinkPrompt,
-                        onDismissClipboardPrompt = { clipboardLinkPrompt = null },
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
+                        ShijuanApp(
+                            store = store,
+                            pendingDeepLink = pendingDeepLink,
+                            onDeepLinkConsumed = { pendingDeepLink = null },
+                            clipboardLinkPrompt = clipboardLinkPrompt,
+                            onDismissClipboardPrompt = { clipboardLinkPrompt = null },
+                        )
+                    }
+                    SlimSplashOverlay(
+                        visible = showMascotSplash,
+                        onDismiss = { showMascotSplash = false },
                     )
                 }
             }

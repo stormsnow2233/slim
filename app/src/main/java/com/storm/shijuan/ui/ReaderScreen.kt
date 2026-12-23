@@ -749,9 +749,10 @@ fun ReaderScreen(
 
             when {
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(
-                        Modifier.size(24.dp), strokeWidth = 2.dp,
-                        color = theme.text.copy(alpha = 0.5f),
+                    SlimLoadingIndicator(
+                        message = "正在加载章节…",
+                        tint = theme.text.copy(alpha = 0.6f),
+                        textColor = theme.text.copy(alpha = 0.65f),
                     )
                 }
 
@@ -974,6 +975,79 @@ fun ReaderScreen(
                     }
                 }
             }
+        }
+
+        // ── 看板娘「SLIM酱」低频阅读小提示（护眼提醒 / 深夜关怀 / 章节里程碑，自动 4.5s 淡出，不遮挡正文） ──
+        val mascotEnabled = LocalMascotEnabled.current
+        if (mascotEnabled) {
+            var mascotTipText by remember { mutableStateOf("") }
+            var mascotTipVisible by remember { mutableStateOf(false) }
+            var tipSeq by remember { mutableIntStateOf(0) }
+            var chaptersTurned by remember(currentBook.url) { mutableIntStateOf(-1) }
+
+            LaunchedEffect(tipSeq) {
+                if (tipSeq > 0 && mascotTipVisible) {
+                    delay(4500L)
+                    mascotTipVisible = false
+                }
+            }
+            LaunchedEffect(showBar) {
+                if (showBar && mascotTipVisible) mascotTipVisible = false
+            }
+            // 每翻 5 章触发一次轻盈鼓励或实用技巧
+            LaunchedEffect(index) {
+                chaptersTurned++
+                if (chaptersTurned > 0 && chaptersTurned % 5 == 0 && !showBar) {
+                    val tip = if (chaptersTurned % 10 == 5) {
+                        SlimMascotTips.chapterMilestoneTip(chaptersTurned)
+                    } else {
+                        SlimMascotTips.readingDiscoveryTips[
+                            (chaptersTurned / 5) % SlimMascotTips.readingDiscoveryTips.size
+                        ]
+                    }
+                    mascotTipText = tip
+                    mascotTipVisible = true
+                    tipSeq++
+                }
+            }
+            // 深夜提醒（仅会话一次）与每 25 分钟护眼提醒
+            LaunchedEffect(currentBook.url) {
+                val cal = java.util.Calendar.getInstance()
+                val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+                val minute = cal.get(java.util.Calendar.MINUTE)
+                val isLateNight = (hour == 23 && minute >= 30) || hour in 0..4
+                if (isLateNight) {
+                    delay(20_000L)
+                    if (!showBar && !loading && error.isBlank()) {
+                        mascotTipText = SlimMascotTips.lateNightTip()
+                        mascotTipVisible = true
+                        tipSeq++
+                    }
+                }
+                var elapsedMin = 0
+                while (true) {
+                    delay(25L * 60_000L)
+                    elapsedMin += 25
+                    if (!showBar && !loading && error.isBlank()) {
+                        mascotTipText = SlimMascotTips.eyeCareTip(elapsedMin)
+                        mascotTipVisible = true
+                        tipSeq++
+                    }
+                }
+            }
+
+            SlimReaderTipOverlay(
+                visible = mascotTipVisible && !showBar && !loading && error.isBlank(),
+                text = mascotTipText,
+                onDismiss = { mascotTipVisible = false },
+                containerColor = theme.bar.copy(alpha = 0.96f),
+                contentColor = theme.text,
+                accentColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 26.dp),
+            )
         }
 
         // ── 顶部栏 ──

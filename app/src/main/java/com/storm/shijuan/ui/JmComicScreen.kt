@@ -289,11 +289,7 @@ fun JmComicScreen(
         val showRecent = records.isNotEmpty() && query.isBlank()
         if (loading && list.isEmpty() && !showRecent) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(36.dp),
-                    strokeWidth = 3.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                SlimLoadingIndicator(message = "正在加载漫画…")
             }
         } else {
             // 漫画网格

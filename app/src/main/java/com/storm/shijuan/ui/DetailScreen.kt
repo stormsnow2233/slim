@@ -852,8 +852,8 @@ fun DetailScreen(
 
                 // 目录预览
                 if (loading) {
-                    Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        SlimLoadingIndicator(message = "正在加载目录…", size = 84.dp)
                     }
                 } else if (full.external) {
                     EmptyState(title = "请前往 Z-Library 观看", subtitle = "点击上方按钮前往下载页")

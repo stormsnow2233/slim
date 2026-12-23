@@ -53,6 +53,7 @@ val LocalAppThemeSeedColor = compositionLocalOf<Color?> { null }
 val LocalEinkMode = compositionLocalOf { false }
 val LocalEinkDark = compositionLocalOf { false }
 val LocalM3ExpressiveEnabled = compositionLocalOf { false }
+val LocalMascotEnabled = compositionLocalOf { true }
 
 // ── 经典书卷色：暖米白 + 赭石 ──
 val Paper = Color(0xFFF8F3EA)
@@ -342,6 +343,7 @@ fun ShijuanTheme(
     isEinkMode: Boolean = false,
     isEinkDark: Boolean = false,
     isM3Expressive: Boolean = false,
+    isMascotEnabled: Boolean = true,
     globalFontId: String = "",
     content: @Composable () -> Unit
 ) {
@@ -449,6 +451,7 @@ fun ShijuanTheme(
         LocalEinkMode provides isEinkMode,
         LocalEinkDark provides isEinkDark,
         LocalM3ExpressiveEnabled provides false,
+        LocalMascotEnabled provides (isMascotEnabled && !isEinkMode),
         LocalGlobalFontId provides globalFontId,
         androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = currentFontFamily),
     ) {

@@ -1222,6 +1222,17 @@ class Store(val context: Context) {
         Net.setCloudflarePreferredEnabled(enabled)
     }
 
+    // ── 看板娘「SLIM酱」开关（默认开启，墨水屏模式下自动隐藏） ──
+    var isMascotEnabled: Boolean by mutableStateOf(
+        sp.getBoolean("mascot_slim_enabled", true)
+    )
+        private set
+
+    fun saveMascotEnabled(enabled: Boolean) {
+        isMascotEnabled = enabled
+        sp.edit().putBoolean("mascot_slim_enabled", enabled).apply()
+    }
+
     // ── 实验性功能：电子书模式（Kindle 墨水屏） ──
     var isEinkModeEnabled: Boolean by mutableStateOf(
         sp.getBoolean("eink_mode_enabled", false)

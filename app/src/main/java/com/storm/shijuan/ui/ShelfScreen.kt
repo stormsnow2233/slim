@@ -367,6 +367,13 @@ fun ShelfScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             ) {
+                /* ════════════════ 看板娘随机表情互动区 ════════════════ */
+                item(key = "slim_shelf_companion") {
+                    SlimShelfCompanionCard(
+                        totalBookCount = shelf.size + cleanComicShelf.size,
+                    )
+                }
+
                 /* ════════════════ 上半部：小说书架 ════════════════ */
                 item(key = "novel_header") {
                     Row(
@@ -496,9 +503,13 @@ fun ShelfScreen(
                             enabled = isLiquidGlass,
                         ) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
+                                if (LocalMascotEnabled.current) {
+                                    SlimEmptyCompanion(size = 88.dp)
+                                    Spacer(Modifier.height(6.dp))
+                                }
                                 Text(
                                     "小说书架暂无藏书",
                                     fontSize = 13.sp,
@@ -734,9 +745,13 @@ fun ShelfScreen(
                             enabled = isLiquidGlass,
                         ) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
+                                if (LocalMascotEnabled.current && shelf.isNotEmpty()) {
+                                    SlimEmptyCompanion(size = 88.dp)
+                                    Spacer(Modifier.height(6.dp))
+                                }
                                 Text(
                                     "漫画书架暂无藏书",
                                     fontSize = 13.sp,

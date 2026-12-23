@@ -506,11 +506,7 @@ fun SearchScreen(
             }
         } else if (merged.isEmpty() && running) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(36.dp),
-                    strokeWidth = 3.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                SlimLoadingIndicator(message = "正在全网搜书…")
             }
         } else if (merged.isEmpty() && !running) {
             EmptyState(
