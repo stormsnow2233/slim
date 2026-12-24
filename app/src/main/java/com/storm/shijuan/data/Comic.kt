@@ -1059,6 +1059,15 @@ object ComicRepo {
 
     val pool = Executors.newFixedThreadPool(8)
     private val failedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val activeSearchFutures = java.util.concurrent.ConcurrentHashMap<Any, MutableList<java.util.concurrent.Future<*>>>()
+    private val comicSearchCache = java.util.concurrent.ConcurrentHashMap<String, Pair<ComicHit, Long>>()
+    private const val COMIC_CACHE_TTL_MS = 3 * 60 * 1000L
+    private const val COMIC_CACHE_MAX = 256
+
+    fun cancelSearch(tag: Any) {
+        activeSearchFutures.remove(tag)?.forEach { runCatching { it.cancel(true) } }
+        Net.cancelCalls(tag)
+    }
 
     fun markFailed(sourceId: String, durationMs: Long = 20 * 1000L) {
         failedUntil[sourceId] = System.currentTimeMillis() + durationMs
@@ -1078,36 +1087,59 @@ object ComicRepo {
 
     /**
      * 多源搜索：每个源并发跑，返回每个源各自的结果和状态。
-     * 支持别名自动扩充（如 "古见同学有社交障碍" 自动扩展并检索 "古见同学有交流障碍症" / "古见同学"），
-     * 并按相关度智能排序，单个源超时/失败不影响其它源。
+     * 支持别名自动扩充、3 分钟缓存复用、任务取消与预编译相关度排序，单个源超时/失败不影响其它源。
      */
     fun searchAll(
         keyword: String,
         ids: List<String> = emptyList(),
+        tag: Any? = null,
         onHit: ((ComicHit) -> Unit)? = null,
     ): List<ComicHit> {
         val targetIds = ids.ifEmpty { sources.map { it.id } }
         val allSourcesMap = (sources + jmSource).associateBy { it.id }
         val picked = targetIds.mapNotNull { allSourcesMap[it] }.filter { !isBlacklisted(it.id) }
         if (picked.isEmpty()) return emptyList()
-        val deadline = System.currentTimeMillis() + 6000L
+        val deadline = System.currentTimeMillis() + 8000L
         val candidates = NovelAliasHelper.expandQueries(keyword)
+        val prepared = NovelAliasHelper.prepareQuery(keyword)
+        val normKey = keyword.trim().lowercase()
+        val searchTag = tag ?: "comicSearch_${System.currentTimeMillis()}"
 
         val results = java.util.Collections.synchronizedList(ArrayList<ComicHit>())
-        val jobs = picked.map { src ->
+        val pendingSources = ArrayList<ComicSource>(picked.size)
+        val now = System.currentTimeMillis()
+        for (src in picked) {
+            val cacheKey = "${src.id}:$normKey"
+            val cached = comicSearchCache[cacheKey]
+            if (cached != null && now <= cached.second) {
+                results.add(cached.first)
+                onHit?.invoke(cached.first)
+            } else {
+                if (cached != null) comicSearchCache.remove(cacheKey, cached)
+                pendingSources.add(src)
+            }
+        }
+        if (pendingSources.isEmpty()) return results.toList().sortedByDescending { it.list.size }
+
+        val jobs = java.util.Collections.synchronizedList(ArrayList<java.util.concurrent.Future<*>>(pendingSources.size))
+        activeSearchFutures[searchTag] = jobs
+
+        for (src in pendingSources) {
             val t0 = System.currentTimeMillis()
-            pool.submit(Callable {
+            val f = pool.submit(Callable {
                 val hit = runCatching {
                     var list = src.search(keyword)
                     // 仅当原词搜空且有别名时才轻量尝试 1 个别名，绝不串行多轮拖慢整体速度
-                    if (list.isEmpty() && candidates.size > 1) {
+                    if (list.isEmpty() && candidates.size > 1 && !Thread.currentThread().isInterrupted) {
                         val alt = candidates[1]
                         val more = runCatching { src.search(alt) }.getOrDefault(emptyList())
                         if (more.isNotEmpty()) {
                             list = more
                         }
                     }
-                    list.sortedByDescending { NovelAliasHelper.matchScore(it.name, it.author, keyword) }
+                    list.map { it to NovelAliasHelper.matchScore(it.name, it.author, prepared) }
+                        .sortedByDescending { it.second }
+                        .map { it.first }
                 }.fold(
                     onSuccess = { ComicHit(src.id, src.name, it, true, System.currentTimeMillis() - t0) },
                     onFailure = {
@@ -1122,26 +1154,42 @@ object ComicRepo {
                         )
                     },
                 )
+                if (hit.ok && hit.list.isNotEmpty()) {
+                    if (comicSearchCache.size >= COMIC_CACHE_MAX) {
+                        val cur = System.currentTimeMillis()
+                        comicSearchCache.entries.removeIf { cur > it.value.second }
+                        if (comicSearchCache.size >= COMIC_CACHE_MAX) {
+                            comicSearchCache.entries.sortedBy { it.value.second }.take(32)
+                                .forEach { comicSearchCache.remove(it.key, it.value) }
+                        }
+                    }
+                    comicSearchCache["${src.id}:$normKey"] = hit to (System.currentTimeMillis() + COMIC_CACHE_TTL_MS)
+                }
                 results.add(hit)
                 DevLog.d("ComicSearch", "[${hit.sourceId}/${hit.sourceName}] ok=${hit.ok} count=${hit.list.size} ms=${hit.ms} err=${hit.error}")
                 onHit?.invoke(hit)
                 hit
             })
+            jobs.add(f)
         }
-        for (i in jobs.indices) {
-            val f = jobs[i]
-            val remainingMs = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-            runCatching {
-                f.get(remainingMs, TimeUnit.MILLISECONDS)
-            }.onFailure {
-                f.cancel(true)
+        try {
+            for (i in jobs.indices) {
+                val f = jobs[i]
+                val remainingMs = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+                runCatching {
+                    f.get(remainingMs, TimeUnit.MILLISECONDS)
+                }.onFailure {
+                    f.cancel(true)
+                }
             }
+        } finally {
+            jobs.forEach { if (!it.isDone) runCatching { it.cancel(true) } }
+            activeSearchFutures.remove(searchTag)
         }
-        jobs.forEach { if (!it.isDone) runCatching { it.cancel(true) } }
         return results.toList().sortedByDescending { it.list.size }
     }
 
-    /** 把多个源的结果交替合并去重（避免单一源霸屏），并根据搜索词相关度智能置顶 */
+    /** 把多个源的结果交替合并去重（避免单一源霸屏），支持繁简归一去重并按相关度智能置顶 */
     private val COMIC_NORM_REGEX = Regex("[\\s·:：\\-—_()（）\\[\\]]")
     private val CHAP_NUM_DI_REGEX = Regex("""第\s*(\d+(?:\.\d+)?)\s*[话回章节卷]""")
     private val CHAP_NUM_UNIT_REGEX = Regex("""(\d+(?:\.\d+)?)\s*[话回章节卷]""")
@@ -1156,15 +1204,20 @@ object ComicRepo {
         for (i in 0 until maxLen) {
             for (h in orderedHits) {
                 val c = h.list.getOrNull(i) ?: continue
-                val normName = c.name.replace(COMIC_NORM_REGEX, "").lowercase()
-                val normAuthor = c.author.replace(COMIC_NORM_REGEX, "").lowercase()
+                val normName = ChineseConverter.toSimplified(c.name).replace(COMIC_NORM_REGEX, "").lowercase()
+                val normAuthor = ChineseConverter.toSimplified(c.author).replace(COMIC_NORM_REGEX, "").lowercase()
                 val key = if (normAuthor.isNotBlank()) "$normName|$normAuthor" else normName
                 if (normName.isBlank() || !seen.add(key)) continue
                 out.add(c)
             }
         }
         if (keyword.isNotBlank()) {
-            return out.sortedByDescending { NovelAliasHelper.matchScore(it.name, it.author, keyword) }
+            val prepared = NovelAliasHelper.prepareQuery(keyword)
+            if (!prepared.isEmpty) {
+                return out.map { it to NovelAliasHelper.matchScore(it.name, it.author, prepared) }
+                    .sortedByDescending { it.second }
+                    .map { it.first }
+            }
         }
         return out
     }

@@ -10,6 +10,8 @@ data class Wenku8Entry(
     val title: String,
     val author: String,
     val latestVol: String,
+    val normTitle: String = NovelAliasHelper.normalize(title),
+    val normAuthor: String = NovelAliasHelper.normalize(author),
 )
 
 object Wenku8LocalIndex {
@@ -104,19 +106,19 @@ object Wenku8LocalIndex {
 
     /** 毫秒级匹配书名与作者，融合别名扩展与模糊相关度智能排序，生成可直接在 Wenku8 阅读的标准 Book 列表 */
     fun search(key: String, context: Context? = null): List<Book> {
-        val q = key.trim()
-        if (q.isEmpty()) return emptyList()
+        val prepared = NovelAliasHelper.prepareQuery(key)
+        if (prepared.isEmpty) return emptyList()
         val all = load(context ?: appContext)
 
-        // 借助别名库与智能模糊打分计算相关度
-        val scoredList = all.mapNotNull { entry ->
-            val score = NovelAliasHelper.matchScore(entry.title, entry.author, q)
+        // 一次预编译查询词 + 复用预归一化书名/作者，避免 4,300+ 次重复扩展别名与正则
+        val scoredList = ArrayList<Pair<Wenku8Entry, Double>>(32)
+        for (entry in all) {
+            val score = NovelAliasHelper.matchScoreNormalized(entry.normTitle, entry.normAuthor, prepared)
             if (score >= 0.52) {
-                entry to score
-            } else {
-                null
+                scoredList.add(entry to score)
             }
-        }.sortedByDescending { it.second }
+        }
+        scoredList.sortByDescending { it.second }
 
         return scoredList.take(60).map { (entry, _) ->
             val aidLong = entry.aid.toLongOrNull() ?: 0L

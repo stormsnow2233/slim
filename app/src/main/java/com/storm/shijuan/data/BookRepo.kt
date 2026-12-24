@@ -453,18 +453,25 @@ object BookRepo {
         } else src.bases
 
         for (base in ordered) {
+            if (Thread.currentThread().isInterrupted) {
+                lastErr = "搜索已取消"
+                break
+            }
             val now = System.currentTimeMillis()
             if (now >= effectiveDeadline - 800L) {
                 lastErr = "搜索超时（已达到单源时间预算）"
                 break
             }
-            val remainingBudget = effectiveDeadline - now
 
             val urls = buildList {
                 add(fill(rule.url, key, keyCharset))
                 rule.extraUrls.forEach { add(fill(it, key, keyCharset)) }
             }
             for (path in urls) {
+                if (Thread.currentThread().isInterrupted) {
+                    lastErr = "搜索已取消"
+                    break
+                }
                 val loopNow = System.currentTimeMillis()
                 if (loopNow >= effectiveDeadline - 500L) {
                     lastErr = "搜索超时（已达到单源时间预算）"
@@ -507,6 +514,7 @@ object BookRepo {
                     }
                     continue
                 }
+                lastHttpCode = if (resp.code > 0) resp.code else 200
 
                 val lowerBody = resp.body.lowercase()
                 val lowerVia = resp.via.lowercase()
@@ -603,6 +611,7 @@ object BookRepo {
         val st = classifyStatus(false, lastHttpCode, lastErr, 0)
         val res = SourceResult(src.id, src.name, false, emptyList(), lastErr, System.currentTimeMillis() - t0, st, lastHttpCode)
         recordFailure(src.id, st, lastHttpCode, lastErr)
+        SearchCache.putNoHit(src.id, key, res)
         return res
     }
 
@@ -1762,7 +1771,18 @@ object BookRepo {
         return lastFailure ?: DeepHealthResult(false, "目录获取失败", SourceStatus.RULE_INVALID)
     }
 
-    /** 并发多源搜索，边出结果边回调，支持底层任务取消与统一 Deadline */
+    /** 计算书源搜索调度优先级（越小越早派发，避免慢源占满线程池阻塞本地索引与缓存命中） */
+    internal fun sourceDispatchPriority(src: Source, key: String): Int {
+        if (SearchCache.hasFresh(src.id, key)) return 0
+        if (src.id == "wenku8") return 1
+        val m = sourceMetrics[src.id]
+        if (m != null && m.consecutiveFailures >= 2) return 4
+        if (src.id == Fanqie.ID) return 3 // WebView 搜书相对耗时，优先让轻量 HTTP 源先出首屏
+        if (m != null && m.searchTotal >= 2 && m.searchSuccessRate >= 0.7f && m.consecutiveFailures == 0) return 2
+        return if (src.status == "verified") 2 else 3
+    }
+
+    /** 并发多源搜索，边出结果边回调，支持智能快源优先、底层任务取消与统一 Deadline */
     fun searchAll(
         sources: List<Source>,
         key: String,
@@ -1786,13 +1806,14 @@ object BookRepo {
             }
         }
         if (active.isEmpty()) return
-        val latch = java.util.concurrent.CountDownLatch(active.size)
+        val prioritized = active.sortedBy { sourceDispatchPriority(it, key) }
+        val latch = java.util.concurrent.CountDownLatch(prioritized.size)
         val deadlineMs = System.currentTimeMillis() + 16_000L
         val searchTag = tag ?: "searchAll_${System.currentTimeMillis()}"
         val futures = java.util.Collections.synchronizedList(ArrayList<java.util.concurrent.Future<*>>())
         activeSearchFutures[searchTag] = futures
 
-        for (src in active) {
+        for (src in prioritized) {
             val future = searchPool.submit {
                 val t0 = System.currentTimeMillis()
                 val r = runCatching {
@@ -1822,13 +1843,14 @@ object BookRepo {
         } catch (_: InterruptedException) {
             // interrupted
         } finally {
-            // 超时后尚未完成的任务调用 cancel，并为未回报的源补发超时结果，避免 UI 显示「未触发」
+            // 超时或中断后立即取消未完成的 Future 与底层 OkHttp 连接，防止慢连接继续占槽
             for (f in futures) {
                 if (!f.isDone) {
                     runCatching { f.cancel(true) }
                 }
             }
-            for (src in active) {
+            runCatching { Net.cancelCalls(searchTag) }
+            for (src in prioritized) {
                 if (reported.add(src.id)) {
                     val timeoutRes = SourceResult(
                         src.id, src.name, false,

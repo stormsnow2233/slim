@@ -5,13 +5,15 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * 搜索结果与负缓存 (Negative Cache) 引擎：
  *  - 正常有结果缓存：5 分钟 TTL（300,000 ms）
- *  - 正常空结果负缓存：60 秒 TTL（60,000 ms），防短时间内重复无效扫网
- *  - 网络报错/403/异常：不缓存，避免瞬时故障扩散
+ *  - 确认无结果负缓存：20 秒 TTL（20,000 ms），防短时间内重复无效扫网
+ *  - 网络报错/403/超时异常：不缓存，避免瞬时故障扩散
+ *  - 最大条目数上限 [MAX_ENTRIES]，超限时优先清理过期项再淘汰最早过期项
  */
 object SearchCache {
 
     const val POSITIVE_TTL_MS = 5 * 60 * 1000L  // 5 分钟
     const val NEGATIVE_TTL_MS = 20 * 1000L       // 20 秒
+    const val MAX_ENTRIES = 512
 
     data class Entry(
         val result: SourceResult,
@@ -37,17 +39,35 @@ object SearchCache {
         return entry.result
     }
 
+    /** 判断是否存在未过期的缓存条目（用于搜索调度优先派发瞬时命中源） */
+    fun hasFresh(sourceId: String, keyword: String): Boolean = get(sourceId, keyword) != null
+
     /** 写入成功结果缓存（5 分钟） */
     fun putSuccess(sourceId: String, keyword: String, result: SourceResult) {
         if (!result.ok || result.books.isEmpty()) return
+        evictIfNeeded()
         val key = keyOf(sourceId, keyword)
         val expireAt = System.currentTimeMillis() + POSITIVE_TTL_MS
         cache[key] = Entry(result, expireAt)
     }
 
-    /** 写入正常空结果负缓存（60 秒） */
+    /** 写入正常空结果负缓存（20 秒） */
     fun putNegative(sourceId: String, keyword: String, result: SourceResult) {
         if (!result.ok || result.books.isNotEmpty()) return
+        evictIfNeeded()
+        val key = keyOf(sourceId, keyword)
+        val expireAt = System.currentTimeMillis() + NEGATIVE_TTL_MS
+        cache[key] = Entry(result, expireAt)
+    }
+
+    /** 写入站点明确返回「无此书」的负缓存（20 秒；网络故障/超时/403 不会写入） */
+    fun putNoHit(sourceId: String, keyword: String, result: SourceResult) {
+        if (result.books.isNotEmpty()) return
+        if (result.httpCode != 200) return
+        val err = result.error
+        val isExplicitNoHit = err.contains("没有这本书") || err.contains("没搜到")
+        if (!isExplicitNoHit) return
+        evictIfNeeded()
         val key = keyOf(sourceId, keyword)
         val expireAt = System.currentTimeMillis() + NEGATIVE_TTL_MS
         cache[key] = Entry(result, expireAt)
@@ -67,7 +87,23 @@ object SearchCache {
         cache.remove(keyOf(sourceId, keyword))
     }
 
+    fun size(): Int = cache.size
+
     fun clear() {
         cache.clear()
+    }
+
+    private fun evictIfNeeded() {
+        if (cache.size < MAX_ENTRIES) return
+        val now = System.currentTimeMillis()
+        for ((k, v) in cache) {
+            if (now > v.expireAt) cache.remove(k, v)
+        }
+        if (cache.size < MAX_ENTRIES) return
+        val dropCount = (cache.size - MAX_ENTRIES + MAX_ENTRIES / 8).coerceAtLeast(1)
+        cache.entries
+            .sortedBy { it.value.expireAt }
+            .take(dropCount)
+            .forEach { cache.remove(it.key, it.value) }
     }
 }
