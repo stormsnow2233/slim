@@ -1233,6 +1233,15 @@ class Store(val context: Context) {
         sp.edit().putBoolean("mascot_slim_enabled", enabled).apply()
     }
 
+    /** 记录应用冷启动累计次数（仅首次创建时递增），用于每第 10、20、30… 次启动触发 SLIM酱迎宾彩蛋 */
+    fun incrementAndGetAppLaunchCount(): Int {
+        val next = sp.getInt("mascot_app_launch_count", 0) + 1
+        sp.edit().putInt("mascot_app_launch_count", next).apply()
+        return next
+    }
+
+    fun getAppLaunchCount(): Int = sp.getInt("mascot_app_launch_count", 0)
+
     // ── 实验性功能：电子书模式（Kindle 墨水屏） ──
     var isEinkModeEnabled: Boolean by mutableStateOf(
         sp.getBoolean("eink_mode_enabled", false)

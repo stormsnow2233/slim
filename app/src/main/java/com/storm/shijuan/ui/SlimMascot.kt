@@ -62,6 +62,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -176,6 +177,22 @@ object SlimMascotTips {
     fun chapterMilestoneTip(chaptersRead: Int): String =
         "一口气连读 $chaptersRead 章啦！SLIM酱为你点个赞✨"
 
+    const val EASTER_EGG_LAUNCH_INTERVAL = 10
+
+    fun isEasterEggLaunch(launchCount: Int): Boolean =
+        launchCount > 0 && launchCount % EASTER_EGG_LAUNCH_INTERVAL == 0
+
+    fun easterEggGreeting(launchCount: Int): String {
+        val lines = listOf(
+            "第 $launchCount 次启动！今天也要「以下犯上」，把书单全刷爆！",
+            "哼哼，已经第 $launchCount 次见面了呢——看我以下犯上！",
+            "第 $launchCount 次打开拾卷，这波自信拉满，继续冲下一章！",
+            "都第 $launchCount 次启动啦，书荒？不存在的，全场看我发挥！",
+        )
+        val idx = ((launchCount / EASTER_EGG_LAUNCH_INTERVAL) - 1).coerceAtLeast(0) % lines.size
+        return lines[idx]
+    }
+
     fun timeGreeting(): String {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         return when (hour) {
@@ -194,14 +211,16 @@ object SlimMascotTips {
 fun SlimSplashOverlay(
     visible: Boolean,
     onDismiss: () -> Unit,
+    easterEgg: Boolean = false,
+    launchCount: Int = 0,
 ) {
     val mascotEnabled = LocalMascotEnabled.current
     if (!mascotEnabled) return
 
-    // 自动在 1.35 秒后轻盈退场，随时点击可立即跳过
-    LaunchedEffect(visible) {
+    // 常规 1.35 秒轻盈退场；每 10 次启动的隐藏彩蛋停留 2.1 秒以便欣赏，随时点击可立即跳过
+    LaunchedEffect(visible, easterEgg) {
         if (visible) {
-            delay(1350L)
+            delay(if (easterEgg) 2100L else 1350L)
             onDismiss()
         }
     }
@@ -217,16 +236,30 @@ fun SlimSplashOverlay(
         LaunchedEffect(Unit) { entered = true }
 
         val heroScale by animateFloatAsState(
-            targetValue = if (entered) 1.0f else 1.06f,
-            animationSpec = tween(1200, easing = FastOutSlowInEasing),
+            targetValue = if (entered) 1.0f else if (easterEgg) 1.10f else 1.06f,
+            animationSpec = tween(if (easterEgg) 900 else 1200, easing = FastOutSlowInEasing),
             label = "splash-hero-scale",
         )
-        val greeting = remember { SlimMascotTips.timeGreeting() }
+        val greeting = remember(easterEgg, launchCount) {
+            if (easterEgg && launchCount > 0) {
+                SlimMascotTips.easterEggGreeting(launchCount)
+            } else {
+                SlimMascotTips.timeGreeting()
+            }
+        }
+        val badgeText = remember(easterEgg, launchCount) {
+            if (easterEgg) {
+                if (launchCount > 0) "✨ 隐藏彩蛋 · 第 $launchCount 次启动" else "✨ SLIM酱 · 隐藏彩蛋"
+            } else {
+                "SLIM酱 · 专属阅读伙伴"
+            }
+        }
+        val splashDrawable = if (easterEgg) R.drawable.slim_splash_easter else R.drawable.slim_splash_welcome
         val inf = rememberInfiniteTransition(label = "splash-sparkles")
         val phase by inf.animateFloat(
             initialValue = 0f,
             targetValue = (2 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing)),
+            animationSpec = infiniteRepeatable(tween(if (easterEgg) 2600 else 3600, easing = LinearEasing)),
             label = "splash-phase",
         )
 
@@ -245,8 +278,8 @@ fun SlimSplashOverlay(
                 ),
         ) {
             Image(
-                painter = painterResource(id = R.drawable.slim_splash_welcome),
-                contentDescription = "SLIM酱迎宾",
+                painter = painterResource(id = splashDrawable),
+                contentDescription = if (easterEgg) "SLIM酱隐藏彩蛋迎宾" else "SLIM酱迎宾",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
@@ -256,7 +289,7 @@ fun SlimSplashOverlay(
                     },
             )
 
-            // 飘浮淡紫光尘粒子
+            // 飘浮淡紫光尘粒子（彩蛋模式下增加微金星光层次）
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
@@ -269,11 +302,12 @@ fun SlimSplashOverlay(
                     floatArrayOf(0.32f, 0.72f, 5f, 0.8f),
                     floatArrayOf(0.70f, 0.68f, 4.5f, 2.1f),
                 )
-                for (s in seeds) {
+                for ((i, s) in seeds.withIndex()) {
                     val driftY = sin(phase + s[3]) * 14f
                     val alpha = (0.35f + 0.45f * ((sin(phase * 1.3f + s[3]) + 1f) * 0.5f))
+                    val tint = if (easterEgg && i % 2 == 0) Color(0xFFFFF0C2) else Color.White
                     drawCircle(
-                        color = Color.White.copy(alpha = alpha),
+                        color = tint.copy(alpha = alpha),
                         radius = s[2] * density,
                         center = Offset(w * s[0], h * s[1] + driftY),
                     )
@@ -324,17 +358,17 @@ fun SlimSplashOverlay(
                     .padding(horizontal = 28.dp, vertical = 34.dp),
             ) {
                 Surface(
-                    color = Color.White.copy(alpha = 0.16f),
+                    color = if (easterEgg) Color(0x33D8B8FF) else Color.White.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.border(
-                        width = 0.8.dp,
-                        color = Color.White.copy(alpha = 0.28f),
+                        width = if (easterEgg) 1.dp else 0.8.dp,
+                        color = if (easterEgg) Color(0xAAFFE6A8) else Color.White.copy(alpha = 0.28f),
                         shape = RoundedCornerShape(999.dp),
                     ),
                 ) {
                     Text(
-                        text = "SLIM酱 · 专属阅读伙伴",
-                        color = Color.White.copy(alpha = 0.94f),
+                        text = badgeText,
+                        color = Color.White.copy(alpha = 0.96f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -354,6 +388,7 @@ fun SlimSplashOverlay(
                     color = Color.White.copy(alpha = 0.88f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Normal,
+                    textAlign = TextAlign.Center,
                 )
             }
         }

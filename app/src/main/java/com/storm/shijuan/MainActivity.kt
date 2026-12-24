@@ -89,6 +89,12 @@ class MainActivity : ComponentActivity() {
         }
         pendingDeepLink = parseIntentTarget(intent)
         val store = Store(this)
+        val launchCount = if (savedInstanceState == null) {
+            store.incrementAndGetAppLaunchCount()
+        } else {
+            store.getAppLaunchCount()
+        }
+        val isEasterEggSplash = com.storm.shijuan.ui.SlimMascotTips.isEasterEggLaunch(launchCount)
         com.storm.shijuan.data.DevLog.init(this, store.isDevModeEnabled)
         setContent {
             val style = store.currentThemeStyle
@@ -105,7 +111,7 @@ class MainActivity : ComponentActivity() {
             val isMascotEnabled = store.isMascotEnabled
             val globalFontId = store.globalFontId
             var showMascotSplash by remember {
-                mutableStateOf(isMascotEnabled && !isEinkMode && pendingDeepLink == null)
+                mutableStateOf(savedInstanceState == null && isMascotEnabled && !isEinkMode && pendingDeepLink == null)
             }
             ShijuanTheme(
                 style = style,
@@ -130,6 +136,8 @@ class MainActivity : ComponentActivity() {
                     SlimSplashOverlay(
                         visible = showMascotSplash,
                         onDismiss = { showMascotSplash = false },
+                        easterEgg = isEasterEggSplash,
+                        launchCount = launchCount,
                     )
                 }
             }
