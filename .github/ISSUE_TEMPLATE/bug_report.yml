@@ -1,0 +1,76 @@
+name: 🐛 Bug 反馈
+description: 反馈闪退、显示异常、书源/漫源加载失败、听书异常等问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！尽量完整填写以下信息可以大大加快定位与修复速度。
+
+  - type: input
+    id: app_version
+    attributes:
+      label: 拾卷版本
+      description: 可在应用内「设置 → 关于」查看版本号与构建号
+      placeholder: 例如：v4.31 (Build 126)
+    validations:
+      required: true
+
+  - type: input
+    id: device_info
+    attributes:
+      label: 设备型号与系统版本
+      placeholder: 例如：小米 14 / Android 15 (HyperOS 2)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 涉及模块
+      options:
+        - 小说阅读与书源
+        - 漫画浏览与漫源
+        - 漠北离线听书（TTS）
+        - 书架 / 统计 / 桌面小组件
+        - 主题 / 字体 / 看板娘 SLIM酱
+        - 本地导入 / 导出 / 缓存 / 分享链接
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请描述具体现象以及如何稳定复现（涉及书源/漫源问题请附上书名与来源）
+      placeholder: |
+        1. 打开「...」
+        2. 点击「...」
+        3. 出现「...」异常
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期表现
+      placeholder: 你期望原本应该发生什么？
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 开发者诊断日志或截图（可选）
+      description: 涉及网络/解析/听书问题，可在应用内「设置 → 开发者诊断」复制日志贴在下方，或直接拖入截图。
+      render: text
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已确认升级到最新 Release 版本仍能复现此问题
+          required: false
+        - label: 我已搜索现有 Issues，确认没有重复反馈
+          required: true

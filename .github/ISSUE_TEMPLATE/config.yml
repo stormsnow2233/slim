@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 📥 下载最新版本 / 查看更新日志
+    url: https://github.com/stormsnow2233/slim/releases
+    about: 反馈 Bug 前可先确认是否已升级到最新 Release 版本
+  - name: 🎙️ 漠北语音引擎（mobei-tts）
+    url: https://github.com/stormsnow2233/mobei-tts/issues
+    about: 离线 ONNX 语音模型、量化脚本或底层推理引擎相关问题请前往此仓库
+  - name: 📖 贡献指南（CONTRIBUTING）
+    url: https://github.com/stormsnow2233/slim/blob/master/CONTRIBUTING.md
+    about: 准备提交代码或反馈排查日志前可先阅读协作说明

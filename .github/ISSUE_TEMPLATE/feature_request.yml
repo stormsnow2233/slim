@@ -1,0 +1,46 @@
+name: ✨ 功能建议
+description: 提出新功能想法、交互优化或体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎分享你的好点子！拾卷追求轻盈、纯净、顺手的阅读体验，越贴近真实使用场景的建议越容易落地。
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 涉及模块
+      options:
+        - 小说阅读与排版
+        - 漫画浏览与阅读
+        - 漠北离线听书（TTS）
+        - 书架 / 统计 / 桌面小组件
+        - 主题 / 动效 / 看板娘 SLIM酱
+        - 书源 / 导入导出 / 分享
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景 / 想解决什么痛点
+      placeholder: 在什么场景下觉得当前不够方便？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式或交互效果
+      placeholder: 描述你希望新增的功能、入口位置或操作方式
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: 参考案例或截图（可选）
+      placeholder: 如有其他应用的参考交互、草图或截图，可以直接拖入这里
