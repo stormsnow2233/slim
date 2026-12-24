@@ -107,7 +107,7 @@ cd slim
 ## 开源协议与版权声明
 
 - **源代码协议**：本项目源代码采用 [Apache License 2.0](./LICENSE) 开源；二次开发或分发请保留原始版权及 [`NOTICE`](./NOTICE) 声明。
-- **参与协作**：欢迎提交 Issue 或 Pull Request，开发与提交约定见 [贡献指南](./CONTRIBUTING.md)，社区交流请遵守 [行为准则](./CODE_OF_CONDUCT.md)。
+- **参与协作**：欢迎提交 Issue 或 Pull Request，开发与提交约定见 [贡献指南](./CONTRIBUTING.md)，社区交流请遵守 [行为准则](./CODE_OF_CONDUCT.md)，安全漏洞请参照 [安全策略](./SECURITY.md) 私密反馈。
 - **品牌与看板娘形象版权**：项目名称（「拾卷」「Shijuan」）、应用 Logo 以及看板娘 **「SLIM酱」** 的全部角色设定与美术素材（`app/src/main/res/drawable-nodpi/slim_*.webp` 及 `docs/images/slim_*`）归原作者 `stormsnow2233` 保留所有权利，未经书面许可不得用于冒充官方发布或商业用途。
 - **免责声明**：所有在线书源与漫画源内容均来自公开网页，项目仅供个人学习交流与日常阅读使用。
 
