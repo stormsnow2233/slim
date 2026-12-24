@@ -1,5 +1,7 @@
 # 拾卷（Shijuan）
 
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
+
 一个纯原生、没广告、平时自己看小说和漫画用的 Android 阅读器（iOS 版已经独立拆到了 [stormsnow2233/slim-ios](https://github.com/stormsnow2233/slim-ios)）。
 
 想直接用的话，去 [Releases](https://github.com/stormsnow2233/slim/releases) 下最新的 `Shijuan-v4.00.apk` 装上就行（Android 7.0 及以上，老版本直接覆盖安装不会丢书架）。
@@ -57,3 +59,9 @@
 ## 补充说明
 
 所有书源和漫画源内容均来自公开网页，项目仅供个人学习交流与日常阅读使用。
+
+## 开源协议与版权声明
+
+- **源代码协议**：本项目源代码采用 [Apache License 2.0](./LICENSE) 开源，二次开发或分发请保留原始版权与 [`NOTICE`](./NOTICE) 声明。
+- **品牌与看板娘形象版权**：项目名称（「拾卷」「Shijuan」）、应用 Logo 以及看板娘 **「SLIM酱」** 的全部角色设定与美术素材（`app/src/main/res/drawable-nodpi/slim_*.webp`）归原作者 `stormsnow2233` 保留所有权利，未经书面许可不得用于冒充官方发布或商业用途。
+
