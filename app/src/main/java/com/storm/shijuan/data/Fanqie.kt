@@ -53,6 +53,23 @@ internal object Fanqie {
 
     fun init(context: android.content.Context) {
         appContext = context.applicationContext
+        FanqieMobile.init(context)
+        invalidateStaleContentCache(context)
+    }
+
+    /**
+     * 移动端网关上线后，网页端时期留下的试读/截断正文缓存一次性作废，
+     * 避免旧缓存（24h TTL 内）继续返回 200 字试读。
+     */
+    private fun invalidateStaleContentCache(context: android.content.Context) {
+        runCatching {
+            val sp = context.applicationContext
+                .getSharedPreferences("fanqie_source", android.content.Context.MODE_PRIVATE)
+            if (sp.getInt("content_cache_schema", 0) < 2) {
+                NovelContentCache.removeSource(ID)
+                sp.edit().putInt("content_cache_schema", 2).apply()
+            }
+        }
     }
     private val bookPageRegex = Regex("""(?:https?://[^/]+)?/page/(\d+)""")
     private val itemUrlRegex = Regex("""/reader/(\d+)""")
@@ -632,6 +649,30 @@ internal object Fanqie {
     }
 
     fun fetchChapter(chapter: Chapter, tag: Any? = null): Result<Content> = runCatching {
+        // 1) 移动端网关优先：网页版从 ~101 章起只剩「扫码下载 APP」门页或截断试读，
+        //    App 网关（匿名设备）对免费章节整本放行，正文解密后是干净明文、无字体混淆。
+        val itemId = itemUrlRegex.find(chapter.url)?.groupValues?.getOrNull(1)
+        if (itemId != null) {
+            try {
+                val content = FanqieMobile.fetchChapter(itemId, chapter.name, tag)
+                if (content.text.isNotBlank()) {
+                    DevLog.d("Fanqie", "移动端网关命中 ${chapter.name} len=${content.text.length}")
+                    return@runCatching content
+                }
+                DevLog.d("Fanqie", "移动端网关返回空正文，回退网页版 ${chapter.name}")
+            } catch (e: FanqieMobile.ApiException) {
+                if (e.apiCode == "101009") {
+                    error("本章为番茄付费/VIP 章节，匿名设备无法获取，请点击下方「换个源看这本」继续阅读")
+                }
+                DevLog.d("Fanqie", "移动端网关失败(${e.apiCode}) ${e.message}，回退网页版")
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Exception) {
+                DevLog.d("Fanqie", "移动端网关异常 ${e.javaClass.simpleName}: ${e.message}，回退网页版")
+            }
+        }
+
+        // 2) 网页版兜底（原有逻辑）
         var resp = Net.get(
             url = chapter.url,
             referer = "$BASE/",

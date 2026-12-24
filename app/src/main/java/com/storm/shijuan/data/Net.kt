@@ -308,6 +308,9 @@ object Net {
     fun isDomesticDirectHost(host: String): Boolean {
         val h = host.lowercase()
         return h.contains("wenku8.") ||
+            h.contains("fanqienovel.") ||
+            h.contains("fqnovel.") ||
+            h.contains("reading.snssdk.") ||
             h.contains("8novel.") ||
             h.contains("xbiquge") ||
             h.contains("sfacg.") ||

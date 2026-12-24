@@ -170,6 +170,18 @@ object NovelContentCache {
         File(dir, "$key.txt").delete()
     }
 
+    /** 清除指定书源的全部正文缓存（L1 + L2），用于书源正文链路升级后一次性作废旧内容 */
+    fun removeSource(sourceId: String) {
+        val prefix = sourceId.trim().ifBlank { "unknown" } + "_"
+        val keys = synchronized(memoryLru) { memoryLru.keys.filter { it.startsWith(prefix) } }
+        for (k in keys) memoryLru.remove(k)
+        val dir = diskCacheDir ?: return
+        runCatching {
+            dir.listFiles { f -> f.isFile && f.name.startsWith(prefix) && f.name.endsWith(".txt") }
+                ?.forEach { it.delete() }
+        }
+    }
+
     /** 清空正文缓存（内存与磁盘） */
     fun clearAll() {
         memoryLru.clear()
