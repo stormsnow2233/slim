@@ -16,8 +16,8 @@ android {
         applicationId = "com.storm.shijuan"
         minSdk = 24
         targetSdk = 35
-        versionCode = 126
-        versionName = "4.31"
+        versionCode = 127
+        versionName = "4.32"
         resourceConfigurations += listOf("zh", "zh-rCN")
         ndk {
             abiFilters += listOf("arm64-v8a")

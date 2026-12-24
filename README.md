@@ -6,7 +6,7 @@
 
 **轻盈、纯净、无广告的原生 Android 小说 · 漫画 · 离线听书阅读器**
 
-<img src="https://img.shields.io/badge/Release-v4.31%20%28Build%20126%29-4F6EF7?style=flat-square" alt="Release v4.31 (Build 126)" />
+<img src="https://img.shields.io/badge/Release-v4.32%20%28Build%20127%29-4F6EF7?style=flat-square" alt="Release v4.32 (Build 127)" />
 <img src="https://img.shields.io/badge/Android-7.0%2B%20%28arm64--v8a%29-34C759?style=flat-square" alt="Android 7.0+ (arm64-v8a)" />
 <img src="https://img.shields.io/badge/APK-8.63%20MB-8E5AF7?style=flat-square" alt="APK 8.63 MB" />
 <img src="https://img.shields.io/badge/License-Apache--2.0-FF9500?style=flat-square" alt="Apache-2.0" />
@@ -51,18 +51,17 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/stormsnow2233/slim/releases) 下载最新的 `Shijuan-v4.31.apk` 安装即可，老版本直接覆盖安装不会丢失书架与阅读进度。
+前往 [GitHub Releases](https://github.com/stormsnow2233/slim/releases) 下载最新的 `Shijuan-v4.32.apk` 安装即可，老版本直接覆盖安装不会丢失书架与阅读进度。
 
 - **系统要求**：Android 7.0+（`minSdk 24`，仅 64 位 `arm64-v8a`）
 - **安装包体积**：约 **8.63 MB**（离线语音包按需在应用内通过国内加速节点下载）
 - **交流反馈**：QQ 交流群 `892101334` 或提交 [GitHub Issue](https://github.com/stormsnow2233/slim/issues)
 
-## 最近更新（v4.31）
+## 最近更新（v4.32）
 
-- **看板娘「SLIM酱」五场景陪伴**：上线启动迎宾立绘、书架 6 表情随机互动卡、阅读页低打扰提醒、坐书堆抱猫空状态陪伴与 4 帧抱书加载动画，全套 15 张透明 WebP 素材仅占 344 KB，可在「设置 → 外观与主题」自由开关。
-- **全面 64 位大瘦身 + 语音包减半**：安装包从 13.47 MB 瘦身至 **8.63 MB**；三套漠北离线语音包升级为 Weight-Only FP16 无损版（小雅 28 MB / 超文 28 MB / 苏心 38 MB）。
-- **漠北 TTS 听感升级**：新增分句动态韵律调节、男声模型后台静默预热与 42 组网文高频多音词纠正。
-- **细节打磨与全库体检**：漫画详情简介超过 3 行自动折叠、底部操作按钮等宽齐宽；小说与漫画「已读完」入口收纳至顶栏并修复取消逻辑；番茄锁章智能识别换源；核心解析热路径正则全面预编译，达成零编译告警构建。
+- **搜索修复与优化**：支持停止/重新搜索与真实进度条，修复返回后转圈卡住；新增书源筛选与异常源重试面板。
+- **结果更准**：修复繁简体重复与同名不同作者误合并，匹配算法与本地索引提速。
+- **稳定性**：番茄搜索提速并修复资源释放，阅读页换源竞态修复，漫画搜索支持取消与缓存。
 
 完整历史版本记录见 [Releases 页面](https://github.com/stormsnow2233/slim/releases)。
 
@@ -113,6 +112,6 @@ cd slim
 
 <div align="center">
 
-<sub>源码版本 v4.31（Build 126） · 更新于 2026-12-23 · Made by [stormsnow2233](https://github.com/stormsnow2233)</sub>
+<sub>源码版本 v4.32（Build 127） · 更新于 2026-12-24 · Made by [stormsnow2233](https://github.com/stormsnow2233)</sub>
 
 </div>
