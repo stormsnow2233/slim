@@ -1478,8 +1478,8 @@ class Store private constructor(
         sp.edit().putBoolean("liquid_glass_enabled", enabled).apply()
     }
 
-    // ── 实验性功能：Cloudflare 优选 IP（默认关闭，开启后对内置 CF 反代域名启用） ──
-    fun cfPreferredIpEnabled(): Boolean = sp.getBoolean("cf_preferred_ip_enabled", false)
+    // ── Cloudflare 优选 IP（默认开启，改善国内直连 CF 托管书源与反代节点的连通率） ──
+    fun cfPreferredIpEnabled(): Boolean = sp.getBoolean("cf_preferred_ip_enabled", true)
 
     fun setCfPreferredIpEnabled(enabled: Boolean) {
         sp.edit().putBoolean("cf_preferred_ip_enabled", enabled).apply()

@@ -435,10 +435,12 @@ class AuditAndFixVerificationTest {
         val src = Sources.byId("lnovel")!!
         val res = BookRepo.searchSource(src, "魔王")
         if (res.ok && res.books.isNotEmpty()) {
-            println("轻小说百科搜到: ${res.books.size} 本 -> ${res.books.map { it.name }}")
+            println("轻小说百科搜到: ${res.books.size} 本 -> ${res.books.take(5).map { it.name }}")
+            assertTrue("轻小说百科搜索结果应与关键词「魔王」相关", res.books.any { it.name.contains("魔王") })
             val book = res.books.first()
             val (_, tocRes) = BookRepo.getDetailAndToc(src, book)
             println("轻小说百科目录状态: ${tocRes.isSuccess}, 章数=${tocRes.getOrNull()?.chapters?.size}")
+            assertTrue("轻小说百科目录应能抓到", tocRes.isSuccess && (tocRes.getOrNull()?.chapters?.size ?: 0) > 0)
         } else {
             println("轻小说百科网络波动: ${res.error}")
         }
@@ -535,7 +537,7 @@ class AuditAndFixVerificationTest {
         assertNotNull("轻小说百科书源应存在", src)
         assertTrue("轻小说百科应默认启用", src!!.enabledByDefault)
         assertEquals("轻小说", src.group)
-        assertTrue(src.search?.url?.contains("q%5Bname_cont%5D") == true)
+        assertTrue(src.search?.url?.contains("q%5Bname_i_cont%5D") == true)
         assertTrue(src.content?.body?.contains("article") == true)
     }
 
@@ -719,5 +721,23 @@ class AuditAndFixVerificationTest {
         val (code, _) = Net.probe(pages.images.first(), pages.headers)
         assertTrue("1kkk 首图应可正常拉取，实际 HTTP $code", code == 200 || code == 206)
     }
+
+    @Test
+    fun testCloudflarePreferredDefaultAndCoverSanitization() {
+        assertTrue("Cloudflare 优选 IP 应默认开启", Net.isCloudflarePreferredEnabled())
+        assertTrue(Net.isCloudflareProxyHost("www.biqugese.com"))
+        assertTrue(Net.isCloudflareProxyHost("www.deqixs.org"))
+        assertTrue(Net.isCloudflareProxyHost("www.sudugu.cc"))
+        assertTrue(Net.isCloudflareProxyHost("lnovel.tw"))
+        assertTrue(Net.isCloudflareProxyHost("lnovel.org"))
+
+        val src = Sources.byId("biqugese")!!
+        val malformed = "https://www.wuquge.comhttps://wfqqreader-1252317822.image.myqcloud.com/cover/393/61660393/t5_61660393.jpg"
+        assertEquals(
+            "https://wfqqreader-1252317822.image.myqcloud.com/cover/393/61660393/t5_61660393.jpg",
+            BookRepo.normalizeCover(src, malformed, "https://www.biqugese.com/book/1190/"),
+        )
+    }
 }
+
 

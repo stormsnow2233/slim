@@ -761,6 +761,11 @@ object BookRepo {
 
     internal fun normalizeCover(src: Source, cover: String, bookUrl: String): String {
         var c = Rules.upgradeWenku8Image(cover.trim())
+        // 清理部分源站 HTML 拼错的双协议封面（如 https://www.wuquge.comhttps://wfqqreader-...）
+        val nestedProto = maxOf(c.lastIndexOf("https://"), c.lastIndexOf("http://"))
+        if (nestedProto > 0) {
+            c = c.substring(nestedProto)
+        }
         if (c.isBlank() && src.id == QqReading.ID) return QqReading.cover(bookUrl)
         if (src.id == "wenku8" || c.contains("wenku8") || c.contains("777743")) {
             if (c.isBlank() && bookUrl.isNotBlank()) {
@@ -1401,7 +1406,13 @@ object BookRepo {
                 }
             }
             val err = resp.error
+            val isSfReadingProbe = src.id == "sfacg" && (
+                resp.via.contains("__readingProbe", ignoreCase = true) ||
+                    resp.body.contains("请启用 Cookie 后刷新页面继续阅读") ||
+                    (resp.code == 403 && resp.body.contains("id=\"slider\""))
+                )
             val msg = when {
+                isSfReadingProbe -> "SF 轻小说正文触发人机验证（需在浏览器中验证后阅读），建议换源搜同名书"
                 err.contains("超时") -> "正文请求超时（源站排队过慢，建议稍后刷新重试）"
                 err.contains("403") -> "源站 403 拦截（防爬机制触发，建议换源或稍后再试）"
                 err.isNotBlank() -> "网络请求失败：$err"
@@ -1564,13 +1575,13 @@ object BookRepo {
                 recordContentResult(src.id, ok = false, error = "章节内容为空")
                 return Result.failure(Exception("源站这一章是空的（有的站把同一章挂了两条，其中一条只有标题），翻到下一章吧"))
             }
-            if (doc.select("a[href]").size >= 12) {
-                recordContentResult(src.id, ok = false, error = "抓到书籍页而非正文")
-                return Result.failure(Exception("抓到的这页是书籍页/目录页，不是正文，可能这站改版了"))
-            }
-            // 若显式规则已精确命中正文区域（如 SF 的 .Content_Frame、正文 div），短文本多为作者通知/小节，正常展示，不阻断报错
+            // 若显式规则已精确命中正文区域（如 SF 的 .Content_Frame、得奇/笔趣阁的正文 div），短文本多为作者上架感言/小节，正常展示，不阻断报错
             val ruleMatched = c != null && c.body.isNotBlank() && html.isNotBlank()
             if (!ruleMatched) {
+                if (doc.select("a[href]").size >= 12) {
+                    recordContentResult(src.id, ok = false, error = "抓到书籍页而非正文")
+                    return Result.failure(Exception("抓到的这页是书籍页/目录页，不是正文，可能这站改版了"))
+                }
                 val err = "正文内容过短（仅 ${len} 字），可能触发源站拦截或防盗提示"
                 recordContentResult(src.id, ok = false, error = err)
                 return Result.failure(Exception(err))
@@ -1815,16 +1826,21 @@ object BookRepo {
         if (active.isEmpty()) return
         val prioritized = active.sortedBy { sourceDispatchPriority(it, key) }
         val latch = java.util.concurrent.CountDownLatch(prioritized.size)
-        val deadlineMs = System.currentTimeMillis() + 16_000L
-        val searchTag = tag ?: "searchAll_${System.currentTimeMillis()}"
+        val nowStart = System.currentTimeMillis()
+        val hasFanqie = prioritized.any { it.id == Fanqie.ID }
+        val defaultDeadlineMs = nowStart + 16_000L
+        val fanqieDeadlineMs = nowStart + 22_000L
+        val globalWaitSec = if (hasFanqie) 22L else 14L
+        val searchTag = tag ?: "searchAll_$nowStart"
         val futures = java.util.Collections.synchronizedList(ArrayList<java.util.concurrent.Future<*>>())
         activeSearchFutures[searchTag] = futures
 
         for (src in prioritized) {
+            val srcDeadline = if (src.id == Fanqie.ID) fanqieDeadlineMs else defaultDeadlineMs
             val future = searchPool.submit {
                 val t0 = System.currentTimeMillis()
                 val r = runCatching {
-                    searchSource(src, key, deadlineMs = deadlineMs, tag = searchTag)
+                    searchSource(src, key, deadlineMs = srcDeadline, tag = searchTag)
                 }.getOrElse {
                     val err = Net.friendlyError(it)
                     val st = classifyStatus(false, 0, err, 0)
@@ -1846,7 +1862,7 @@ object BookRepo {
             futures.add(future)
         }
         try {
-            latch.await(14, TimeUnit.SECONDS)
+            latch.await(globalWaitSec, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             // interrupted
         } finally {
@@ -1861,11 +1877,11 @@ object BookRepo {
                 if (reported.add(src.id)) {
                     val timeoutRes = SourceResult(
                         src.id, src.name, false,
-                        error = "搜索超时（超过 14s 全局等待）",
-                        ms = 14_000L,
+                        error = "搜索超时（超过 ${globalWaitSec}s 全局等待）",
+                        ms = globalWaitSec * 1000L,
                         status = SourceStatus.SITE_ERROR,
                     )
-                    DevLog.e("Search", "[${src.id}/${src.name}] 全局 14s 超时取消")
+                    DevLog.e("Search", "[${src.id}/${src.name}] 全局 ${globalWaitSec}s 超时取消")
                     runCatching { onUpdate(timeoutRes) }
                 }
             }

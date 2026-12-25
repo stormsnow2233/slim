@@ -183,7 +183,7 @@ object Net {
     private const val CF_DNS_TTL_MS = 10 * 60 * 1000L
     private val cfProbeExecutor = Executors.newCachedThreadPool()
     private val cfProbeLock = Any()
-    @Volatile private var cfPreferredEnabled: Boolean = false
+    @Volatile private var cfPreferredEnabled: Boolean = true
     @Volatile private var cfCachedIps: List<InetAddress> = emptyList()
     @Volatile private var cfCachedAtMs: Long = 0L
 
@@ -206,6 +206,8 @@ object Net {
             h == "deqixs.cc" || h.endsWith(".deqixs.cc") ||
             h == "sudugu.cc" || h.endsWith(".sudugu.cc") ||
             h == "sudugu.com" || h.endsWith(".sudugu.com") ||
+            h == "lnovel.tw" || h.endsWith(".lnovel.tw") ||
+            h == "lnovel.org" || h.endsWith(".lnovel.org") ||
             h == "esjzone.one" || h.endsWith(".esjzone.one") ||
             h == "esjzone.cc" || h.endsWith(".esjzone.cc")
     }
