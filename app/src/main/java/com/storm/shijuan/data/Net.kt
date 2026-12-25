@@ -537,9 +537,43 @@ object Net {
         }
     }
 
-    /** 清空内存页面缓存（书架追更检查或手动刷新目录时调用，确保拉取最新章节列表） */
+    private val forceRefreshLocal = ThreadLocal<Boolean>()
+
+    /** 清空内存页面缓存（仅在手动全局刷新或代理切换时调用） */
     fun clearPageCache() {
         synchronized(pageCache) { pageCache.clear() }
+    }
+
+    /** 按 URL 精准清理单条内存页面缓存，避免影响正在阅读的其他页面 */
+    fun evictPageCacheForUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        synchronized(pageCache) {
+            val it = pageCache.keys.iterator()
+            while (it.hasNext()) {
+                val k = it.next()
+                if (k.startsWith("G|$clean|")) it.remove()
+            }
+        }
+    }
+
+    /** 在当前调用作用域内绕过内存页面缓存读取（成功后仍会写入最新缓存），不干扰其他并发阅读请求 */
+    inline fun <T> withForceRefresh(block: () -> T): T {
+        val prev = isForceRefreshActive()
+        setForceRefreshActive(true)
+        return try {
+            block()
+        } finally {
+            setForceRefreshActive(prev)
+        }
+    }
+
+    @PublishedApi
+    internal fun isForceRefreshActive(): Boolean = forceRefreshLocal.get() == true
+
+    @PublishedApi
+    internal fun setForceRefreshActive(active: Boolean) {
+        if (active) forceRefreshLocal.set(true) else forceRefreshLocal.remove()
     }
 
     fun get(
@@ -548,6 +582,7 @@ object Net {
         referer: String = "",
         headers: Map<String, String> = emptyMap(),
         useCache: Boolean = false,
+        forceRefresh: Boolean = false,
         fast: Boolean = false,
         slow: Boolean = false,
         tag: Any? = null,
@@ -556,7 +591,8 @@ object Net {
     ): Resp {
         val isSlow = slow || url.contains("sfacg.com")
         val key = "G|$url|$charset"
-        if (useCache) synchronized(pageCache) { pageCache[key] }?.let { return it }
+        val bypassCache = forceRefresh || isForceRefreshActive()
+        if (useCache && !bypassCache) synchronized(pageCache) { pageCache[key] }?.let { return it }
         val builder = Request.Builder().url(safeUrl(url))
         baseHeaders.forEach { (k, v) -> builder.header(k, v) }
 

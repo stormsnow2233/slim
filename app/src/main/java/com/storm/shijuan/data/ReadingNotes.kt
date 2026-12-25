@@ -373,9 +373,18 @@ object NoteQueryEngine {
      * - 保留 updatedAt 更新的一方，平局时保留内容更丰富（有批注/标签更多）的一方
      * - 保留较早的 createdAt 与更完整的书籍元数据
      */
-    fun mergeNotes(local: List<BookNoteEntry>, remote: List<BookNoteEntry>): List<BookNoteEntry> {
+    fun mergeNotes(
+        local: List<BookNoteEntry>,
+        remote: List<BookNoteEntry>,
+        tombstones: List<DeletedEntry> = emptyList(),
+    ): List<BookNoteEntry> {
         val byId = LinkedHashMap<String, BookNoteEntry>()
         val contentKeyToId = HashMap<Triple<String, Int, String>, String>()
+        val noteTombstones = if (tombstones.isNotEmpty()) {
+            TombstoneLogic.indexByType(tombstones, DeletedEntry.TYPE_NOTE)
+        } else {
+            emptyMap()
+        }
 
         fun contentKey(e: BookNoteEntry) = Triple(e.bookUrl.trim(), e.chapterIndex, e.quote.trim())
 
@@ -435,7 +444,12 @@ object NoteQueryEngine {
 
         for (e in local) insert(e)
         for (e in remote) insert(e)
-        return sortByRecent(byId.values.toList())
+        val survivors = if (noteTombstones.isEmpty()) {
+            byId.values.toList()
+        } else {
+            byId.values.filterNot { TombstoneLogic.isNoteDeleted(it, noteTombstones) }
+        }
+        return sortByRecent(survivors)
     }
 
     /** 将笔记列表投影为旧版 v2 划线映射结构（保持向后兼容） */
@@ -464,6 +478,7 @@ object NoteQueryEngine {
 class ReadingNotesStore(
     private val notesFile: File,
     private val tagsFile: File,
+    private val tombstoneStore: TombstoneStore? = null,
 ) {
     private var loaded = false
     private val entries = ArrayList<BookNoteEntry>()
@@ -615,6 +630,7 @@ class ReadingNotesStore(
             cleanEntry
         }
         persistNotes()
+        tombstoneStore?.clearDeletion(DeletedEntry.TYPE_NOTE, saved.id)
         if (tagsDirty) persistTags()
         if (notify) onBookNotesChanged?.invoke(saved.bookUrl)
         return saved
@@ -626,6 +642,7 @@ class ReadingNotesStore(
         val idx = entries.indexOfFirst { it.id == id }
         if (idx < 0) return null
         val removed = entries.removeAt(idx)
+        tombstoneStore?.recordDeletion(DeletedEntry.TYPE_NOTE, removed.id)
         persistNotes()
         if (notify) onBookNotesChanged?.invoke(removed.bookUrl)
         return removed
@@ -635,14 +652,16 @@ class ReadingNotesStore(
     fun deleteNotesForBook(bookUrl: String, notify: Boolean = true): Int {
         if (bookUrl.isBlank()) return 0
         ensureLoaded()
-        val before = entries.size
+        val removedIds = entries.filter { it.bookUrl == bookUrl }.map { it.id }
+        if (removedIds.isEmpty()) return 0
         entries.removeAll { it.bookUrl == bookUrl }
-        val removed = before - entries.size
-        if (removed > 0) {
-            persistNotes()
-            if (notify) onBookNotesChanged?.invoke(bookUrl)
+        val now = System.currentTimeMillis()
+        for (id in removedIds) {
+            tombstoneStore?.recordDeletion(DeletedEntry.TYPE_NOTE, id, deletedAt = now)
         }
-        return removed
+        persistNotes()
+        if (notify) onBookNotesChanged?.invoke(bookUrl)
+        return removedIds.size
     }
 
     /** 换源时将旧源 URL 下的笔记无缝迁移到新源书籍 */

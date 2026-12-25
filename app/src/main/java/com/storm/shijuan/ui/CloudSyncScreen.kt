@@ -84,6 +84,18 @@ fun CloudSyncScreen(
     var snapshotErr by remember { mutableStateOf("") }
     var pendingRestoreSnapshot by remember { mutableStateOf<WebDavSnapshot?>(null) }
 
+    // 官方 D1 512 KB 容量估算（含 AES-GCM 28 字节头尾开销）
+    var snapshotPayloadBytes by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(cfg.provider, cfg.syncHighlights, store.shelfTick, store.notesTick) {
+        if (cfg.provider == CloudSyncProvider.OFFICIAL_D1) {
+            snapshotPayloadBytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    ShijuanBackup.exportToBytes(store, includeHighlights = cfg.syncHighlights).size + 28
+                }.getOrDefault(-1)
+            }
+        }
+    }
+
     fun buildCurrentConfig(base: CloudSyncConfig = cfg): CloudSyncConfig {
         val formattedCode = if (syncCode.isBlank()) "" else CloudSyncCrypto.formatSyncCode(syncCode)
         return base.copy(
@@ -96,7 +108,7 @@ fun CloudSyncScreen(
         )
     }
 
-    fun persistForm(showToast: Boolean = false): CloudSyncConfig {
+    fun persistForm(showToast: Boolean = false): CloudSyncConfig? {
         val prev = cfg
         val updated = buildCurrentConfig(cfg).let { next ->
             // 切换账号/地址/同步码后清掉旧 ETag 与指纹，避免误判 304
@@ -108,7 +120,11 @@ fun CloudSyncScreen(
                 next.webdavDir != prev.webdavDir
             if (targetChanged) next.copy(lastPayloadHash = "", lastRemoteEtag = "") else next
         }
-        store.saveCloudSyncConfig(updated)
+        val saved = store.saveCloudSyncConfig(updated)
+        if (!saved) {
+            Toast.makeText(ctx, "系统密钥库不可用，凭据未保存", Toast.LENGTH_LONG).show()
+            return null
+        }
         cfg = updated
         syncCode = updated.syncCode
         d1Endpoint = updated.d1Endpoint
@@ -120,14 +136,17 @@ fun CloudSyncScreen(
 
     fun updateToggle(transform: (CloudSyncConfig) -> CloudSyncConfig) {
         val next = transform(buildCurrentConfig(cfg))
-        store.saveCloudSyncConfig(next)
+        if (!store.saveCloudSyncConfig(next)) {
+            Toast.makeText(ctx, "系统密钥库不可用，凭据未保存", Toast.LENGTH_LONG).show()
+            return
+        }
         cfg = next
         dirty = false
     }
 
     fun runSync(overrideStrategy: CloudSyncStrategy? = null) {
         if (syncing) return
-        val active = persistForm(showToast = false)
+        val active = persistForm(showToast = false) ?: return
         if (!active.isConfigured) {
             val tip = if (active.provider == CloudSyncProvider.OFFICIAL_D1) "请先生成或填写 16 位同步码" else "请先填写 WebDAV 服务器地址"
             Toast.makeText(ctx, tip, Toast.LENGTH_SHORT).show()
@@ -146,7 +165,7 @@ fun CloudSyncScreen(
 
     fun runTestConnection() {
         if (testing) return
-        val active = persistForm(showToast = false)
+        val active = persistForm(showToast = false) ?: return
         testing = true
         testMessage = null
         scope.launch {
@@ -160,7 +179,7 @@ fun CloudSyncScreen(
     }
 
     fun loadSnapshots() {
-        val active = persistForm(showToast = false)
+        val active = persistForm(showToast = false) ?: return
         showSnapshotsDialog = true
         loadingSnapshots = true
         snapshotErr = ""
@@ -273,6 +292,67 @@ fun CloudSyncScreen(
                             fontSize = 12.sp,
                             color = if (cfg.lastSyncOk) SYNC_OK_GREEN else MaterialTheme.colorScheme.error,
                         )
+                    }
+
+                    if (cfg.provider == CloudSyncProvider.OFFICIAL_D1 && snapshotPayloadBytes >= 0) {
+                        val isEinkCap = LocalEinkMode.current
+                        val maxBytes = D1SyncClient.MAX_PAYLOAD_BYTES
+                        val ratio = snapshotPayloadBytes.toFloat() / maxBytes.toFloat()
+                        val kbUsed = snapshotPayloadBytes / 1024f
+                        val pct = (ratio * 100f).toInt()
+                        val overLimit = snapshotPayloadBytes > maxBytes
+                        val nearLimit = !overLimit && ratio >= 0.80f
+                        val barColor = when {
+                            isEinkCap -> MaterialTheme.colorScheme.onSurface
+                            overLimit -> MaterialTheme.colorScheme.error
+                            nearLimit -> Color(0xFFD97706)
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "官方同步容量",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.1f KB / 512 KB (%d%%)", kbUsed, pct),
+                                fontSize = 12.sp,
+                                fontWeight = if (overLimit || nearLimit) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (overLimit || nearLimit) barColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { ratio.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = barColor,
+                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                        )
+                        if (overLimit) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "已超出 512 KB 单库上限，请关闭「同步划线与笔记」或改用 WebDAV 网盘。",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.error,
+                                lineHeight = 16.sp,
+                            )
+                        } else if (nearLimit) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "已使用超过 80% 容量，重度书摘与批注建议后续切换 WebDAV。",
+                                fontSize = 11.5.sp,
+                                color = barColor,
+                                lineHeight = 16.sp,
+                            )
+                        }
                     }
 
                     if (cfg.provider != CloudSyncProvider.NONE) {

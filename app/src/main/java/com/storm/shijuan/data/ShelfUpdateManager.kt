@@ -37,6 +37,44 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** 章节指纹：用于检测章节数量未变但最新章被替换/修订的情况 */
+data class ChapterFingerprint(
+    val chapterUrl: String,
+    val chapterTitle: String,
+    val index: Int,
+) {
+    val isValid: Boolean
+        get() = index >= 0 && (chapterUrl.isNotBlank() || chapterTitle.isNotBlank())
+
+    /** 同一位置的最新章 URL 或标题发生变化时判定为章节修订/替换 */
+    fun hasContentChangeFrom(previous: ChapterFingerprint?): Boolean {
+        if (previous == null || !isValid || !previous.isValid) return false
+        if (index != previous.index) return false
+        val urlChanged = chapterUrl.isNotBlank() && previous.chapterUrl.isNotBlank() &&
+            chapterUrl.trim() != previous.chapterUrl.trim()
+        val titleChanged = chapterTitle.isNotBlank() && previous.chapterTitle.isNotBlank() &&
+            chapterTitle.trim() != previous.chapterTitle.trim()
+        return urlChanged || titleChanged
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("chapterUrl", chapterUrl)
+        put("chapterTitle", chapterTitle)
+        put("index", index)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject?): ChapterFingerprint? {
+            if (o == null) return null
+            val url = o.optString("chapterUrl").trim()
+            val title = o.optString("chapterTitle").trim()
+            val idx = o.optInt("index", -1)
+            if (idx < 0 || (url.isBlank() && title.isBlank())) return null
+            return ChapterFingerprint(chapterUrl = url, chapterTitle = title, index = idx)
+        }
+    }
+}
+
 /** 单本书架作品的新章节更新追踪状态 */
 data class ShelfUpdateRecord(
     val key: String,              // "novel|<sourceId>|<url>" or "comic|<sourceId>|<url>"
@@ -50,16 +88,23 @@ data class ShelfUpdateRecord(
     val lastCheckedAt: Long = 0L,
     val lastUpdatedAt: Long = 0L,
     val notifiedCount: Int = 0,   // 已发送过通知时的 latestCount（防重复轰炸）
+    val latestFingerprint: ChapterFingerprint? = null,
+    val hasRevision: Boolean = false,
 ) {
     /** 未看的新更新章节数 */
     val unreadCount: Int
         get() = (latestCount - baselineCount).coerceAtLeast(0)
 
-    /** 书架封面展示文案：更新了X章 / 更新了X话 */
+    /** 是否有未看新章或最新章修订 */
+    val hasAnyUpdate: Boolean
+        get() = unreadCount > 0 || hasRevision
+
+    /** 书架封面展示文案：更新了X章 / 更新了X话 / 最新章已更新 */
     fun badgeText(): String {
         val n = unreadCount
-        if (n <= 0) return ""
-        return "更新了${n}${if (isComic) "话" else "章"}"
+        if (n > 0) return "更新了${n}${if (isComic) "话" else "章"}"
+        if (hasRevision) return if (isComic) "最新话已更新" else "最新章已更新"
+        return ""
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -74,6 +119,8 @@ data class ShelfUpdateRecord(
         put("lastCheckedAt", lastCheckedAt)
         put("lastUpdatedAt", lastUpdatedAt)
         put("notifiedCount", notifiedCount)
+        latestFingerprint?.let { put("latestFingerprint", it.toJson()) }
+        put("hasRevision", hasRevision)
     }
 
     companion object {
@@ -98,6 +145,8 @@ data class ShelfUpdateRecord(
                 lastCheckedAt = o.optLong("lastCheckedAt", 0L),
                 lastUpdatedAt = o.optLong("lastUpdatedAt", 0L),
                 notifiedCount = o.optInt("notifiedCount", 0).coerceAtLeast(0),
+                latestFingerprint = ChapterFingerprint.fromJson(o.optJSONObject("latestFingerprint")),
+                hasRevision = o.optBoolean("hasRevision", false),
             )
         }
 
@@ -126,12 +175,9 @@ data class ShelfUpdateRecord(
 object ShelfUpdateLogic {
 
     /**
-     * 拉取到远端最新目录章节数后，计算更新记录以及是否应触发系统通知。
-     *
-     * @param existing 既有追踪记录（首次检查时为 null）
-     * @param knownLocalCount 本地已缓存的旧章节总数（作为首次检查的初始基线；为 0 表示从未获取过目录）
-     * @param currentReadCount 用户已读到的章节数（1-based；未开始读为 0）
-     * @param remoteCount 本次从远端获取到的最新章节总数
+     * 拉取到远端最新目录章节数与最新章指纹后，计算更新记录以及是否应触发系统通知。
+     * - 章节数增长：更新未看数并按需触发系统通知
+     * - 章节数未变但最新章 URL 或标题变化：更新内部指纹并点亮书架修订角标，不弹系统通知（避免误打扰）
      */
     fun onRemoteChaptersChecked(
         existing: ShelfUpdateRecord?,
@@ -145,6 +191,7 @@ object ShelfUpdateLogic {
         latestChapterName: String,
         nowMs: Long,
         allowNotify: Boolean = true,
+        latestFingerprint: ChapterFingerprint? = null,
     ): Pair<ShelfUpdateRecord?, Boolean> {
         if (remoteCount <= 0) return existing to false
         val key = ShelfUpdateRecord.keyOf(url, sourceId, isComic)
@@ -165,6 +212,8 @@ object ShelfUpdateLogic {
                     lastCheckedAt = nowMs,
                     lastUpdatedAt = 0L,
                     notifiedCount = remoteCount,
+                    latestFingerprint = latestFingerprint,
+                    hasRevision = false,
                 )
                 return rec to false
             }
@@ -182,6 +231,8 @@ object ShelfUpdateLogic {
                 lastCheckedAt = nowMs,
                 lastUpdatedAt = if (unread > 0) nowMs else 0L,
                 notifiedCount = if (shouldNotify) remoteCount else initBase,
+                latestFingerprint = latestFingerprint,
+                hasRevision = false,
             )
             return rec to shouldNotify
         }
@@ -190,19 +241,36 @@ object ShelfUpdateLogic {
         val newLatest = maxOf(existing.latestCount, remoteCount, effectiveBase)
         val hasGrowth = newLatest > existing.latestCount
         val unreadNow = (newLatest - effectiveBase).coerceAtLeast(0)
+        val hasRevisionChange = !hasGrowth &&
+            remoteCount == existing.latestCount &&
+            latestFingerprint != null &&
+            latestFingerprint.hasContentChangeFrom(existing.latestFingerprint)
+        val nextRevision = when {
+            hasGrowth -> false
+            hasRevisionChange -> true
+            else -> existing.hasRevision
+        }
+        val nextFingerprint = when {
+            hasGrowth || hasRevisionChange -> latestFingerprint ?: existing.latestFingerprint
+            existing.latestFingerprint == null -> latestFingerprint
+            else -> existing.latestFingerprint
+        }
+        // 仅在新增章节时触发系统通知；最新章修订仅更新内部指纹与书架标记，不弹通知
         val shouldNotify = allowNotify && unreadNow > 0 && newLatest > existing.notifiedCount
         val rec = existing.copy(
             name = name.ifBlank { existing.name },
             baselineCount = effectiveBase,
             latestCount = newLatest,
-            latestChapterName = if (hasGrowth || existing.latestChapterName.isBlank()) {
+            latestChapterName = if (hasGrowth || hasRevisionChange || existing.latestChapterName.isBlank()) {
                 latestChapterName.ifBlank { existing.latestChapterName }
             } else {
                 existing.latestChapterName
             },
             lastCheckedAt = nowMs,
-            lastUpdatedAt = if (hasGrowth && unreadNow > 0) nowMs else existing.lastUpdatedAt,
+            lastUpdatedAt = if ((hasGrowth && unreadNow > 0) || hasRevisionChange) nowMs else existing.lastUpdatedAt,
             notifiedCount = if (shouldNotify) newLatest else maxOf(existing.notifiedCount, effectiveBase),
+            latestFingerprint = nextFingerprint,
+            hasRevision = nextRevision,
         )
         return rec to shouldNotify
     }
@@ -231,6 +299,7 @@ object ShelfUpdateLogic {
                 baselineCount = base,
                 latestCount = base,
                 notifiedCount = base,
+                hasRevision = false,
             )
         }
         val newBase = if (reachedEnd) {
@@ -244,6 +313,7 @@ object ShelfUpdateLogic {
             baselineCount = newBase,
             latestCount = newLatest,
             notifiedCount = maxOf(existing.notifiedCount, newBase),
+            hasRevision = if (reachedEnd) false else existing.hasRevision,
         )
     }
 
@@ -273,6 +343,7 @@ object ShelfUpdateLogic {
             baselineCount = base,
             latestCount = maxOf(existing?.latestCount ?: 0, base),
             notifiedCount = maxOf(existing?.notifiedCount ?: 0, base),
+            hasRevision = false,
         )
     }
 
@@ -283,6 +354,7 @@ object ShelfUpdateLogic {
             baselineCount = base,
             latestCount = base,
             notifiedCount = maxOf(existing.notifiedCount, base),
+            hasRevision = false,
         )
     }
 }
@@ -431,9 +503,7 @@ object ShelfUpdateManager {
 
         isChecking = true
         try {
-            // 清空内存网页缓存，确保拿到源站最新目录
-            Net.clearPageCache()
-
+            // 仅在单本目录拉取作用域内绕过内存缓存，不再全局清空 Net.clearPageCache()，避免干扰正在阅读的章节缓存
             val comicRecMap = store.comicRecords().associateBy { it.comic.url }
             val existingMap = store.shelfUpdateRecords()
             val semaphore = Semaphore(3)
@@ -503,7 +573,7 @@ object ShelfUpdateManager {
                 sendUpdateNotification(ctx, newlyNotified)
             }
 
-            val totalUnreadBooks = updatedRecords.values.count { it.unreadCount > 0 }
+            val totalUnreadBooks = updatedRecords.values.count { it.hasAnyUpdate }
             ShelfUpdateCheckResult(
                 checkedCount = checkedCount,
                 newlyNotified = newlyNotified,
@@ -530,7 +600,10 @@ object ShelfUpdateManager {
         } else 0
 
         val tocRes = withTimeoutOrNull(PER_BOOK_TIMEOUT_MS) {
-            runCatching { BookRepo.getToc(src, book) }.getOrNull()
+            runCatching {
+                Net.evictPageCacheForUrl(book.url)
+                Net.withForceRefresh { BookRepo.getToc(src, book) }
+            }.getOrNull()
         }
         val chapters = tocRes?.getOrNull()?.chapters.orEmpty()
         if (chapters.isEmpty()) return Triple(null, null, 0)
@@ -538,6 +611,14 @@ object ShelfUpdateManager {
         // 把最新目录顺手写入缓存，用户点进去立即可读新章节
         if (chapters.size >= cachedToc.size) {
             runCatching { store.saveToc(book.url, chapters) }
+        }
+        val lastCh = chapters.lastOrNull()
+        val fingerprint = lastCh?.let {
+            ChapterFingerprint(
+                chapterUrl = it.url,
+                chapterTitle = it.name,
+                index = chapters.lastIndex,
+            )
         }
         val key = ShelfUpdateRecord.keyOf(book.url, book.sourceId, isComic = false)
         val (updated, shouldNotify) = ShelfUpdateLogic.onRemoteChaptersChecked(
@@ -549,9 +630,10 @@ object ShelfUpdateManager {
             knownLocalCount = knownLocalCount,
             currentReadCount = readCount,
             remoteCount = chapters.size,
-            latestChapterName = chapters.lastOrNull()?.name.orEmpty(),
+            latestChapterName = lastCh?.name.orEmpty(),
             nowMs = now,
             allowNotify = true,
+            latestFingerprint = fingerprint,
         )
         val hit = if (shouldNotify && updated != null) ShelfUpdateHit(updated, book = book) else null
         return Triple(updated, hit, chapters.size)
@@ -568,12 +650,23 @@ object ShelfUpdateManager {
         val readCount = if (record != null) record.chapterIndex + 1 else 0
 
         val chapters = withTimeoutOrNull(PER_BOOK_TIMEOUT_MS) {
-            runCatching { ComicRepo.chapters(comic) }.getOrDefault(emptyList())
+            runCatching {
+                Net.evictPageCacheForUrl(comic.url)
+                Net.withForceRefresh { ComicRepo.chapters(comic) }
+            }.getOrDefault(emptyList())
         }.orEmpty()
         if (chapters.isEmpty()) return null to null
 
         if (chapters.size >= localChs.size) {
             runCatching { ComicDownloader.saveChapters(comic, chapters) }
+        }
+        val lastCh = chapters.lastOrNull()
+        val fingerprint = lastCh?.let {
+            ChapterFingerprint(
+                chapterUrl = it.url,
+                chapterTitle = it.name,
+                index = chapters.lastIndex,
+            )
         }
         val key = ShelfUpdateRecord.keyOf(comic.url, comic.sourceId, isComic = true)
         val (updated, shouldNotify) = ShelfUpdateLogic.onRemoteChaptersChecked(
@@ -585,9 +678,10 @@ object ShelfUpdateManager {
             knownLocalCount = knownLocalCount,
             currentReadCount = readCount,
             remoteCount = chapters.size,
-            latestChapterName = chapters.lastOrNull()?.name.orEmpty(),
+            latestChapterName = lastCh?.name.orEmpty(),
             nowMs = now,
             allowNotify = true,
+            latestFingerprint = fingerprint,
         )
         val hit = if (shouldNotify && updated != null) ShelfUpdateHit(updated, comic = comic) else null
         return updated to hit

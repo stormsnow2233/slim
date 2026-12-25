@@ -21,10 +21,26 @@ class Store(val context: Context) {
     private val sp: SharedPreferences =
         context.getSharedPreferences("shijuan", Context.MODE_PRIVATE)
 
+    /** 本机稳定同步设备标识（用于墓碑来源追踪） */
+    fun syncDeviceId(): String {
+        val existing = sp.getString("sync_device_id_v1", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        sp.edit().putString("sync_device_id_v1", created).apply()
+        return created
+    }
+
+    /** 双向同步删除墓碑存储（笔记、小说书架、漫画书架统一记录，防离线设备合并复活） */
+    val tombstoneStore: TombstoneStore = TombstoneStore(
+        file = File(context.filesDir, "sync_tombstones_v1.json"),
+        deviceIdProvider = { syncDeviceId() },
+    )
+
     /** 结构化阅读笔记库（划线、批注、标签、人物，独立原子 JSON 落盘） */
     val notesStore: ReadingNotesStore = ReadingNotesStore(
         notesFile = File(context.filesDir, "reading_notes_v1.json"),
         tagsFile = File(context.filesDir, "reading_note_tags_v1.json"),
+        tombstoneStore = tombstoneStore,
     )
 
     /** 全局书架/阅读记忆版本号：任何变更自动自增，驱动 UI 毫秒级响应 */
@@ -84,6 +100,7 @@ class Store(val context: Context) {
         val list = shelf().toMutableList()
         if (list.none { it.book.url == book.url && it.book.sourceId == book.sourceId }) {
             list.add(0, ShelfItem(book = book, addedAt = System.currentTimeMillis()))
+            tombstoneStore.clearDeletion(DeletedEntry.TYPE_NOVEL, DeletedEntry.novelEntityId(book.sourceId, book.url))
             saveShelf(list)
         }
         return list
@@ -92,6 +109,7 @@ class Store(val context: Context) {
     fun removeFromShelf(bookUrl: String, sourceId: String): List<ShelfItem> {
         val list = shelf().filterNot { it.book.url == bookUrl && it.book.sourceId == sourceId }
         removeShelfUpdateRecord(bookUrl, sourceId, isComic = false)
+        tombstoneStore.recordDeletion(DeletedEntry.TYPE_NOVEL, DeletedEntry.novelEntityId(sourceId, bookUrl))
         saveShelf(list)
         return list
     }
@@ -515,6 +533,7 @@ class Store(val context: Context) {
         if (comic.sourceId == "jm") return comicShelf()
         val list = comicShelf().toMutableList()
         if (list.none { it.url == comic.url && it.sourceId == comic.sourceId }) list.add(0, comic)
+        tombstoneStore.clearDeletion(DeletedEntry.TYPE_COMIC, DeletedEntry.comicEntityId(comic.sourceId, comic.url))
         saveComicShelf(list)
         return list
     }
@@ -522,6 +541,7 @@ class Store(val context: Context) {
     fun removeComicFromShelf(comic: Comic): List<Comic> {
         val list = comicShelf().filterNot { it.url == comic.url && it.sourceId == comic.sourceId }
         removeShelfUpdateRecord(comic.url, comic.sourceId, isComic = true)
+        tombstoneStore.recordDeletion(DeletedEntry.TYPE_COMIC, DeletedEntry.comicEntityId(comic.sourceId, comic.url))
         saveComicShelf(list)
         return list
     }
@@ -1078,19 +1098,29 @@ class Store(val context: Context) {
             .apply()
     }
 
-    // ── 站点 Cookie 凭据持久化（Keystore 加密，支持 Cloudflare 质询与登录凭据同步） ──
-    fun saveHostCookies(host: String, cookieHeader: String) {
+    // ── 站点 Cookie 凭据持久化（Keystore 加密，失败拒绝写明文，支持旧版明文平滑读取） ──
+    fun saveHostCookies(host: String, cookieHeader: String): Boolean {
         val clean = host.removePrefix("http://").removePrefix("https://").substringBefore('/')
-        val encrypted = SecureStore.encrypt(cookieHeader)
+        if (cookieHeader.isEmpty()) {
+            sp.edit().remove("cookie_$clean").apply()
+            return true
+        }
+        val encrypted = SecureStore.encryptResult(cookieHeader).getOrElse { err ->
+            DevLog.e("SecureStore", "Cookie 加密失败，拒绝明文落盘 ($clean)", err)
+            return false
+        }
         sp.edit().putString("cookie_$clean", encrypted).apply()
+        return true
     }
 
     fun loadHostCookies(host: String): String? {
         val clean = host.removePrefix("http://").removePrefix("https://").substringBefore('/')
         val raw = sp.getString("cookie_$clean", null) ?: return null
         val decrypted = SecureStore.decrypt(raw)
-        if (!raw.startsWith("enc_v1:") && decrypted.isNotBlank()) {
-            sp.edit().putString("cookie_$clean", SecureStore.encrypt(decrypted)).apply()
+        if (!raw.startsWith(SecureStore.PREFIX) && decrypted.isNotBlank()) {
+            SecureStore.encryptResult(decrypted).onSuccess { enc ->
+                sp.edit().putString("cookie_$clean", enc).apply()
+            }
         }
         return decrypted.ifBlank { null }
     }
@@ -1557,7 +1587,23 @@ class Store(val context: Context) {
         }.getOrDefault(CloudSyncConfig())
     }
 
-    fun saveCloudSyncConfig(cfg: CloudSyncConfig) {
+    fun saveCloudSyncConfig(cfg: CloudSyncConfig): Boolean {
+        val encSyncCode = if (cfg.syncCode.isBlank()) {
+            ""
+        } else {
+            SecureStore.encryptResult(cfg.syncCode.trim()).getOrElse { err ->
+                DevLog.e("SecureStore", "同步码加密失败，拒绝明文保存", err)
+                return false
+            }
+        }
+        val encWebdavPass = if (cfg.webdavPassword.isEmpty()) {
+            ""
+        } else {
+            SecureStore.encryptResult(cfg.webdavPassword).getOrElse { err ->
+                DevLog.e("SecureStore", "WebDAV 密码加密失败，拒绝明文保存", err)
+                return false
+            }
+        }
         val o = JSONObject().apply {
             put("provider", cfg.provider.id)
             put("autoSync", cfg.autoSync)
@@ -1570,10 +1616,10 @@ class Store(val context: Context) {
             put("syncHighlights", cfg.syncHighlights)
             put("strategy", cfg.strategy.id)
             put("d1Endpoint", cfg.d1Endpoint.trim().ifBlank { CloudSyncManager.DEFAULT_D1_ENDPOINT })
-            put("syncCode", if (cfg.syncCode.isBlank()) "" else SecureStore.encrypt(cfg.syncCode.trim()))
+            put("syncCode", encSyncCode)
             put("webdavUrl", cfg.webdavUrl.trim())
             put("webdavUser", cfg.webdavUser.trim())
-            put("webdavPassword", if (cfg.webdavPassword.isEmpty()) "" else SecureStore.encrypt(cfg.webdavPassword))
+            put("webdavPassword", encWebdavPass)
             put("webdavDir", cfg.webdavDir.trim().ifBlank { "Shijuan" })
             put("webdavKeepSnapshots", cfg.webdavKeepSnapshots.coerceIn(0, 20))
             put("lastSyncAt", cfg.lastSyncAt)
@@ -1584,6 +1630,7 @@ class Store(val context: Context) {
             put("lastRemoteDevice", cfg.lastRemoteDevice)
         }
         sp.edit().putString("cloud_sync_cfg_v1", o.toString()).apply()
+        return true
     }
 
     // ── 书架追更提醒（记录在架作品最新章节数与未看更新数） ──
@@ -1693,7 +1740,7 @@ class Store(val context: Context) {
         }
     }
 
-    fun unreadShelfUpdateCount(): Int = shelfUpdateRecords().values.count { it.unreadCount > 0 }
+    fun unreadShelfUpdateCount(): Int = shelfUpdateRecords().values.count { it.hasAnyUpdate }
 
     fun isShelfUpdateCheckEnabled(): Boolean = sp.getBoolean("shelf_update_check_enabled", true)
     fun setShelfUpdateCheckEnabled(enabled: Boolean) {
