@@ -1,5 +1,9 @@
 package com.storm.shijuan.data
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class SyncSecurityAndUpdateHardeningTest {
 
@@ -217,8 +223,8 @@ class SyncSecurityAndUpdateHardeningTest {
         assertFalse(baseline!!.hasRevision)
         assertEquals("", baseline.badgeText())
 
-        // 章节总数仍为 100，但最新章 URL/标题发生变化 -> 点亮书架修订角标，但不弹系统通知
-        val (revised, notifyRev) = ShelfUpdateLogic.onRemoteChaptersChecked(
+        // 第 1 次检测到最新章 URL/标题变化 -> 先进入待确认态（防单次抖动假更新），不点亮角标也不弹通知
+        val (pendingRev, notifyRev1) = ShelfUpdateLogic.onRemoteChaptersChecked(
             existing = baseline,
             isComic = false,
             sourceId = "s1",
@@ -231,9 +237,30 @@ class SyncSecurityAndUpdateHardeningTest {
             nowMs = 2_000L,
             latestFingerprint = fp2,
         )
-        assertFalse("章节修订不应弹系统通知", notifyRev)
+        assertFalse("单次修订抖动不应弹系统通知", notifyRev1)
+        assertFalse("单次检测不应直接点亮修订角标", pendingRev!!.hasRevision)
+        assertEquals(1, pendingRev.pendingRevisionHits)
+        assertEquals(fp2, pendingRev.pendingRevisionFingerprint)
+        assertEquals("", pendingRev.badgeText())
+
+        // 连续第 2 次检测到一致的修订变化 -> 正式确认为有效修订，点亮书架修订角标，仍不弹系统通知
+        val (revised, notifyRev2) = ShelfUpdateLogic.onRemoteChaptersChecked(
+            existing = pendingRev,
+            isComic = false,
+            sourceId = "s1",
+            url = "https://src/book/1",
+            name = "测试小说",
+            knownLocalCount = 100,
+            currentReadCount = 100,
+            remoteCount = 100,
+            latestChapterName = fp2.chapterTitle,
+            nowMs = 3_000L,
+            latestFingerprint = fp2,
+        )
+        assertFalse("章节修订不应弹系统通知", notifyRev2)
         assertTrue(revised!!.hasRevision)
         assertTrue(revised.hasAnyUpdate)
+        assertEquals(0, revised.pendingRevisionHits)
         assertEquals("最新章已更新", revised.badgeText())
         assertEquals(fp2, revised.latestFingerprint)
 
@@ -486,5 +513,203 @@ class SyncSecurityAndUpdateHardeningTest {
             ShijuanBackup.contentFingerprint(sameContentDiffWatermark),
         )
     }
+
+    @Test
+    fun fingerprintNormalizationSuppressesEphemeralUrlTimestampsPrefixesAndTocReordering() {
+        // 1. 临时 token/ts/sign 查询参数与切换镜像域名不应触发假更新
+        val urlBase = ChapterFingerprint("https://cdn1.example.com/book/1/ch100.html?cid=100&token=aaa&ts=1000", "第100章 终局", 99)
+        val urlRotated = ChapterFingerprint("https://cdn2.example.com/book/1/ch100.html?ts=2000&sign=zzz&cid=100", "第100章 终局", 99)
+        assertFalse(FingerprintNormalizer.hasContentChange(urlBase, urlRotated, "qq"))
+
+        // 2. 章节标题中的更新时间后缀不应触发假更新
+        val titleTime1 = ChapterFingerprint("https://src.test/ch/100", "第100章 终局 [2026-12-25 12:00]", 99)
+        val titleTime2 = ChapterFingerprint("https://src.test/ch/100", "第100章 终局 （2026年12月25日 18:30更新）", 99)
+        assertFalse(FingerprintNormalizer.hasContentChange(titleTime1, titleTime2, "qq"))
+
+        // 3. 书源自动添加或变换章节序号前缀不应触发假更新
+        val prefix1 = ChapterFingerprint("https://src.test/ch/100", "第100章 终局", 99)
+        val prefix2 = ChapterFingerprint("https://src.test/ch/100", "100. 终局", 99)
+        val prefix3 = ChapterFingerprint("https://src.test/ch/100", "【100】终局", 99)
+        assertFalse(FingerprintNormalizer.hasContentChange(prefix1, prefix2, "qq"))
+        assertFalse(FingerprintNormalizer.hasContentChange(prefix1, prefix3, "qq"))
+
+        // 4. 漫画源/自定义源目录重排导致 index 漂移时，归一化策略忽略 index 不误报
+        val comic1 = ChapterFingerprint("https://copymanga.site/comic/1/ch99", "第99话 决战", 98)
+        val comicReordered = ChapterFingerprint("https://copymanga.site/comic/1/ch99", "99. 决战", 99)
+        assertFalse(FingerprintNormalizer.hasContentChange(comic1, comicReordered, "copymanga"))
+        assertFalse(FingerprintNormalizer.hasContentChange(comic1, comicReordered, "custom_biquge"))
+
+        // 5. 番茄源 URL 策略 ignoreUrl=true：仅 URL 变化而标题未变不误报；标题真实改变才判定变化
+        val fanqie1 = ChapterFingerprint("https://fanqie.tmp/item?id=111", "第100章 初版", 99)
+        val fanqieTmpUrl = ChapterFingerprint("https://fanqie.tmp/item?id=999", "第100章 初版", 99)
+        val fanqieRealRev = ChapterFingerprint("https://fanqie.tmp/item?id=999", "第100章 重写版", 99)
+        assertFalse(FingerprintNormalizer.hasContentChange(fanqie1, fanqieTmpUrl, "fanqie_api"))
+        assertTrue(FingerprintNormalizer.hasContentChange(fanqie1, fanqieRealRev, "fanqie_api"))
+
+        // 6. 单次抖动后若下次检测恢复原指纹，待确认计数自动清零，绝不残留假更新
+        val (base, _) = ShelfUpdateLogic.onRemoteChaptersChecked(
+            existing = null, isComic = false, sourceId = "qq", url = "https://b/1", name = "书",
+            knownLocalCount = 100, currentReadCount = 100, remoteCount = 100,
+            latestChapterName = "第100章 原版", nowMs = 1_000L, latestFingerprint = prefix1,
+        )
+        val glitch = ChapterFingerprint("https://src.test/ch/100-glitch", "第100章 瞬态抖动", 99)
+        val (afterGlitch, _) = ShelfUpdateLogic.onRemoteChaptersChecked(
+            existing = base, isComic = false, sourceId = "qq", url = "https://b/1", name = "书",
+            knownLocalCount = 100, currentReadCount = 100, remoteCount = 100,
+            latestChapterName = glitch.chapterTitle, nowMs = 2_000L, latestFingerprint = glitch,
+        )
+        assertFalse(afterGlitch!!.hasRevision)
+        assertEquals(1, afterGlitch.pendingRevisionHits)
+        val (recovered, _) = ShelfUpdateLogic.onRemoteChaptersChecked(
+            existing = afterGlitch, isComic = false, sourceId = "qq", url = "https://b/1", name = "书",
+            knownLocalCount = 100, currentReadCount = 100, remoteCount = 100,
+            latestChapterName = prefix1.chapterTitle, nowMs = 3_000L, latestFingerprint = prefix1,
+        )
+        assertFalse(recovered!!.hasRevision)
+        assertEquals(0, recovered.pendingRevisionHits)
+    }
+
+    @Test
+    fun batchChecksIsolateHangingSourceTimeoutAndAllowOtherBooksToFinish() = runBlocking {
+        val books = listOf("hang-book", "fast-1", "fast-2", "fast-3", "fast-4")
+        var flushed = emptyList<String>()
+        var flushCancelled = true
+
+        val summary = ShelfUpdateLogic.runBatchChecks(
+            items = books,
+            maxConcurrency = 3,
+            perItemTimeoutMs = 120L,
+            onFlushPartial = { completed, cancelled ->
+                flushed = completed
+                flushCancelled = cancelled
+            },
+        ) { id ->
+            if (id == "hang-book") {
+                delay(5_000L) // 模拟某个书源彻底卡死
+                id
+            } else {
+                delay(20L)
+                id
+            }
+        }
+
+        assertFalse(summary.cancelled)
+        assertFalse(flushCancelled)
+        assertEquals(1, summary.timedOutCount)
+        assertEquals(0, summary.failedCount)
+        assertEquals(4, summary.succeededCount)
+        assertEquals(setOf("fast-1", "fast-2", "fast-3", "fast-4"), flushed.toSet())
+    }
+
+    @Test
+    fun batchChecksPersistPartialResultsWhenCancelledMidRun() = runBlocking {
+        val fastDoneLatch = CountDownLatch(2)
+        var flushedOnCancel = emptyList<String>()
+        var flushSawCancelled = false
+        var caughtCancel = false
+
+        val job = launch(kotlinx.coroutines.Dispatchers.Default) {
+            try {
+                ShelfUpdateLogic.runBatchChecks(
+                    items = listOf("fast-1", "fast-2", "slow-1", "slow-2"),
+                    maxConcurrency = 3,
+                    perItemTimeoutMs = 5_000L,
+                    onFlushPartial = { completed, cancelled ->
+                        flushedOnCancel = completed
+                        flushSawCancelled = cancelled
+                    },
+                ) { id ->
+                    if (id.startsWith("fast")) {
+                        delay(15L)
+                        fastDoneLatch.countDown()
+                        id
+                    } else {
+                        delay(4_000L) // 模拟 JobService 在慢书源未完成时被系统中止
+                        id
+                    }
+                }
+            } catch (_: CancellationException) {
+                caughtCancel = true
+            }
+        }
+
+        assertTrue("快书源应在取消前完成", fastDoneLatch.await(2, TimeUnit.SECONDS))
+        // 稍等完成结果写入列表后模拟 JobService.onStopJob 取消协程
+        delay(40L)
+        job.cancel()
+        job.join()
+
+        assertTrue("CancellationException 不得被吞掉", caughtCancel)
+        assertTrue("onFlushPartial 应感知到取消状态", flushSawCancelled)
+        assertEquals("系统中止时已完成的部分结果必须被保存", setOf("fast-1", "fast-2"), flushedOnCancel.toSet())
+    }
+
+    @Test
+    fun batchChecksAndLogicNeverOverwriteBaselineOrClearUpdateOn429Or403Failure() = runBlocking {
+        val fp1 = ChapterFingerprint("https://src/ch/105", "第105章 新章", index = 104)
+        val existingRecord = ShelfUpdateRecord(
+            key = ShelfUpdateRecord.keyOf("https://src/book/a", "qq", isComic = false),
+            isComic = false,
+            sourceId = "qq",
+            url = "https://src/book/a",
+            name = "测试作品",
+            baselineCount = 100,
+            latestCount = 105,
+            latestChapterName = "第105章 新章",
+            lastCheckedAt = 1_000L,
+            lastUpdatedAt = 1_000L,
+            notifiedCount = 105,
+            latestFingerprint = fp1,
+            hasRevision = true,
+        )
+        val recordsMap = LinkedHashMap<String, ShelfUpdateRecord>().apply {
+            put(existingRecord.key, existingRecord)
+        }
+
+        val summary = ShelfUpdateLogic.runBatchChecks<String, ShelfUpdateRecord>(
+            items = listOf("http-429", "http-403", "empty-toc"),
+            maxConcurrency = 3,
+            perItemTimeoutMs = 1_000L,
+            onFlushPartial = { completed, _ ->
+                completed.forEach { rec -> recordsMap[rec.key] = rec }
+            },
+        ) { mode ->
+            when (mode) {
+                "http-429" -> throw RuntimeException("HTTP 429 Too Many Requests")
+                "http-403" -> throw RuntimeException("HTTP 403 Forbidden")
+                else -> null // 模拟拉取失败返回空目录
+            }
+        }
+
+        assertEquals(0, summary.succeededCount)
+        assertEquals(3, summary.failedCount)
+        assertEquals(0, summary.timedOutCount)
+
+        // 验证既有更新记录未被覆盖、基线未回退、原有未看章数与修订标记均未被清除
+        val after = recordsMap[existingRecord.key]!!
+        assertEquals(100, after.baselineCount)
+        assertEquals(105, after.latestCount)
+        assertEquals(5, after.unreadCount)
+        assertTrue(after.hasRevision)
+        assertEquals(fp1, after.latestFingerprint)
+
+        // 即使直接传入 remoteCount = 0 也不得改动既有记录
+        val (unchanged, notify) = ShelfUpdateLogic.onRemoteChaptersChecked(
+            existing = existingRecord,
+            isComic = false,
+            sourceId = "qq",
+            url = "https://src/book/a",
+            name = "测试作品",
+            knownLocalCount = 100,
+            currentReadCount = 100,
+            remoteCount = 0,
+            latestChapterName = "",
+            nowMs = 9_999L,
+            latestFingerprint = null,
+        )
+        assertFalse(notify)
+        assertEquals(existingRecord, unchanged)
+    }
 }
+
 

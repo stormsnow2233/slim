@@ -21,9 +21,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.storm.shijuan.MainActivity
 import com.storm.shijuan.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -33,9 +35,187 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+
+/** 按书源区分的章节指纹归一化策略（抑制临时 URL、标题时间戳、自动编号、目录重排等假更新） */
+data class FingerprintNormalizationPolicy(
+    val ignoreUrl: Boolean = false,
+    val ignoreHost: Boolean = true,
+    val stripVolatileQueryParams: Boolean = true,
+    val stripTitleTimestamps: Boolean = true,
+    val stripChapterNumberPrefix: Boolean = true,
+    val ignoreIndex: Boolean = false,
+)
+
+/** 章节指纹归一化器 */
+object FingerprintNormalizer {
+    private val VOLATILE_QUERY_KEYS = setOf(
+        "token", "sign", "sig", "signature", "ts", "t", "time", "timestamp",
+        "expires", "expire", "exp", "nonce", "rand", "random", "r", "v", "_",
+        "session", "sid", "key", "auth", "ref", "from", "spm",
+    )
+
+    private val DATE_TIME_PATTERNS = listOf(
+        // 2026-12-25 18:30:00 / 2026/12/25 18:30 / 2026.12.25 / 2026年12月25日
+        Regex("""\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s*\d{1,2}:\d{2}(?::\d{2})?)?"""),
+        // 12-25 18:30 / 12/25 18:30
+        Regex("""\b\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\b"""),
+        // 18:30:00 / 18:30
+        Regex("""\b\d{1,2}:\d{2}(?::\d{2})?\b"""),
+    )
+
+    private val UPDATE_TAG_REGEX = Regex(
+        """[\[(（【]\s*(?:(?:更新于?|已更新|最新|修|修改|重修|精修|补更|更|update[d]?)[^\]\)）】]*|[^\]\)）】]*(?:更新|已更新|update[d]?))\s*[\])）】]""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val EMPTY_BRACKETS_REGEX = Regex("""[\[(（【]\s*[-/:：,\s]*[\])）】]""")
+
+    private val CHAPTER_PREFIX_PATTERNS = listOf(
+        // 第123章 / 第一百二十三话 / 第123回：
+        Regex("""^\s*第\s*[0-9零〇一二三四五六七八九十百千万两]+\s*[章话回节卷集部篇]\s*[:：.\-、\s]*"""),
+        // Chapter 123 / Ch.123 -
+        Regex("""^\s*(?:chapter|ch\.?)\s*\d+\s*[:：.\-、\s]*""", RegexOption.IGNORE_CASE),
+        // [123] / 【123】 / 123. / 123、 / 123:
+        Regex("""^\s*(?:[\[(（【]\s*\d+\s*[\])）】]\s*[:：.\-、\s]*|\d+\s*[.、:：\-]\s*)"""),
+    )
+
+    private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
+    /** 为不同书源返回适配的指纹归一化策略 */
+    fun policyFor(sourceId: String): FingerprintNormalizationPolicy {
+        val id = sourceId.trim().lowercase()
+        return when {
+            id.startsWith("fanqie") -> FingerprintNormalizationPolicy(
+                ignoreUrl = true,
+                ignoreHost = true,
+                stripVolatileQueryParams = true,
+                stripTitleTimestamps = true,
+                stripChapterNumberPrefix = true,
+                ignoreIndex = false,
+            )
+            id in setOf("copymanga", "lizi", "baozi", "manhuagui", "dm5", "manhuaren", "1kkk") ||
+                id.startsWith("custom_") -> FingerprintNormalizationPolicy(
+                ignoreUrl = false,
+                ignoreHost = true,
+                stripVolatileQueryParams = true,
+                stripTitleTimestamps = true,
+                stripChapterNumberPrefix = true,
+                ignoreIndex = true,
+            )
+            else -> FingerprintNormalizationPolicy(
+                ignoreUrl = false,
+                ignoreHost = true,
+                stripVolatileQueryParams = true,
+                stripTitleTimestamps = true,
+                stripChapterNumberPrefix = true,
+                ignoreIndex = false,
+            )
+        }
+    }
+
+    fun normalizeUrl(rawUrl: String, policy: FingerprintNormalizationPolicy): String {
+        if (policy.ignoreUrl) return ""
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        return runCatching {
+            val uri = URI(trimmed)
+            val path = (uri.rawPath ?: "").trimEnd('/').lowercase()
+            val hostPart = if (policy.ignoreHost) "" else (uri.host ?: "").lowercase()
+            val queryPart = buildNormalizedQuery(uri.rawQuery, policy.stripVolatileQueryParams)
+            buildString {
+                if (hostPart.isNotEmpty()) append(hostPart)
+                append(path)
+                if (queryPart.isNotEmpty()) {
+                    append('?')
+                    append(queryPart)
+                }
+            }
+        }.getOrElse {
+            val noFrag = trimmed.substringBefore('#')
+            val base = noFrag.substringBefore('?')
+            val query = noFrag.substringAfter('?', "")
+            val normalizedBase = if (policy.ignoreHost) {
+                val afterScheme = base.substringAfter("://", base)
+                val slashIdx = afterScheme.indexOf('/')
+                (if (slashIdx >= 0) afterScheme.substring(slashIdx) else afterScheme).trimEnd('/').lowercase()
+            } else {
+                base.trimEnd('/').lowercase()
+            }
+            val queryPart = buildNormalizedQuery(query, policy.stripVolatileQueryParams)
+            if (queryPart.isNotEmpty()) "$normalizedBase?$queryPart" else normalizedBase
+        }
+    }
+
+    private fun buildNormalizedQuery(rawQuery: String?, stripVolatile: Boolean): String {
+        if (rawQuery.isNullOrBlank()) return ""
+        val pairs = rawQuery.split('&').mapNotNull { part ->
+            if (part.isBlank()) return@mapNotNull null
+            val key = part.substringBefore('=').trim().lowercase()
+            if (key.isBlank()) return@mapNotNull null
+            if (stripVolatile && (key in VOLATILE_QUERY_KEYS || key.startsWith("utm_"))) {
+                return@mapNotNull null
+            }
+            val value = part.substringAfter('=', "")
+            "$key=$value"
+        }.sorted()
+        return pairs.joinToString("&")
+    }
+
+    fun normalizeTitle(rawTitle: String, policy: FingerprintNormalizationPolicy): String {
+        var s = rawTitle.trim()
+        if (s.isBlank()) return ""
+        if (policy.stripTitleTimestamps) {
+            for (regex in DATE_TIME_PATTERNS) {
+                s = regex.replace(s, " ")
+            }
+            s = UPDATE_TAG_REGEX.replace(s, " ")
+            s = EMPTY_BRACKETS_REGEX.replace(s, " ")
+        }
+        val afterTimestamp = MULTI_SPACE_REGEX.replace(s, " ").trim()
+        var stripped = afterTimestamp
+        if (policy.stripChapterNumberPrefix) {
+            for (regex in CHAPTER_PREFIX_PATTERNS) {
+                val next = regex.replaceFirst(stripped, "").trim()
+                if (next != stripped) {
+                    stripped = next
+                    break
+                }
+            }
+        }
+        val finalStr = MULTI_SPACE_REGEX.replace(stripped, " ").trim().lowercase()
+        // 若剥离章节序号后为空（例如纯“第100章”），回退到去时间戳后的标题，避免失去区分度
+        return finalStr.ifBlank { afterTimestamp.lowercase() }
+    }
+
+    fun normalize(fp: ChapterFingerprint, sourceId: String): ChapterFingerprint {
+        val policy = policyFor(sourceId)
+        return ChapterFingerprint(
+            chapterUrl = normalizeUrl(fp.chapterUrl, policy),
+            chapterTitle = normalizeTitle(fp.chapterTitle, policy),
+            index = if (policy.ignoreIndex) 0 else fp.index,
+        )
+    }
+
+    fun hasContentChange(previous: ChapterFingerprint?, current: ChapterFingerprint?, sourceId: String): Boolean {
+        if (previous == null || current == null || !previous.isValid || !current.isValid) return false
+        val policy = policyFor(sourceId)
+        if (!policy.ignoreIndex && previous.index != current.index) return false
+        val prevNorm = normalize(previous, sourceId)
+        val curNorm = normalize(current, sourceId)
+        val urlChanged = prevNorm.chapterUrl.isNotBlank() && curNorm.chapterUrl.isNotBlank() &&
+            prevNorm.chapterUrl != curNorm.chapterUrl
+        val titleChanged = prevNorm.chapterTitle.isNotBlank() && curNorm.chapterTitle.isNotBlank() &&
+            prevNorm.chapterTitle != curNorm.chapterTitle
+        return urlChanged || titleChanged
+    }
+}
 
 /** 章节指纹：用于检测章节数量未变但最新章被替换/修订的情况 */
 data class ChapterFingerprint(
@@ -46,16 +226,9 @@ data class ChapterFingerprint(
     val isValid: Boolean
         get() = index >= 0 && (chapterUrl.isNotBlank() || chapterTitle.isNotBlank())
 
-    /** 同一位置的最新章 URL 或标题发生变化时判定为章节修订/替换 */
-    fun hasContentChangeFrom(previous: ChapterFingerprint?): Boolean {
-        if (previous == null || !isValid || !previous.isValid) return false
-        if (index != previous.index) return false
-        val urlChanged = chapterUrl.isNotBlank() && previous.chapterUrl.isNotBlank() &&
-            chapterUrl.trim() != previous.chapterUrl.trim()
-        val titleChanged = chapterTitle.isNotBlank() && previous.chapterTitle.isNotBlank() &&
-            chapterTitle.trim() != previous.chapterTitle.trim()
-        return urlChanged || titleChanged
-    }
+    /** 按书源策略归一化后判断最新章内容是否发生变化 */
+    fun hasContentChangeFrom(previous: ChapterFingerprint?, sourceId: String = ""): Boolean =
+        FingerprintNormalizer.hasContentChange(previous, this, sourceId)
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("chapterUrl", chapterUrl)
@@ -90,6 +263,8 @@ data class ShelfUpdateRecord(
     val notifiedCount: Int = 0,   // 已发送过通知时的 latestCount（防重复轰炸）
     val latestFingerprint: ChapterFingerprint? = null,
     val hasRevision: Boolean = false,
+    val pendingRevisionFingerprint: ChapterFingerprint? = null,
+    val pendingRevisionHits: Int = 0,
 ) {
     /** 未看的新更新章节数 */
     val unreadCount: Int
@@ -121,6 +296,8 @@ data class ShelfUpdateRecord(
         put("notifiedCount", notifiedCount)
         latestFingerprint?.let { put("latestFingerprint", it.toJson()) }
         put("hasRevision", hasRevision)
+        pendingRevisionFingerprint?.let { put("pendingRevisionFingerprint", it.toJson()) }
+        if (pendingRevisionHits > 0) put("pendingRevisionHits", pendingRevisionHits)
     }
 
     companion object {
@@ -147,6 +324,8 @@ data class ShelfUpdateRecord(
                 notifiedCount = o.optInt("notifiedCount", 0).coerceAtLeast(0),
                 latestFingerprint = ChapterFingerprint.fromJson(o.optJSONObject("latestFingerprint")),
                 hasRevision = o.optBoolean("hasRevision", false),
+                pendingRevisionFingerprint = ChapterFingerprint.fromJson(o.optJSONObject("pendingRevisionFingerprint")),
+                pendingRevisionHits = o.optInt("pendingRevisionHits", 0).coerceAtLeast(0),
             )
         }
 
@@ -171,13 +350,95 @@ data class ShelfUpdateRecord(
     }
 }
 
+/** 并发批量追更检查汇总结果（无 Android 依赖，供 ShelfUpdateManager 与单测复用） */
+data class BatchCheckSummary<T>(
+    val results: List<T>,
+    val succeededCount: Int,
+    val failedCount: Int,
+    val timedOutCount: Int,
+    val cancelled: Boolean,
+)
+
 /** 书架更新计算纯逻辑（无 Android 依赖，便于单元测试） */
 object ShelfUpdateLogic {
+    const val DEFAULT_REVISION_CONFIRMATIONS = 2
+
+    private enum class ItemStatus { SUCCESS, FAILED }
+    private data class ItemOutcome<T>(val status: ItemStatus, val value: T? = null)
+
+    /**
+     * 并发限流 + 单项独立超时 + 中断安全落盘的批量检测引擎：
+     * - 任意单个书源卡死超时只取消当前项，其他书源继续完成
+     * - 429/403/网络异常由 checker 返回 null 或抛非取消异常，记入 failedCount，绝不污染既有记录
+     * - 外部协程或 JobService 被取消时，绝不吞掉 CancellationException，并在 NonCancellable finally 中保存已完成的部分结果
+     */
+    suspend fun <I, T> runBatchChecks(
+        items: List<I>,
+        maxConcurrency: Int = 3,
+        perItemTimeoutMs: Long = 15_000L,
+        onFlushPartial: suspend (completed: List<T>, cancelled: Boolean) -> Unit = { _, _ -> },
+        checker: suspend (I) -> T?,
+    ): BatchCheckSummary<T> {
+        if (items.isEmpty()) {
+            return BatchCheckSummary(emptyList(), 0, 0, 0, cancelled = false)
+        }
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        val completed = Collections.synchronizedList(ArrayList<T>(items.size))
+        val failedCount = AtomicInteger(0)
+        val timedOutCount = AtomicInteger(0)
+        var wasCancelled = false
+
+        try {
+            coroutineScope {
+                items.map { item ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val outcome = withTimeoutOrNull(perItemTimeoutMs) {
+                                try {
+                                    val res = checker(item)
+                                    if (res != null) ItemOutcome(ItemStatus.SUCCESS, res)
+                                    else ItemOutcome(ItemStatus.FAILED, null)
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    ItemOutcome(ItemStatus.FAILED, null)
+                                }
+                            }
+                            when {
+                                outcome == null -> timedOutCount.incrementAndGet()
+                                outcome.status == ItemStatus.SUCCESS && outcome.value != null -> {
+                                    completed.add(outcome.value)
+                                }
+                                else -> failedCount.incrementAndGet()
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        } catch (ce: CancellationException) {
+            wasCancelled = true
+            throw ce
+        } finally {
+            val snapshot = synchronized(completed) { completed.toList() }
+            withContext(NonCancellable) {
+                onFlushPartial(snapshot, wasCancelled)
+            }
+        }
+
+        val finalResults = synchronized(completed) { completed.toList() }
+        return BatchCheckSummary(
+            results = finalResults,
+            succeededCount = finalResults.size,
+            failedCount = failedCount.get(),
+            timedOutCount = timedOutCount.get(),
+            cancelled = false,
+        )
+    }
 
     /**
      * 拉取到远端最新目录章节数与最新章指纹后，计算更新记录以及是否应触发系统通知。
      * - 章节数增长：更新未看数并按需触发系统通知
-     * - 章节数未变但最新章 URL 或标题变化：更新内部指纹并点亮书架修订角标，不弹系统通知（避免误打扰）
+     * - 章节数未变但归一化后的最新章指纹变化：默认需连续 2 次检测到一致变化才确认为有效修订，避免临时 URL/时间后缀抖动产生假更新
      */
     fun onRemoteChaptersChecked(
         existing: ShelfUpdateRecord?,
@@ -192,6 +453,7 @@ object ShelfUpdateLogic {
         nowMs: Long,
         allowNotify: Boolean = true,
         latestFingerprint: ChapterFingerprint? = null,
+        requiredRevisionConfirmations: Int = DEFAULT_REVISION_CONFIRMATIONS,
     ): Pair<ShelfUpdateRecord?, Boolean> {
         if (remoteCount <= 0) return existing to false
         val key = ShelfUpdateRecord.keyOf(url, sourceId, isComic)
@@ -241,17 +503,47 @@ object ShelfUpdateLogic {
         val newLatest = maxOf(existing.latestCount, remoteCount, effectiveBase)
         val hasGrowth = newLatest > existing.latestCount
         val unreadNow = (newLatest - effectiveBase).coerceAtLeast(0)
-        val hasRevisionChange = !hasGrowth &&
+        val minConfirmations = requiredRevisionConfirmations.coerceAtLeast(1)
+
+        val candidateChanged = !hasGrowth &&
             remoteCount == existing.latestCount &&
             latestFingerprint != null &&
-            latestFingerprint.hasContentChangeFrom(existing.latestFingerprint)
+            FingerprintNormalizer.hasContentChange(existing.latestFingerprint, latestFingerprint, sourceId)
+
+        var revisionConfirmed = false
+        var nextPendingFp: ChapterFingerprint? = null
+        var nextPendingHits = 0
+        if (hasGrowth) {
+            revisionConfirmed = false
+            nextPendingFp = null
+            nextPendingHits = 0
+        } else if (candidateChanged) {
+            val matchesPending = existing.pendingRevisionFingerprint != null &&
+                !FingerprintNormalizer.hasContentChange(existing.pendingRevisionFingerprint, latestFingerprint, sourceId)
+            val hits = if (matchesPending) existing.pendingRevisionHits + 1 else 1
+            if (hits >= minConfirmations) {
+                revisionConfirmed = true
+                nextPendingFp = null
+                nextPendingHits = 0
+            } else {
+                revisionConfirmed = false
+                nextPendingFp = latestFingerprint
+                nextPendingHits = hits
+            }
+        } else {
+            // 指纹回归基线或章节数回退：清空待确认修订，防止瞬态抖动残留
+            revisionConfirmed = false
+            nextPendingFp = null
+            nextPendingHits = 0
+        }
+
         val nextRevision = when {
             hasGrowth -> false
-            hasRevisionChange -> true
+            revisionConfirmed -> true
             else -> existing.hasRevision
         }
         val nextFingerprint = when {
-            hasGrowth || hasRevisionChange -> latestFingerprint ?: existing.latestFingerprint
+            hasGrowth || revisionConfirmed -> latestFingerprint ?: existing.latestFingerprint
             existing.latestFingerprint == null -> latestFingerprint
             else -> existing.latestFingerprint
         }
@@ -261,16 +553,18 @@ object ShelfUpdateLogic {
             name = name.ifBlank { existing.name },
             baselineCount = effectiveBase,
             latestCount = newLatest,
-            latestChapterName = if (hasGrowth || hasRevisionChange || existing.latestChapterName.isBlank()) {
+            latestChapterName = if (hasGrowth || revisionConfirmed || existing.latestChapterName.isBlank()) {
                 latestChapterName.ifBlank { existing.latestChapterName }
             } else {
                 existing.latestChapterName
             },
             lastCheckedAt = nowMs,
-            lastUpdatedAt = if ((hasGrowth && unreadNow > 0) || hasRevisionChange) nowMs else existing.lastUpdatedAt,
+            lastUpdatedAt = if ((hasGrowth && unreadNow > 0) || revisionConfirmed) nowMs else existing.lastUpdatedAt,
             notifiedCount = if (shouldNotify) newLatest else maxOf(existing.notifiedCount, effectiveBase),
             latestFingerprint = nextFingerprint,
             hasRevision = nextRevision,
+            pendingRevisionFingerprint = nextPendingFp,
+            pendingRevisionHits = nextPendingHits,
         )
         return rec to shouldNotify
     }
@@ -314,6 +608,8 @@ object ShelfUpdateLogic {
             latestCount = newLatest,
             notifiedCount = maxOf(existing.notifiedCount, newBase),
             hasRevision = if (reachedEnd) false else existing.hasRevision,
+            pendingRevisionFingerprint = if (reachedEnd) null else existing.pendingRevisionFingerprint,
+            pendingRevisionHits = if (reachedEnd) 0 else existing.pendingRevisionHits,
         )
     }
 
@@ -344,6 +640,8 @@ object ShelfUpdateLogic {
             latestCount = maxOf(existing?.latestCount ?: 0, base),
             notifiedCount = maxOf(existing?.notifiedCount ?: 0, base),
             hasRevision = false,
+            pendingRevisionFingerprint = null,
+            pendingRevisionHits = 0,
         )
     }
 
@@ -355,6 +653,8 @@ object ShelfUpdateLogic {
             latestCount = base,
             notifiedCount = maxOf(existing.notifiedCount, base),
             hasRevision = false,
+            pendingRevisionFingerprint = null,
+            pendingRevisionHits = 0,
         )
     }
 }
@@ -372,6 +672,8 @@ data class ShelfUpdateCheckResult(
     val newlyNotified: List<ShelfUpdateHit>,
     val totalUnreadBooks: Int,
     val skipped: Boolean = false,
+    val failedCount: Int = 0,
+    val timedOutCount: Int = 0,
 )
 
 /**
@@ -472,6 +774,33 @@ object ShelfUpdateManager {
     }
 
     /**
+     * 手动追更检查入口：在应用级 bgScope 中执行，Activity 退出或切换页面时不会中断正在进行的检查，
+     * 检查结果仍会落盘并按需发送通知。
+     */
+    fun launchManualCheck(
+        ctx: Context,
+        store: Store,
+        onFinished: ((ShelfUpdateCheckResult) -> Unit)? = null,
+    ): Job {
+        val appCtx = ctx.applicationContext
+        return bgScope.launch {
+            val res = checkAll(appCtx, store, manual = true)
+            onFinished?.invoke(res)
+        }
+    }
+
+    private sealed class CheckTarget {
+        data class NovelTarget(val item: ShelfItem) : CheckTarget()
+        data class ComicTarget(val comic: Comic, val record: ComicRecord?) : CheckTarget()
+    }
+
+    private data class SingleCheckResult(
+        val record: ShelfUpdateRecord,
+        val notifyHit: ShelfUpdateHit?,
+        val remoteNovelTotal: Int = 0,
+    )
+
+    /**
      * 检查书架上全部在线小说与漫画是否有新章节更新。
      * @param manual true 为用户主动下拉/点击检查（跳过冷却限制）；false 为自动/后台定时检查
      */
@@ -480,7 +809,8 @@ object ShelfUpdateManager {
         store: Store,
         manual: Boolean = false,
     ): ShelfUpdateCheckResult = checkMutex.withLock {
-        if (!Offline.isOnline(ctx)) {
+        val appCtx = ctx.applicationContext
+        if (!Offline.isOnline(appCtx)) {
             return@withLock ShelfUpdateCheckResult(0, emptyList(), store.unreadShelfUpdateCount(), skipped = true)
         }
         if (!manual) {
@@ -506,79 +836,68 @@ object ShelfUpdateManager {
             // 仅在单本目录拉取作用域内绕过内存缓存，不再全局清空 Net.clearPageCache()，避免干扰正在阅读的章节缓存
             val comicRecMap = store.comicRecords().associateBy { it.comic.url }
             val existingMap = store.shelfUpdateRecords()
-            val semaphore = Semaphore(3)
             val now = System.currentTimeMillis()
-
-            val novelResults = coroutineScope {
-                novels.map { item ->
-                    async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            checkSingleNovel(store, item, existingMap, now)
-                        }
-                    }
-                }.awaitAll()
-            }
-
-            val comicResults = coroutineScope {
-                comics.map { comic ->
-                    async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            checkSingleComic(comic, comicRecMap[comic.url], existingMap, now)
-                        }
-                    }
-                }.awaitAll()
+            val targets = ArrayList<CheckTarget>(novels.size + comics.size).apply {
+                novels.forEach { add(CheckTarget.NovelTarget(it)) }
+                comics.forEach { add(CheckTarget.ComicTarget(it, comicRecMap[it.url])) }
             }
 
             val updatedRecords = LinkedHashMap(existingMap)
             val newlyNotified = ArrayList<ShelfUpdateHit>()
-            var checkedCount = 0
-            val novelTotalUpdates = HashMap<Pair<String, String>, Int>()
 
-            for ((rec, notifyHit, remoteTotal) in novelResults) {
-                if (rec != null) {
-                    checkedCount++
-                    updatedRecords[rec.key] = rec
-                    if (remoteTotal > 0) {
-                        novelTotalUpdates[rec.url to rec.sourceId] = remoteTotal
+            val batch = ShelfUpdateLogic.runBatchChecks(
+                items = targets,
+                maxConcurrency = 3,
+                perItemTimeoutMs = PER_BOOK_TIMEOUT_MS,
+                onFlushPartial = { completed, cancelled ->
+                    if (completed.isNotEmpty()) {
+                        val novelTotalUpdates = HashMap<Pair<String, String>, Int>()
+                        for (itemRes in completed) {
+                            updatedRecords[itemRes.record.key] = itemRes.record
+                            if (itemRes.remoteNovelTotal > 0) {
+                                novelTotalUpdates[itemRes.record.url to itemRes.record.sourceId] = itemRes.remoteNovelTotal
+                            }
+                            if (itemRes.notifyHit != null) {
+                                newlyNotified.add(itemRes.notifyHit)
+                            }
+                        }
+                        if (novelTotalUpdates.isNotEmpty()) {
+                            val curShelf = store.shelf()
+                            var shelfDirty = false
+                            val patched = curShelf.map { s ->
+                                val rt = novelTotalUpdates[s.book.url to s.book.sourceId]
+                                if (rt != null && rt > s.totalChapters) {
+                                    shelfDirty = true
+                                    s.copy(totalChapters = rt)
+                                } else s
+                            }
+                            if (shelfDirty) store.saveShelf(patched)
+                        }
+                        store.saveShelfUpdateRecords(updatedRecords)
                     }
+                    // 仅在正常完成且至少有一本成功时推进冷却时间戳；全部 429/403 失败或被系统中止时不锁死冷却
+                    if (!cancelled && completed.isNotEmpty()) {
+                        store.setLastShelfUpdateCheckAt(System.currentTimeMillis())
+                    }
+                    if (newlyNotified.isNotEmpty() && store.isShelfUpdateNotifyEnabled()) {
+                        sendUpdateNotification(appCtx, newlyNotified)
+                    }
+                },
+            ) { target ->
+                when (target) {
+                    is CheckTarget.NovelTarget -> checkSingleNovel(store, target.item, existingMap, now)
+                    is CheckTarget.ComicTarget -> checkSingleComic(target.comic, target.record, existingMap, now)
                 }
-                if (notifyHit != null) newlyNotified.add(notifyHit)
-            }
-            for ((rec, notifyHit) in comicResults) {
-                if (rec != null) {
-                    checkedCount++
-                    updatedRecords[rec.key] = rec
-                }
-                if (notifyHit != null) newlyNotified.add(notifyHit)
-            }
-
-            // 同步更新小说书架条目上的总章节数，避免百分比倒挂
-            if (novelTotalUpdates.isNotEmpty()) {
-                val curShelf = store.shelf()
-                var shelfDirty = false
-                val patched = curShelf.map { s ->
-                    val rt = novelTotalUpdates[s.book.url to s.book.sourceId]
-                    if (rt != null && rt > s.totalChapters) {
-                        shelfDirty = true
-                        s.copy(totalChapters = rt)
-                    } else s
-                }
-                if (shelfDirty) store.saveShelf(patched)
-            }
-
-            store.saveShelfUpdateRecords(updatedRecords)
-            store.setLastShelfUpdateCheckAt(System.currentTimeMillis())
-
-            if (newlyNotified.isNotEmpty() && store.isShelfUpdateNotifyEnabled()) {
-                sendUpdateNotification(ctx, newlyNotified)
             }
 
             val totalUnreadBooks = updatedRecords.values.count { it.hasAnyUpdate }
             ShelfUpdateCheckResult(
-                checkedCount = checkedCount,
+                checkedCount = batch.succeededCount,
                 newlyNotified = newlyNotified,
                 totalUnreadBooks = totalUnreadBooks,
                 skipped = false,
+                failedCount = batch.failedCount,
+                timedOutCount = batch.timedOutCount,
             )
         } finally {
             isChecking = false
@@ -590,23 +909,25 @@ object ShelfUpdateManager {
         item: ShelfItem,
         existingMap: Map<String, ShelfUpdateRecord>,
         now: Long,
-    ): Triple<ShelfUpdateRecord?, ShelfUpdateHit?, Int> {
+    ): SingleCheckResult? {
         val book = item.book
-        val src = Sources.byId(book.sourceId) ?: return Triple(null, null, 0)
+        val src = Sources.byId(book.sourceId) ?: return null
         val cachedToc = runCatching { store.loadToc(book.url) }.getOrDefault(emptyList())
         val knownLocalCount = maxOf(item.totalChapters, cachedToc.size)
         val readCount = if (item.lastReadAt > 0L || item.chapterIndex > 0 || item.progress > 0f) {
             item.chapterIndex + 1
         } else 0
 
-        val tocRes = withTimeoutOrNull(PER_BOOK_TIMEOUT_MS) {
-            runCatching {
-                Net.evictPageCacheForUrl(book.url)
-                Net.withForceRefresh { BookRepo.getToc(src, book) }
-            }.getOrNull()
+        val tocRes = try {
+            Net.evictPageCacheForUrl(book.url)
+            Net.withForceRefresh { BookRepo.getToc(src, book) }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return null
         }
-        val chapters = tocRes?.getOrNull()?.chapters.orEmpty()
-        if (chapters.isEmpty()) return Triple(null, null, 0)
+        val chapters = tocRes.getOrNull()?.chapters.orEmpty()
+        if (chapters.isEmpty()) return null
 
         // 把最新目录顺手写入缓存，用户点进去立即可读新章节
         if (chapters.size >= cachedToc.size) {
@@ -635,8 +956,9 @@ object ShelfUpdateManager {
             allowNotify = true,
             latestFingerprint = fingerprint,
         )
-        val hit = if (shouldNotify && updated != null) ShelfUpdateHit(updated, book = book) else null
-        return Triple(updated, hit, chapters.size)
+        if (updated == null) return null
+        val hit = if (shouldNotify) ShelfUpdateHit(updated, book = book) else null
+        return SingleCheckResult(record = updated, notifyHit = hit, remoteNovelTotal = chapters.size)
     }
 
     private suspend fun checkSingleComic(
@@ -644,18 +966,20 @@ object ShelfUpdateManager {
         record: ComicRecord?,
         existingMap: Map<String, ShelfUpdateRecord>,
         now: Long,
-    ): Pair<ShelfUpdateRecord?, ShelfUpdateHit?> {
+    ): SingleCheckResult? {
         val localChs = runCatching { ComicDownloader.localChapters(comic) }.getOrDefault(emptyList())
         val knownLocalCount = localChs.size
         val readCount = if (record != null) record.chapterIndex + 1 else 0
 
-        val chapters = withTimeoutOrNull(PER_BOOK_TIMEOUT_MS) {
-            runCatching {
-                Net.evictPageCacheForUrl(comic.url)
-                Net.withForceRefresh { ComicRepo.chapters(comic) }
-            }.getOrDefault(emptyList())
-        }.orEmpty()
-        if (chapters.isEmpty()) return null to null
+        val chapters = try {
+            Net.evictPageCacheForUrl(comic.url)
+            Net.withForceRefresh { ComicRepo.chapters(comic) }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return null
+        }
+        if (chapters.isEmpty()) return null
 
         if (chapters.size >= localChs.size) {
             runCatching { ComicDownloader.saveChapters(comic, chapters) }
@@ -683,8 +1007,9 @@ object ShelfUpdateManager {
             allowNotify = true,
             latestFingerprint = fingerprint,
         )
-        val hit = if (shouldNotify && updated != null) ShelfUpdateHit(updated, comic = comic) else null
-        return updated to hit
+        if (updated == null) return null
+        val hit = if (shouldNotify) ShelfUpdateHit(updated, comic = comic) else null
+        return SingleCheckResult(record = updated, notifyHit = hit, remoteNovelTotal = 0)
     }
 
     /** 发送书架追更系统消息通知 */
@@ -818,6 +1143,7 @@ class ShelfUpdateJobService : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         runningJob?.cancel()
         runningJob = serviceScope.launch {
+            var cancelledBySystem = false
             try {
                 val appCtx = applicationContext
                 val store = Store(appCtx)
@@ -827,17 +1153,22 @@ class ShelfUpdateJobService : JobService() {
                 BookRepo.init(store)
                 ComicDownloader.init(appCtx, store)
                 ShelfUpdateManager.checkAll(appCtx, store, manual = false)
+            } catch (_: CancellationException) {
+                cancelledBySystem = true
             } catch (e: Exception) {
                 DevLog.d("ShelfUpdate", "后台巡检异常: ${e.message}")
             } finally {
-                jobFinished(params, false)
+                if (!cancelledBySystem) {
+                    jobFinished(params, false)
+                }
             }
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {
+        val wasRunning = runningJob?.isActive == true
         runningJob?.cancel()
-        return false
+        return wasRunning
     }
 }

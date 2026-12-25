@@ -120,17 +120,20 @@ fun ShelfScreen(
             Toast.makeText(context, "当前处于离线模式，联网后可检查更新", Toast.LENGTH_SHORT).show()
             return
         }
-        scope.launch {
-            val res = withContext(Dispatchers.IO) {
-                ShelfUpdateManager.checkAll(context, store, manual = true)
-            }
+        val appCtx = context.applicationContext
+        ShelfUpdateManager.launchManualCheck(appCtx, store) { res ->
+            val errCount = res.failedCount + res.timedOutCount
             val msg = when {
                 res.newlyNotified.isNotEmpty() -> "发现 ${res.newlyNotified.size} 本作品更新了新章节"
                 res.totalUnreadBooks > 0 -> "当前有 ${res.totalUnreadBooks} 本作品有未看更新"
+                res.checkedCount == 0 && errCount > 0 -> "检查失败（$errCount 本书源异常或超时），已保留原更新状态"
                 res.checkedCount == 0 -> "书架暂无可检查更新的在线作品"
+                errCount > 0 -> "已检查 ${res.checkedCount} 本，另有 $errCount 本书源异常或超时"
                 else -> "书架作品均为最新"
             }
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
