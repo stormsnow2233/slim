@@ -1197,6 +1197,16 @@ class Store(val context: Context) {
         sp.edit().putBoolean("exp_notice_enabled", enabled).apply()
     }
 
+    // ── 匿名书源健康度上报（仅在官方构建注入上报地址时生效） ──
+    var isHealthReportEnabled by mutableStateOf(sp.getBoolean("health_report_enabled", true))
+        private set
+
+    fun saveHealthReportEnabled(enabled: Boolean) {
+        isHealthReportEnabled = enabled
+        sp.edit().putBoolean("health_report_enabled", enabled).apply()
+        SourceHealthReporter.setEnabled(enabled)
+    }
+
     fun noticeUrl(): String {
         val value = sp.getString("notice_api_url", null)?.trim().orEmpty()
         return if (value.isBlank() || value.contains("workers.dev")) "https://shijuan-notice.pages.dev/api/notices" else value

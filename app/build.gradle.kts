@@ -22,6 +22,22 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+        val localProps = Properties().apply {
+            val lpFile = rootProject.file("local.properties")
+            if (lpFile.exists()) {
+                lpFile.inputStream().use { stream -> this.load(stream) }
+            }
+        }
+        val healthReportUrl = (System.getenv("HEALTH_REPORT_URL")
+            ?: project.findProperty("HEALTH_REPORT_URL")?.toString()
+            ?: localProps.getProperty("HEALTH_REPORT_URL")
+            ?: "").trim().replace("\"", "\\\"")
+        val healthReportToken = (System.getenv("HEALTH_REPORT_TOKEN")
+            ?: project.findProperty("HEALTH_REPORT_TOKEN")?.toString()
+            ?: localProps.getProperty("HEALTH_REPORT_TOKEN")
+            ?: "").trim().replace("\"", "\\\"")
+        buildConfigField("String", "HEALTH_REPORT_URL", "\"$healthReportUrl\"")
+        buildConfigField("String", "HEALTH_REPORT_TOKEN", "\"$healthReportToken\"")
     }
 
     signingConfigs {

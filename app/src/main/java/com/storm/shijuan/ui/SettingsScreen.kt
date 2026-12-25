@@ -1001,6 +1001,14 @@ fun ExperimentalSettingsScreen(
             MiuixSectionHeader("开发者诊断")
             MiuixCardGroup {
                 MiuixSwitchPreference(
+                    title = "匿名书源健康度上报",
+                    subtitle = "仅上报书源耗时与状态，不含书架",
+                    icon = Icons.Rounded.Info,
+                    checked = store.isHealthReportEnabled,
+                    onCheckedChange = { store.saveHealthReportEnabled(it) },
+                )
+                MiuixDivider(hasIcon = true)
+                MiuixSwitchPreference(
                     title = "开发者模式（完整日志）",
                     subtitle = "搜索页下方展示耗时与运行日志",
                     icon = Icons.Rounded.Build,

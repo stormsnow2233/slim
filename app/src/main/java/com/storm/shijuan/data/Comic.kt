@@ -1166,6 +1166,13 @@ object ComicRepo {
                     comicSearchCache["${src.id}:$normKey"] = hit to (System.currentTimeMillis() + COMIC_CACHE_TTL_MS)
                 }
                 results.add(hit)
+                SourceHealthReporter.record(
+                    sourceId = hit.sourceId,
+                    stage = "search",
+                    ok = hit.ok,
+                    latencyMs = hit.ms,
+                    errorMsg = hit.error,
+                )
                 DevLog.d("ComicSearch", "[${hit.sourceId}/${hit.sourceName}] ok=${hit.ok} count=${hit.list.size} ms=${hit.ms} err=${hit.error}")
                 onHit?.invoke(hit)
                 hit
@@ -1267,15 +1274,24 @@ object ComicRepo {
     }
 
     fun chapters(comic: Comic): List<ComicChapter> {
+        val t0 = System.currentTimeMillis()
         val raw = try {
             source(comic.sourceId).chapters(comic)
         } catch (t: Throwable) {
             val friendly = Net.friendlyError(t)
             val msg = if (friendly.isNotBlank() && friendly != t.message) friendly else (t.message.orEmpty().ifBlank { "获取漫画章节失败，请尝试切换漫画源" })
+            SourceHealthReporter.record(comic.sourceId, "toc", false, System.currentTimeMillis() - t0, errorMsg = msg)
             DevLog.e("ComicToc", "[${comic.sourceId}/${comic.name}] 获取章节失败: $msg", t)
             throw IllegalStateException(msg, t)
         }
         val normalized = normalizeChapters(raw)
+        SourceHealthReporter.record(
+            comic.sourceId,
+            "toc",
+            normalized.isNotEmpty(),
+            System.currentTimeMillis() - t0,
+            errorMsg = if (normalized.isEmpty()) "漫画目录为空" else "",
+        )
         DevLog.d("ComicToc", "[${comic.sourceId}/${comic.name}] 获取章节成功: ${normalized.size}话")
         return normalized.mapIndexed { i, ch -> ch.copy(index = i) }
     }
@@ -1330,12 +1346,14 @@ object ComicRepo {
     fun pages(comic: Comic, chapter: ComicChapter): ComicPages {
         val key = comic.sourceId + "|" + comic.url + "|" + chapter.url
         synchronized(pagesCache) { pagesCache[key] }?.let { return it }
+        val t0 = System.currentTimeMillis()
         var lastErr: Throwable? = null
         for (attempt in 1..2) {
             try {
                 val got = source(comic.sourceId).pages(comic, chapter)
                 if (got.images.isNotEmpty()) {
                     synchronized(pagesCache) { pagesCache[key] = got }
+                    SourceHealthReporter.record(comic.sourceId, "content", true, System.currentTimeMillis() - t0)
                     return got
                 }
             } catch (t: Throwable) {
@@ -1349,6 +1367,7 @@ object ComicRepo {
             val f = Net.friendlyError(it)
             if (f.isNotBlank() && f != it.message) f else it.message
         }?.ifBlank { null } ?: "漫画章节加载失败，请检查网络或切换漫画源"
+        SourceHealthReporter.record(comic.sourceId, "content", false, System.currentTimeMillis() - t0, errorMsg = msg)
         throw IllegalStateException(msg, lastErr)
     }
 

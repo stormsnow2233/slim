@@ -105,6 +105,7 @@ object BookRepo {
             activeBaseTimes[sid] = p.second
         }
         loadPersistedMetrics(store)
+        SourceHealthReporter.setEnabled(store.isHealthReportEnabled)
     }
 
     private fun enc(s: String, charset: String = "UTF-8"): String =
@@ -226,6 +227,7 @@ object BookRepo {
         }
         failedUntil.remove(sourceId)
         persistMetrics()
+        SourceHealthReporter.record(sourceId, "search", true, res.ms, res.httpCode)
     }
 
     fun recordFailure(sourceId: String, status: SourceStatus, httpCode: Int, msg: String) {
@@ -249,6 +251,7 @@ object BookRepo {
             markFailed(sourceId, backoff)
         }
         persistMetrics()
+        SourceHealthReporter.record(sourceId, "search", false, 0L, httpCode, msg)
     }
 
     fun recordTocResult(sourceId: String, ok: Boolean, httpCode: Int = 200, error: String = "") {
@@ -278,6 +281,7 @@ object BookRepo {
             }
         }
         persistMetrics()
+        SourceHealthReporter.record(sourceId, "toc", ok, 0L, httpCode, error)
     }
 
     fun recordContentResult(sourceId: String, ok: Boolean, httpCode: Int = 200, error: String = "") {
@@ -307,6 +311,7 @@ object BookRepo {
             }
         }
         persistMetrics()
+        SourceHealthReporter.record(sourceId, "content", ok, 0L, httpCode, error)
     }
 
     // ── ActiveBases 镜像持久化与 24h TTL ──
