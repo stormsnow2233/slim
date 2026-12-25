@@ -22,6 +22,11 @@ output/
 *.keystore
 keystore/
 
-# 本地发版脚本与草稿
+# 本地发版脚本、草稿与本地 Agent 护栏配置
 publish.py
 RELEASE_NOTES_*.md
+.agents/
+cloudflare/
+notice-worker/
+wrangler.toml
+
