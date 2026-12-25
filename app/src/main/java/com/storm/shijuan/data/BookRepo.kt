@@ -412,8 +412,9 @@ object BookRepo {
             return res
         }
 
-        if (src.apiKind == "sfacg") {
-            val res = searchSfacg(src, key, effectiveDeadline, tag)
+        if (isSfacg(src)) {
+            val res = SfacgApi.search(src, key, effectiveDeadline, tag)
+            if (res.ok) recordSuccess(src.id, res) else recordFailure(src.id, res.status, res.httpCode, res.error)
             SearchCache.put(src.id, key, res)
             return res
         }
@@ -617,91 +618,7 @@ object BookRepo {
         return res
     }
 
-    /**
-     * SF 轻小说的搜索是前端 ajax 发出去的，HTML 里根本没有结果；
-     * 直接打它的搜索接口拿 JSON。书页统一用手机站 /b/{id}/，目录和正文也都走手机站。
-     */
-    private fun searchSfacg(
-        src: Source,
-        key: String,
-        deadlineMs: Long = 0L,
-        tag: Any? = null,
-    ): SourceResult {
-        val t0 = System.currentTimeMillis()
-        val budgetMs = 20_000L
-        val effectiveDeadline = if (deadlineMs > 0L) deadlineMs else (t0 + budgetMs)
-        var lastErr = "连接不上"
-        var lastCode = 0
-        val known = getActiveBase(src)
-        val customProxyBase = when (src.id) {
-            "esjzone" -> storeRef?.esjProxyUrl()?.takeIf { it.isNotBlank() }
-            else -> null
-        }
-        val ordered = if (customProxyBase != null) {
-            listOf(customProxyBase) + src.bases.filter { it != customProxyBase }
-        } else if (known != null && src.bases.contains(known)) {
-            listOf(known) + src.bases.filter { it != known }
-        } else src.bases
-        for (base in ordered) {
-            val now = System.currentTimeMillis()
-            if (now >= effectiveDeadline - 800L) {
-                lastErr = "搜索超时（已达到单源时间预算）"
-                break
-            }
-            val iterBudget = effectiveDeadline - now
-            val url = base + "/API/HTML5.ashx?op=search&keyword=" + enc(key)
-            val resp = Net.get(url, "utf-8", base + "/search.html", fast = true, tag = tag, timeoutMs = iterBudget, profile = src.requestProfile)
-            if (!resp.ok) {
-                lastErr = resp.error
-                lastCode = resp.code
-                if (resp.code == 403 || resp.error.contains("Cloudflare") || resp.error.contains("安全质询")) {
-                    val st = SourceStatus.ACCESS_RESTRICTED
-                    val res = SourceResult(src.id, src.name, false, emptyList(), resp.error, System.currentTimeMillis() - t0, st, resp.code)
-                    recordFailure(src.id, st, resp.code, resp.error)
-                    return res
-                }
-                continue
-            }
-            val books = runCatching {
-                val json = JSONObject(resp.body.trimStart('\uFEFF'))
-                val arr = json.optJSONArray("Novels") ?: return@runCatching emptyList<Book>()
-                (0 until arr.length()).mapNotNull { i ->
-                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val id = o.optString("NovelID").trim()
-                    val name = o.optString("NovelName").trim()
-                    if (id.isEmpty() || name.isEmpty()) return@mapNotNull null
-                    Book(
-                        name = name,
-                        author = o.optString("AuthorName").trim(),
-                        cover = sfCover(o.optString("NovelCover").trim()),
-                        url = base + "/b/" + id + "/",
-                        sourceId = src.id,
-                        sourceName = src.name,
-                        latest = o.optString("LastUpdateTime").trim(),
-                        intro = o.optString("Expand").trim(),
-                    )
-                }
-            }.getOrDefault(emptyList())
-            if (books.isNotEmpty()) {
-                recordActiveBase(src.id, base)
-                val res = SourceResult(src.id, src.name, true, books, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
-                recordSuccess(src.id, res)
-                return res
-            }
-            lastErr = "没搜到这本书"
-        }
-        val st = classifyStatus(false, lastCode, lastErr, 0)
-        val res = SourceResult(src.id, src.name, false, emptyList(), lastErr, System.currentTimeMillis() - t0, st, lastCode)
-        recordFailure(src.id, st, lastCode, lastErr)
-        return res
-    }
-
-    private fun sfCover(path: String): String = when {
-        path.isEmpty() || path == "null" -> ""
-        path.startsWith("http") -> path
-        path.startsWith("//") -> "https:" + path
-        else -> "https://rs.sfacg.com/web/novel/images/NovelCover/Big/" + path
-    }
+    private fun isSfacg(src: Source): Boolean = src.id == SfacgApi.ID || src.apiKind == SfacgApi.ID
 
     private val TOC_BOOK_ID_REGEX = Regex("/(?:b|Novel|book|info)/(\\d+)")
     private val DIGITS_3PLUS_REGEX = Regex("(\\d{3,})")
@@ -905,6 +822,7 @@ object BookRepo {
     fun getDetail(src: Source, book: Book): Book {
         if (src.id == QqReading.ID) return QqReading.detail(book)
         if (src.id == Fanqie.ID) return Fanqie.detail(book)
+        if (isSfacg(src)) return SfacgApi.detail(book) ?: book
         val base = ActiveBases[src.id] ?: src.base
         val resp = Net.get(book.url, src.charset, base + "/", useCache = true)
         if (!resp.ok) return book
@@ -1071,6 +989,9 @@ object BookRepo {
         }
         if (src.id == Fanqie.ID) {
             return Fanqie.toc(book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
+        }
+        if (isSfacg(src)) {
+            return SfacgApi.toc(src, book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
         }
         if (src.id == "local") return Result.success(Toc(chapters = emptyList()))
         if (src.id == "wenku8") {
@@ -1362,6 +1283,23 @@ object BookRepo {
             val result = Fanqie.fetchChapter(chapter, tag = tag)
             result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
             recordContentResult(src.id, result.isSuccess, error = result.exceptionOrNull()?.message.orEmpty())
+            return result
+        }
+
+        if (isSfacg(src)) {
+            val result = SfacgApi.chapter(
+                chapterUrl = chapter.url,
+                chapterTitle = chapter.name,
+                tag = tag,
+                timeoutMs = remainingTimeoutMs(),
+            )
+            result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
+            val err = result.exceptionOrNull()
+            if (result.isSuccess) {
+                recordContentResult(src.id, true, 200)
+            } else if (err !is SfacgApi.VipChapterRequired) {
+                recordContentResult(src.id, false, error = err?.message.orEmpty())
+            }
             return result
         }
 

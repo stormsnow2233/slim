@@ -386,7 +386,7 @@ object NovelDownloader {
                             } else {
                                 val err = result?.exceptionOrNull()
                                 lastFailure = err?.message ?: lastFailure
-                                if (err is QqReading.SubscriptionRequired || err is QqReading.FontEncrypted) {
+                                if (err is QqReading.SubscriptionRequired || err is QqReading.FontEncrypted || err is SfacgApi.VipChapterRequired) {
                                     nonRetryable = true
                                 } else if (attempt < 2) {
                                     delay(500L * (attempt + 1))

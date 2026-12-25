@@ -446,7 +446,7 @@ fun ReaderScreen(
                             val newBook = alt.copy(altSources = currentBook.altSources)
                             store.rememberBook(newBook)
                             val switchReason = when (chapErr) {
-                                is QqReading.SubscriptionRequired -> "本章需订阅"
+                                is QqReading.SubscriptionRequired, is SfacgApi.VipChapterRequired -> "本章需订阅"
                                 is QqReading.FontEncrypted -> "本章启用字体加密"
                                 else -> "正文加载超时"
                             }
