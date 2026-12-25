@@ -115,16 +115,6 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                 "SF轻小说" to {
                     Net.get("https://m.sfacg.com/", useCache = false, fast = true, timeoutMs = 8000L)
                 },
-                "Z-Library" to {
-                    val base = store.zlibProxyUrl().ifBlank { "https://zlib-proxy.us.ci" }.trimEnd('/')
-                    Net.post(
-                        "$base/eapi/book/search",
-                        mapOf("message" to "ping", "limit" to "1"),
-                        headers = mapOf("X-Requested-With" to "XMLHttpRequest"),
-                        fast = true,
-                        timeoutMs = 8000L,
-                    )
-                },
                 "ESJ Zone" to {
                     val base = store.esjProxyUrl().ifBlank { "https://esj-proxy.us.ci" }.trimEnd('/')
                     Net.get("$base/", useCache = false, fast = true, timeoutMs = 8000L)

@@ -74,7 +74,7 @@ class BugfixVerificationTest {
     fun `isCloudflareProxyHost matches proxy domains only`() {
         assertTrue(Net.isCloudflareProxyHost("wenku8-proxy.us.ci"))
         assertTrue(Net.isCloudflareProxyHost("esj-proxy.us.ci"))
-        assertTrue(Net.isCloudflareProxyHost("zlib-proxy.us.ci"))
+        assertTrue(Net.isCloudflareProxyHost("custom-proxy.us.ci"))
         assertTrue(Net.isCloudflareProxyHost("demo.pages.dev"))
         assertTrue(Net.isCloudflareProxyHost("jm-proxy.storm-snow.workers.dev"))
         assertFalse(Net.isCloudflareProxyHost("www.wenku8.net"))

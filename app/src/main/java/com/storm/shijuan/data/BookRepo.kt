@@ -407,19 +407,6 @@ object BookRepo {
             return res
         }
 
-        if (src.apiKind == "zlib") {
-            val r = Zlib.search(key, storeRef)
-            val ok = r.first.isNotEmpty()
-            val st = if (ok) SourceStatus.NORMAL else classifyStatus(false, 0, r.second, 0)
-            val res = SourceResult(
-                src.id, src.name, ok,
-                r.first, r.second, System.currentTimeMillis() - t0,
-                st, if (ok) 200 else 0,
-            )
-            if (ok) recordSuccess(src.id, res) else recordFailure(src.id, st, 0, r.second)
-            SearchCache.put(src.id, key, res)
-            return res
-        }
         if (src.apiKind == "sfacg") {
             val res = searchSfacg(src, key, effectiveDeadline, tag)
             SearchCache.put(src.id, key, res)
@@ -1879,100 +1866,5 @@ object BookRepo {
             }
             activeSearchFutures.remove(searchTag)
         }
-    }
-}
-
-/** Z-Library 官方 App 接口与 Pages 边缘反代支持 */
-object Zlib {
-
-    private const val UA =
-        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) " +
-            "Chrome/122.0.0.0 Mobile Safari/537.36"
-
-    const val DEFAULT_PROXY = "https://zlib-proxy.us.ci"
-    private val backupBases = listOf(DEFAULT_PROXY, "https://singlelogin.rs", "https://z-library.sk")
-
-    fun getBases(st: Store? = null): List<String> {
-        val custom = st?.zlibProxyUrl().orEmpty().trim().removeSuffix("/")
-        return if (custom.isNotBlank()) listOf(custom) + backupBases.filter { it != custom } else backupBases
-    }
-
-    /** 返回 (书籍列表, 错误) */
-    fun search(key: String, store: Store? = null): Pair<List<Book>, String> {
-        var lastErr = "连不上"
-        for (base in getBases(store)) {
-            val resp = Net.post(
-                "$base/eapi/book/search",
-                mapOf("message" to key, "page" to "1", "limit" to "20"),
-                charset = "utf-8",
-                referer = "$base/",
-                headers = mapOf("X-Requested-With" to "XMLHttpRequest"),
-            )
-            if (!resp.ok) { lastErr = resp.error; continue }
-            val parsed = runCatching { parse(resp.body, base) }.getOrNull()
-            if (parsed != null && parsed.first.isNotEmpty()) return parsed
-            lastErr = parsed?.second ?: "接口返回异常"
-        }
-        return emptyList<Book>() to lastErr
-    }
-
-    internal fun resolveLink(base: String, link: String): String = runCatching {
-        val resolved = java.net.URI(base.trimEnd('/') + "/").resolve(link)
-        require(resolved.scheme == "https" || resolved.scheme == "http")
-        resolved.toString()
-    }.getOrDefault("")
-
-    private fun parse(json: String, base: String): Pair<List<Book>, String> {
-        val root = JSONObject(json)
-        val arr = root.optJSONArray("books") ?: return emptyList<Book>() to "没有结果"
-        val out = ArrayList<Book>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val title = o.optString("title")
-            if (title.isBlank()) continue
-            val id = o.optString("id")
-            val hash = o.optString("hash")
-            val cover = o.optString("cover")
-            val year = o.optString("year")
-            val lang = o.optString("language")
-            val publisher = o.optString("publisher")
-            val ext = o.optString("extension").lowercase()
-            val dlPath = o.optString("dl")
-            val href = o.optString("href")
-            val desc = buildString {
-                if (publisher.isNotBlank()) append("出版社：$publisher\n")
-                if (year.isNotBlank() && year != "0") append("年份：$year\n")
-                if (lang.isNotBlank()) append("语言：$lang\n")
-                append("格式：").append(ext.uppercase().ifBlank { "EPUB / PDF" })
-                if (o.optString("filesizeString").isNotBlank()) {
-                    append(" · ").append(o.optString("filesizeString"))
-                }
-            }
-
-            val targetUrl = when {
-                href.isNotBlank() -> resolveLink(base, href)
-                id.isNotBlank() && hash.isNotBlank() -> "$base/book/$id/$hash"
-                else -> "$base/s/${URLEncoder.encode(title, "UTF-8")}"
-            }
-            val downloadUrl = if (dlPath.isNotBlank()) resolveLink(base, dlPath) else targetUrl
-
-            out.add(
-                Book(
-                    name = title,
-                    author = o.optString("author"),
-                    cover = cover,
-                    intro = desc,
-                    url = targetUrl,
-                    sourceId = "zlib",
-                    sourceName = "Z-Library",
-                    year = year,
-                    language = lang,
-                    kind = ext.uppercase().ifBlank { "EPUB" },
-                    external = true,
-                    downloadUrl = downloadUrl,
-                )
-            )
-        }
-        return out to ""
     }
 }

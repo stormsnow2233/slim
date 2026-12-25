@@ -170,7 +170,7 @@ fun SourcesScreen(
             if (!checking) {
                 checking = true
                 scope.launch {
-                    val targets = allSources.filter { it.apiKind != "zlib" }
+                    val targets = allSources
                     checkProgress = 0 to targets.size
                     checks = emptyMap()
                     val sem = kotlinx.coroutines.sync.Semaphore(6)

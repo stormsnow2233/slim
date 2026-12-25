@@ -808,11 +808,16 @@ class Store(val context: Context) {
                 set.remove("esjzone")
                 changed = true
             }
+            if (!sp.getBoolean("qqreading_default_disabled_v1", false)) {
+                set.remove(QqReading.ID)
+                changed = true
+            }
             if (changed) {
                 sp.edit()
                     .putString("enabled_sources_v6", JSONArray(set.toList()).toString())
                     .putBoolean("fanqie_default_enabled_v1", true)
                     .putBoolean("esjzone_default_disabled_v1", true)
+                    .putBoolean("qqreading_default_disabled_v1", true)
                     .apply()
             }
             set.toSet()
@@ -1021,16 +1026,6 @@ class Store(val context: Context) {
 
     fun setJmDirectEnabled(direct: Boolean) {
         sp.edit().putBoolean("jm_direct_mode", direct).apply()
-    }
-
-    // ── Z-Library 自定义反代 / Pages / Worker ──
-    fun zlibProxyUrl(): String {
-        val value = sp.getString("zlib_proxy_url", null)?.trim().orEmpty()
-        return if (value.isBlank() || value.contains("zlib-proxy-bs3.pages.dev")) "https://zlib-proxy.us.ci" else value
-    }
-
-    fun setZlibProxyUrl(url: String) {
-        sp.edit().putString("zlib_proxy_url", url.trim()).apply()
     }
 
     // ── ESJ Zone 自定义反代 / Pages / Worker ──

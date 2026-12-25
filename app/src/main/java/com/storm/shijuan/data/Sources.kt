@@ -78,7 +78,7 @@ data class Source(
     val detail: DetailRule? = null,
     val toc: TocRule? = null,
     val content: ContentRule? = null,
-    val apiKind: String = "",       // "zlib"
+    val apiKind: String = "",       // "sfacg" 等专用 API 标识
     val enabledByDefault: Boolean = false,
     val probeKeyword: String = "",  // 专属探针关键词（留空时按分类默认：轻小说为"魔王"，其他为"凡人修仙传"）
     val probeUrl: String = "",      // 专属探针 URL

@@ -46,6 +46,8 @@ class QqReadingTest {
         assertFalse(QqReading.isEmptySearchResponse(404, "<html><body>Not Found</body></html>"))
         assertTrue(Net.isDomesticDirectHost("book.qq.com"))
         assertTrue(Net.isDomesticDirectHost("wfqqreader-1252317822.image.myqcloud.com"))
+        assertFalse(QqReading.source.enabledByDefault)
+        assertFalse(Sources.defaultEnabled.contains(QqReading.ID))
     }
 
     @Test fun officialSearchDetailCatalogAndReader() {

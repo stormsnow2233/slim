@@ -9,7 +9,7 @@ internal object QqReading {
     val source = Source(
         id = ID, name = "QQ阅读", group = "出版书", base = BASE,
         note = "官网书目和目录；公开章节可在拾卷阅读，订阅章节前往 QQ 阅读。",
-        status = "verified", enabledByDefault = true, probeKeyword = "三体",
+        status = "verified", enabledByDefault = false, probeKeyword = "三体",
         search = SearchRule(
             url = "/book-search/{key}", list = ".result-item",
             fields = mapOf(

@@ -514,7 +514,7 @@ class AuditAndFixVerificationTest {
     @Test
     fun testBuiltinSourceVaultDecryption() {
         val all = Sources.ALL
-        assertEquals("应包含 10 个内置官方书源", 10, all.size)
+        assertEquals("应包含 9 个内置官方书源", 9, all.size)
         val ids = all.map { it.id }.toSet()
         assertTrue(ids.contains("biqugese"))
         assertTrue(ids.contains("deqixs"))
@@ -524,8 +524,9 @@ class AuditAndFixVerificationTest {
         assertTrue(ids.contains("sfacg"))
         assertTrue(ids.contains("esjzone"))
         assertTrue(ids.contains("lnovel"))
-        assertTrue(ids.contains("zlib"))
+        assertFalse(ids.contains("zlib"))
         assertTrue(ids.contains("qqreading")); assertTrue(ids.contains("fanqie"))
+        assertFalse("QQ阅读应默认关闭", Sources.byId("qqreading")?.enabledByDefault == true)
     }
 
     @Test

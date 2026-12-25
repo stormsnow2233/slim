@@ -97,7 +97,7 @@ fun DetailScreen(
         loadJob?.cancel()
         if (full.external) {
             loading = false
-            error = "请前往 Z-Library 观看"
+            error = "请前往外部网页观看"
             return
         }
         if (full.sourceId == "local") {
@@ -198,7 +198,7 @@ fun DetailScreen(
         if (book.external) {
             toc = emptyList()
             loading = false
-            error = "请前往 Z-Library 观看"
+            error = "请前往外部网页观看"
             return@LaunchedEffect
         }
         if (book.sourceId == "local") {
@@ -856,7 +856,7 @@ fun DetailScreen(
                         SlimLoadingIndicator(message = "正在加载目录…", size = 84.dp)
                     }
                 } else if (full.external) {
-                    EmptyState(title = "请前往 Z-Library 观看", subtitle = "点击上方按钮前往下载页")
+                    EmptyState(title = "请前往外部网页观看", subtitle = "点击上方按钮前往下载页")
                 } else if (error.isNotBlank()) {
                     val isRestricted = error.contains("403") || error.contains("Cloudflare") || full.sourceId == "wenku8"
                     EmptyState(
