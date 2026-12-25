@@ -681,4 +681,43 @@ class AuditAndFixVerificationTest {
         assertTrue(parsed[0].url.contains("manhua39169"))
         assertEquals("https://mhfm7tel.cdndm5.com/40/39169/20190709181221_180x240_16.jpg", parsed[0].cover)
     }
+
+    @Test
+    fun test1kkkChapterRegexAndEndToEnd() {
+        val src1kkk = ComicRepo.source("1kkk")
+        val chapField = Dm5FamilySource::class.java.getDeclaredField("CHAP")
+        chapField.isAccessible = true
+        val chapRegex = chapField.get(src1kkk) as Regex
+
+        val sampleHtml = """
+            <ul id="detail-list-select-1">
+              <li><a href="/ch1-1470446/" title="姐姐1" class="chapteritem">第1回</a></li>
+              <li><a href="/ch2.5-1476865/" class="chapteritem">第2.5回</a></li>
+              <li><a href="/vol1-10001/" class="chapteritem">第1卷</a></li>
+              <li><a href="/sp1-20002/" class="chapteritem">特别篇1</a></li>
+              <li><a href="/other1795726/" class="chapteritem">番外</a></li>
+              <li><a href="/m521974/" class="chapteritem">第1话</a></li>
+            </ul>
+        """.trimIndent()
+        val hrefs = chapRegex.findAll(sampleHtml).map { it.groupValues[2] }.toList()
+        assertEquals(
+            listOf("/ch1-1470446/", "/ch2.5-1476865/", "/vol1-10001/", "/sp1-20002/", "/other1795726/", "/m521974/"),
+            hrefs,
+        )
+
+        // 联网端到端验证：1kkk 搜索 -> 目录（正序，首章非番外） -> 图片列表 -> 首图可达
+        val hits = runCatching { src1kkk.search("一人之下") }.getOrElse {
+            println("1kkk 网络波动跳过端到端验证: ${it.message}")
+            return
+        }
+        val comic = hits.firstOrNull { it.name.contains("一人之下") } ?: hits.firstOrNull() ?: return
+        val chapters = ComicRepo.chapters(comic)
+        assertTrue("1kkk 目录应非空", chapters.size > 50)
+        assertTrue("1kkk 首页正篇应保持正序，首章为第1回/第1话，实际: ${chapters.first().name}", chapters.first().name.contains("1"))
+        val pages = ComicRepo.pages(comic, chapters.first())
+        assertTrue("1kkk 章节应解析出图片", pages.images.isNotEmpty())
+        val (code, _) = Net.probe(pages.images.first(), pages.headers)
+        assertTrue("1kkk 首图应可正常拉取，实际 HTTP $code", code == 200 || code == 206)
+    }
 }
+

@@ -302,12 +302,12 @@ class Dm5FamilySource(
                 index = 0,
                 sourceId = id,
             )
-        }.distinctBy { it.url }.toList().reversed()
+        }.distinctBy { it.url }.toList()
 
         if (list.isEmpty()) {
             throw IllegalStateException("该漫画在源站已下架或暂无章节，请切换其他漫画源")
         }
-        return list.mapIndexed { i, c -> c.copy(index = i) }
+        return ComicRepo.normalizeChapters(list).mapIndexed { i, c -> c.copy(index = i) }
     }
 
     override fun pages(comic: Comic, chapter: ComicChapter): ComicPages {
@@ -456,7 +456,7 @@ class Dm5FamilySource(
     private val BZ_SUB = Regex("""manga-i-list-subtitle"[^>]*>([^<]+)<""")
 
     private val CHAP = Regex(
-        """<a\s+([^>]*?href=["']?(/[mt]\d+/?)["']?[^>]*)>([\s\S]{0,1500}?)</a>""",
+        """<a\s+([^>]*?href=["']?(/(?:[mt]\d+|(?:ch|vol|sp)[\d.]+-\d+|other\d+)/?)["']?[^>]*)>([\s\S]{0,1500}?)</a>""",
         RegexOption.IGNORE_CASE,
     )
     private val TITLE_ATTR = Regex("""title="([^"]*)"""")
