@@ -89,7 +89,6 @@ cd slim
 │       │   ├── ui/                  # 书架、搜索、详情、阅读器、统计、看板娘与主题组件
 │       │   └── widget/              # 2×2 / 4×2 自适应阅读桌面小组件
 │       └── res/                     # 主题、字体、小组件布局与 SLIM酱透明 WebP 素材
-├── cloudflare/                  # 自建 Cloudflare Pages / Workers 转发脚本
 └── docs/                        # 文档与展示素材
 ```
 
