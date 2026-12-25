@@ -22,5 +22,6 @@ output/
 *.keystore
 keystore/
 
-
+# 本地发版脚本与草稿
+publish.py
 RELEASE_NOTES_*.md
