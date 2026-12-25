@@ -3,6 +3,11 @@ package com.storm.shijuan
 import com.storm.shijuan.data.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 class CloudSyncTest {
 
@@ -280,5 +285,59 @@ class CloudSyncTest {
         assertNotNull(pageHint)
         assertEquals(40, pageHint!!.chapterIndex)
         assertEquals(6, pageHint.pageIndex)
+    }
+
+    @Test
+    fun defaultD1EndpointUsesPagesDevDomain() {
+        assertEquals("https://shijuan-sync.pages.dev", CloudSyncManager.DEFAULT_D1_ENDPOINT)
+        assertEquals("https://shijuan-sync.pages.dev", CloudSyncConfig().d1Endpoint)
+    }
+
+    @Test
+    fun formatConnectionErrorMapsNetworkAndPreservesFriendlyMessages() {
+        assertEquals(
+            "连接失败（ERR_DNS）",
+            CloudSyncManager.formatConnectionError(UnknownHostException("Unable to resolve host \"shijuan-sync.us.ci\": No address associated with hostname")),
+        )
+        assertEquals(
+            "连接失败（ERR_TIMEOUT）",
+            CloudSyncManager.formatConnectionError(SocketTimeoutException("connect timed out")),
+        )
+        assertEquals(
+            "连接失败（ERR_CONNECT）",
+            CloudSyncManager.formatConnectionError(ConnectException("Failed to connect to /1.2.3.4:443")),
+        )
+        assertEquals(
+            "连接失败（ERR_SSL）",
+            CloudSyncManager.formatConnectionError(SSLException("Handshake failed")),
+        )
+        assertEquals(
+            "连接失败（ERR_NETWORK）",
+            CloudSyncManager.formatConnectionError(IOException("unexpected end of stream")),
+        )
+        assertEquals(
+            "连接失败（HTTP 502）",
+            CloudSyncManager.formatConnectionError(IOException("连接失败（HTTP 502）")),
+        )
+        assertEquals(
+            "连接失败（HTTP 502）",
+            CloudSyncManager.formatConnectionError(IllegalStateException("连接失败（HTTP 502）")),
+        )
+        assertEquals(
+            "连接失败（HTTP 503）",
+            CloudSyncManager.formatConnectionError(IllegalStateException("服务端返回 HTTP 503")),
+        )
+        assertEquals(
+            "请填写以 http:// 或 https:// 开头的服务地址",
+            CloudSyncManager.formatConnectionError(IllegalArgumentException("请填写以 http:// 或 https:// 开头的服务地址")),
+        )
+        assertEquals(
+            "同步码校验失败（HTTP 401）",
+            CloudSyncManager.formatConnectionError(IOException("同步码校验失败（HTTP 401）")),
+        )
+        assertEquals(
+            "连接失败（ERR_UNKNOWN）",
+            CloudSyncManager.formatConnectionError(RuntimeException("raw internal failure")),
+        )
     }
 }

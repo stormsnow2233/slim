@@ -15,8 +15,11 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -27,6 +30,7 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.SSLException
 
 /** 云同步通道 */
 enum class CloudSyncProvider(val id: String, val label: String) {
@@ -292,7 +296,7 @@ internal object D1SyncClient {
         httpClient().newCall(req).execute().use { resp ->
             val ms = System.currentTimeMillis() - t0
             if (!resp.isSuccessful) {
-                error("服务端返回 HTTP ${resp.code}")
+                error("连接失败（HTTP ${resp.code}）")
             }
             val norm = CloudSyncCrypto.normalizeSyncCode(syncCode)
             if (norm.length >= 12) {
@@ -315,6 +319,8 @@ internal object D1SyncClient {
             }
             "服务连通（${ms}ms）"
         }
+    }.recoverCatching { e ->
+        throw IllegalStateException(CloudSyncManager.formatConnectionError(e), e)
     }
 
     fun pull(endpoint: String, syncCode: String, ifNoneMatch: String = ""): RemotePullResult {
@@ -341,7 +347,7 @@ internal object D1SyncClient {
                     val dev = resp.header("X-Device-Name").orEmpty()
                     RemotePullResult(payload = plain, etag = etag, deviceName = dev)
                 }
-                else -> throw IOException("拉取云端数据失败（HTTP ${resp.code}）")
+                else -> throw IOException("连接失败（HTTP ${resp.code}）")
             }
         }
     }
@@ -385,7 +391,7 @@ internal object D1SyncClient {
                 }
                 else -> {
                     val msg = runCatching { JSONObject(bodyStr).optString("error") }.getOrNull().orEmpty()
-                    RemotePushResult(ok = false, error = msg.ifBlank { "上传失败（HTTP ${resp.code}）" })
+                    RemotePushResult(ok = false, error = msg.ifBlank { "连接失败（HTTP ${resp.code}）" })
                 }
             }
         }
@@ -503,6 +509,8 @@ internal object WebDavSyncClient {
         ensureDirPath(base, remoteDir, user, pass)
         val ms = System.currentTimeMillis() - t0
         "WebDAV 连接成功（${ms}ms），目录已就绪"
+    }.recoverCatching { e ->
+        throw IllegalStateException(CloudSyncManager.formatConnectionError(e), e)
     }
 
     fun pull(
@@ -666,11 +674,53 @@ internal object WebDavSyncClient {
  * - 参考静读天下专业版自动同步时机：启动拉取、退阅读/切后台防抖上传
  */
 object CloudSyncManager {
-    const val DEFAULT_D1_ENDPOINT = "https://shijuan-sync.us.ci"
+    const val DEFAULT_D1_ENDPOINT = "https://shijuan-sync.pages.dev"
 
     private const val AUTO_PUSH_COOLDOWN_MS = 90_000L
     private const val READER_EXIT_COOLDOWN_MS = 25_000L
     private const val AUTO_LAUNCH_COOLDOWN_MS = 30_000L
+
+    private val USER_ERROR_PREFIXES = listOf(
+        "请先",
+        "请填写",
+        "同步码",
+        "同步包",
+        "同步过于频繁",
+        "解密失败",
+        "云端",
+        "连接失败",
+        "WebDAV",
+        "上传",
+        "服务端",
+        "服务器",
+    )
+
+    internal fun formatConnectionError(t: Throwable): String {
+        val msg = t.message?.trim().orEmpty()
+        if (t is IllegalArgumentException || t is IllegalStateException) {
+            if (msg.startsWith("服务端返回 HTTP ")) {
+                val code = msg.removePrefix("服务端返回 HTTP ").trim()
+                if (code.isNotEmpty()) return "连接失败（HTTP $code）"
+            }
+            if (USER_ERROR_PREFIXES.any { msg.startsWith(it) }) {
+                return msg
+            }
+        }
+        return when (t) {
+            is UnknownHostException -> "连接失败（ERR_DNS）"
+            is SocketTimeoutException -> "连接失败（ERR_TIMEOUT）"
+            is ConnectException -> "连接失败（ERR_CONNECT）"
+            is SSLException -> "连接失败（ERR_SSL）"
+            is IOException -> {
+                if (msg.contains("连接失败") || msg.contains("HTTP ") || msg.contains("同步码") || msg.contains("WebDAV")) {
+                    msg
+                } else {
+                    "连接失败（ERR_NETWORK）"
+                }
+            }
+            else -> "连接失败（ERR_UNKNOWN）"
+        }
+    }
 
     private val syncMutex = Mutex()
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -728,7 +778,7 @@ object CloudSyncManager {
             }
             outcome
         } catch (e: Exception) {
-            val msg = e.message?.take(80).orEmpty().ifBlank { "同步失败" }
+            val msg = formatConnectionError(e)
             DevLog.e("CloudSync", "同步异常: $msg", e)
             store.saveCloudSyncConfig(
                 cfg.copy(

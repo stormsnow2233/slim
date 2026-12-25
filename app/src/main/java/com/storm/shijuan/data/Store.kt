@@ -1615,6 +1615,17 @@ class Store private constructor(
         val raw = sp.getString("cloud_sync_cfg_v1", null) ?: return CloudSyncConfig()
         return runCatching {
             val o = JSONObject(raw)
+            val rawD1Endpoint = o.optString("d1Endpoint").trim()
+            val normD1Endpoint = rawD1Endpoint.trimEnd('/').lowercase(java.util.Locale.US)
+            val resolvedD1Endpoint = if (
+                rawD1Endpoint.isBlank() ||
+                normD1Endpoint == "https://shijuan-sync.us.ci" ||
+                normD1Endpoint == "http://shijuan-sync.us.ci"
+            ) {
+                CloudSyncManager.DEFAULT_D1_ENDPOINT
+            } else {
+                rawD1Endpoint
+            }
             CloudSyncConfig(
                 provider = CloudSyncProvider.fromId(o.optString("provider")),
                 autoSync = o.optBoolean("autoSync", true),
@@ -1626,7 +1637,7 @@ class Store private constructor(
                 syncShelfBooks = o.optBoolean("syncShelfBooks", true),
                 syncHighlights = o.optBoolean("syncHighlights", true),
                 strategy = CloudSyncStrategy.fromId(o.optString("strategy")),
-                d1Endpoint = o.optString("d1Endpoint").ifBlank { CloudSyncManager.DEFAULT_D1_ENDPOINT },
+                d1Endpoint = resolvedD1Endpoint,
                 syncCode = SecureStore.decrypt(o.optString("syncCode")),
                 webdavUrl = o.optString("webdavUrl"),
                 webdavUser = o.optString("webdavUser"),
