@@ -494,6 +494,16 @@ object BookRepo {
                 }
 
                 if (!resp.ok) {
+                    if (src.id == QqReading.ID && QqReading.isEmptySearchResponse(resp.code, resp.body)) {
+                        recordActiveBase(src.id, base)
+                        val res = SourceResult(
+                            src.id, src.name, false, emptyList(),
+                            "这个站没有这本书", System.currentTimeMillis() - t0,
+                            SourceStatus.NORMAL, 200,
+                        )
+                        SearchCache.putNoHit(src.id, key, res)
+                        return res
+                    }
                     lastErr = resp.error
                     lastHttpCode = resp.code
                     if (src.id == "wenku8") {
@@ -1412,7 +1422,12 @@ object BookRepo {
         if (src.id == QqReading.ID) {
             val result = QqReading.chapter(chapter, resp.body)
             result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
-            recordContentResult(src.id, result.isSuccess, resp.code, result.exceptionOrNull()?.message.orEmpty())
+            val err = result.exceptionOrNull()
+            if (result.isSuccess) {
+                recordContentResult(src.id, true, resp.code)
+            } else if (err !is QqReading.SubscriptionRequired && err !is QqReading.FontEncrypted) {
+                recordContentResult(src.id, false, resp.code, err?.message.orEmpty())
+            }
             return result
         }
 

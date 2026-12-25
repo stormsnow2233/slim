@@ -929,6 +929,10 @@ fun DetailScreen(
                                                 color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f),
                                             )
+                                            if (ch.isVip) {
+                                                Spacer(Modifier.width(6.dp))
+                                                TinyTag("VIP", Color(0xFFD97706))
+                                            }
                                             if (isCached) {
                                                 Spacer(Modifier.width(6.dp))
                                                 TinyTag("已缓存", OK_GREEN)
@@ -958,6 +962,10 @@ fun DetailScreen(
                                             else MaterialTheme.colorScheme.onBackground,
                                             modifier = Modifier.weight(1f),
                                         )
+                                        if (ch.isVip) {
+                                            Spacer(Modifier.width(6.dp))
+                                            TinyTag("VIP", Color(0xFFD97706))
+                                        }
                                         if (isCached) {
                                             Spacer(Modifier.width(6.dp))
                                             TinyTag("已缓存", OK_GREEN)
@@ -1076,6 +1084,10 @@ fun DetailScreen(
                                             color = if (ch.index == startIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f),
                                         )
+                                        if (ch.isVip) {
+                                            Spacer(Modifier.width(6.dp))
+                                            TinyTag("VIP", Color(0xFFD97706))
+                                        }
                                         if (isCached) {
                                             Spacer(Modifier.width(6.dp))
                                             TinyTag("已缓存", OK_GREEN)
@@ -1106,6 +1118,10 @@ fun DetailScreen(
                                         else MaterialTheme.colorScheme.onBackground,
                                         modifier = Modifier.weight(1f),
                                     )
+                                    if (ch.isVip) {
+                                        Spacer(Modifier.width(6.dp))
+                                        TinyTag("VIP", Color(0xFFD97706))
+                                    }
                                     if (isCached) {
                                         Spacer(Modifier.width(6.dp))
                                         TinyTag("已缓存", OK_GREEN)

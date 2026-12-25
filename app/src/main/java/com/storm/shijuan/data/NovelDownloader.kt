@@ -365,9 +365,10 @@ object NovelDownloader {
                         }
 
                         var downloaded = false
+                        var nonRetryable = false
                         var lastFailure = ""
                         repeat(3) { attempt ->
-                            if (downloaded || cancelled[task.key] == true) return@repeat
+                            if (downloaded || nonRetryable || cancelled[task.key] == true) return@repeat
                             val result = try {
                                 BookRepo.getChapter(src, ch)
                             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -383,8 +384,13 @@ object NovelDownloader {
                                 cacheIllustrations(ctx, text)
                                 downloaded = true
                             } else {
-                                lastFailure = result?.exceptionOrNull()?.message ?: lastFailure
-                                if (attempt < 2) delay(500L * (attempt + 1))
+                                val err = result?.exceptionOrNull()
+                                lastFailure = err?.message ?: lastFailure
+                                if (err is QqReading.SubscriptionRequired || err is QqReading.FontEncrypted) {
+                                    nonRetryable = true
+                                } else if (attempt < 2) {
+                                    delay(500L * (attempt + 1))
+                                }
                             }
                         }
                         if (!downloaded) {

@@ -341,16 +341,13 @@ fun ReaderScreen(
                     !BookRepo.isTranscodeOrPiracyError(text) &&
                     !BookRepo.isSoftError(text)
 
+                val chapErr = chapOutcome?.exceptionOrNull()
                 if (isOk) {
                     content = loadedContent
                     store.saveContent(ch.url, text, currentBook.sourceId)
                     loading = false
-                } else if (chapOutcome?.exceptionOrNull() is QqReading.SubscriptionRequired) {
-                    error = chapOutcome.exceptionOrNull()?.message.orEmpty()
-                    loading = false
-                    return@withContext
                 } else {
-                    // 正文加载超时（30s）或内容失效，尝试自动换源
+                    // 正文加载超时（30s）、内容失效、或 QQ 阅读订阅/字体加密章，尝试自动换源
                     var switched = false
                     val candidates = currentBook.altSources.filter { it.sourceId !in triedSources && it.url.isNotBlank() }
                     for (alt in candidates) {
@@ -378,8 +375,13 @@ fun ReaderScreen(
                             store.saveToc(alt.url, altChapters)
                             val newBook = alt.copy(altSources = currentBook.altSources)
                             store.rememberBook(newBook)
+                            val switchReason = when (chapErr) {
+                                is QqReading.SubscriptionRequired -> "本章需订阅"
+                                is QqReading.FontEncrypted -> "本章启用字体加密"
+                                else -> "正文加载超时"
+                            }
                             withContext(Dispatchers.Main) {
-                                Toast.makeText(ctx, "正文加载超时，已自动换源至「${alt.sourceName}」", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, "${switchReason}，已自动换源至「${alt.sourceName}」", Toast.LENGTH_SHORT).show()
                                 currentBook = newBook
                                 currentChapters = altChapters
                                 index = targetIdx
@@ -394,19 +396,21 @@ fun ReaderScreen(
                     if (!switched) {
                         error = if (!Offline.isOnline(ctx)) "离线模式：这一章没缓存过，联网后再看"
                         else if (chapOutcome == null) "正文加载超时（30s），已自动重试备选源均未成功"
-                        else chapOutcome.exceptionOrNull()?.message ?: "加载失败"
+                        else chapErr?.message ?: "加载失败"
                         loading = false
                     }
                 }
             }
 
-            // 提前把下一章拉回来，翻到下一章基本不用等
+            // 提前把下一章拉回来，翻到下一章基本不用等（跳过已知 VIP 锁章避免无效请求）
             val next = currentChapters.getOrNull(index + 1)
             val currentSrc = Sources.byId(currentBook.sourceId)
-            if (currentSrc != null && next != null) {
+            if (currentSrc != null && next != null && !next.isVip) {
                 BookRepo.prefetchChapter(currentSrc, next, store)
-                if (!einkMode && currentChapters.getOrNull(index + 2) != null) {
-                    currentChapters.getOrNull(index + 2)?.let { BookRepo.prefetchChapter(currentSrc, it, store) }
+                if (!einkMode) {
+                    currentChapters.getOrNull(index + 2)
+                        ?.takeIf { !it.isVip }
+                        ?.let { BookRepo.prefetchChapter(currentSrc, it, store) }
                 }
             }
         }
@@ -774,6 +778,7 @@ fun ReaderScreen(
                                 }
                             },
                         ) { Text("在 QQ 阅读打开本章") }
+                        Spacer(Modifier.height(10.dp))
                     }
                     if (isRestricted) {
                         Button(
@@ -2065,7 +2070,7 @@ fun ReaderScreen(
                     userScrollEnabled = LocalFlClashSheetScrollEnabled.current,
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(chapters, key = { it.url + it.index }) { ch ->
+                    items(currentChapters, key = { it.url + it.index }) { ch ->
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -2085,15 +2090,25 @@ fun ReaderScreen(
                                     modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }
-                            Text(
-                                ch.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (ch.index == index) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onBackground,
-                                fontWeight = if (ch.index == index) FontWeight.Medium else FontWeight.Normal,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    ch.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (ch.index == index) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onBackground,
+                                    fontWeight = if (ch.index == index) FontWeight.Medium else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (ch.isVip) {
+                                    Spacer(Modifier.width(6.dp))
+                                    TinyTag("VIP", Color(0xFFD97706))
+                                }
+                            }
                         }
                     }
                 }

@@ -53,6 +53,10 @@ internal object QqReading {
         Toc(parseChapters(bid, response.body))
     }
 
+    /** QQ 阅读官网在搜索无结果时返回 HTTP 404 并渲染「暂无结果，换个词试试～」。 */
+    fun isEmptySearchResponse(code: Int, body: String): Boolean =
+        code == 404 && (body.contains("暂无结果") || body.contains("error-page"))
+
     internal fun parseChapters(bid: String, html: String): List<Chapter> {
         // 官网同时输出正序和倒序两份目录。章节链接末段是本书内的章节序号。
         val prefix = "$BASE/book-read/$bid/"
@@ -62,20 +66,34 @@ internal object QqReading {
             if (!url.startsWith(prefix)) continue
             val number = url.removePrefix(prefix).toLongOrNull() ?: continue
             val name = link.selectFirst(".name")?.text().orEmpty()
-            if (name.isNotBlank()) chapters[number] = Chapter(name, url)
+            val locked = link.selectFirst(".lock") != null || link.parent()?.selectFirst(".lock") != null
+            if (name.isNotBlank()) {
+                val prevLocked = chapters[number]?.isVip == true
+                chapters[number] = Chapter(name, url, isVip = locked || prevLocked)
+            }
         }
         check(chapters.isNotEmpty()) { "QQ 阅读未返回这本书的章节目录" }
         return chapters.values.mapIndexed { index, chapter -> chapter.copy(index = index) }
     }
 
-    class SubscriptionRequired : Exception("QQ 阅读仅公开了本章试读。请前往官网使用有阅读权限的账号继续。")
+    class SubscriptionRequired : Exception("QQ 阅读仅公开了本章试读。请前往官网使用有阅读权限的账号继续，或换源阅读。")
+
+    class FontEncrypted : Exception("QQ 阅读本章启用了网页字体加密，暂不支持直读。请换源或前往官网查看。")
 
     fun chapter(chapter: Chapter, html: String): Result<Content> = runCatching {
         val doc = Rules.parse(html)
         if (doc.selectFirst(".purchase") != null) throw SubscriptionRequired()
-        val body = doc.selectFirst("#article.chapter-content")?.html().orEmpty()
+        val article = doc.selectFirst("#article.chapter-content")
+        val body = article?.html().orEmpty()
         val text = Rules.htmlToParagraphs(body, chapter.url)
-        check(text.isNotBlank()) { "QQ 阅读未返回可读正文，可在官网查看本章。" }
+        if (text.isBlank()) {
+            if (article?.hasClass("font-encrypt") == true ||
+                (html.contains("font-encrypt") && html.contains("fontResponse"))
+            ) {
+                throw FontEncrypted()
+            }
+            error("QQ 阅读未返回可读正文，可在官网查看本章。")
+        }
         Content(doc.selectFirst(".chapter-title")?.text().orEmpty().ifBlank { chapter.name }, text, body)
     }
 }

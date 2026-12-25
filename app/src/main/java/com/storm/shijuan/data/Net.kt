@@ -311,6 +311,9 @@ object Net {
             h.contains("fanqienovel.") ||
             h.contains("fqnovel.") ||
             h.contains("reading.snssdk.") ||
+            h.contains("book.qq.com") ||
+            h.contains("reader.qq.com") ||
+            h.contains("qqreader") ||
             h.contains("8novel.") ||
             h.contains("xbiquge") ||
             h.contains("sfacg.") ||

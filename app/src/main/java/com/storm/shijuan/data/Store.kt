@@ -584,7 +584,10 @@ class Store(val context: Context) {
             arr.put(JSONArray().apply {
                 put(it.name)
                 put(it.url)
-                if (it.volume.isNotBlank()) put(it.volume)
+                if (it.volume.isNotBlank() || it.isVip) {
+                    put(it.volume)
+                    if (it.isVip) put(1)
+                }
             })
         }
         sp.edit().putString(tocKey(bookUrl), arr.toString()).apply()
@@ -711,7 +714,13 @@ class Store(val context: Context) {
             val arr = JSONArray(s)
             (0 until arr.length()).map {
                 val a = arr.getJSONArray(it)
-                Chapter(a.getString(0), a.getString(1), it, if (a.length() > 2) a.optString(2) else "")
+                Chapter(
+                    name = a.getString(0),
+                    url = a.getString(1),
+                    index = it,
+                    volume = if (a.length() > 2) a.optString(2) else "",
+                    isVip = a.length() > 3 && a.optInt(3, 0) != 0,
+                )
             }
         }.getOrNull()
     }
