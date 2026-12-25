@@ -104,6 +104,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     onOpenExperimentalSettings: () -> Unit = {},
     onOpenLocalTtsModels: () -> Unit = {},
+    onOpenCloudSync: () -> Unit = {},
     jmEnabled: Boolean,
     onJmEnabledChanged: (Boolean) -> Unit,
     onShowUpdate: (ReleaseInfo) -> Unit,
@@ -664,6 +665,21 @@ fun SettingsScreen(
                 }
             }
             MiuixCardGroup {
+                val syncCfg = remember(store.shelfTick) { store.cloudSyncConfig() }
+                val syncSubtitle = when (syncCfg.provider) {
+                    com.storm.shijuan.data.CloudSyncProvider.NONE -> "同步码与 WebDAV 跨端同步"
+                    com.storm.shijuan.data.CloudSyncProvider.OFFICIAL_D1 ->
+                        if (syncCfg.autoSync) "官方云同步，自动同步已开启" else "官方云同步，仅手动同步"
+                    com.storm.shijuan.data.CloudSyncProvider.WEBDAV ->
+                        if (syncCfg.autoSync) "WebDAV，自动同步已开启" else "WebDAV，仅手动同步"
+                }
+                MiuixPreferenceItem(
+                    title = "云同步",
+                    subtitle = syncSubtitle,
+                    icon = Icons.Rounded.CloudSync,
+                    onClick = onOpenCloudSync,
+                )
+                MiuixDivider(hasIcon = true)
                 MiuixPreferenceItem(
                     title = "导出书架",
                     subtitle = "导出书架为 .shijuan 格式",

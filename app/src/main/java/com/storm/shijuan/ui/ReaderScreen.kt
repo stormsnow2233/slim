@@ -210,6 +210,7 @@ fun ReaderScreen(
     var prefs by remember { mutableStateOf(store.readerPrefs()) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var verifyTarget by remember { mutableStateOf<Source?>(null) }
+    var remoteProgressPrompt by remember { mutableStateOf<RemoteBookProgressHint?>(null) }
 
     // 章内分页状态
     var pageCount by remember { mutableIntStateOf(0) }
@@ -309,6 +310,65 @@ fun ReaderScreen(
         targetPageForChapter = resolvedPage
         currentPage = resolvedPage
         index = newIndex
+    }
+
+    fun resolveRemoteChapterIndex(hint: RemoteBookProgressHint): Int {
+        if (currentChapters.isEmpty()) return 0
+        val clamped = hint.chapterIndex.coerceIn(0, currentChapters.lastIndex)
+        val chName = hint.chapterName.trim()
+        if (chName.isNotBlank() && currentChapters[clamped].name != chName) {
+            return NovelAliasHelper.matchChapterIndex(chName, clamped, currentChapters)
+                .coerceIn(0, currentChapters.lastIndex)
+        }
+        return clamped
+    }
+
+    suspend fun jumpToRemoteProgress(hint: RemoteBookProgressHint, showToast: Boolean) {
+        withContext(Dispatchers.IO) {
+            CloudSyncManager.applyRemoteBookProgress(store, hint)
+        }
+        val targetIdx = resolveRemoteChapterIndex(hint)
+        val targetPage = hint.pageIndex.coerceAtLeast(0)
+        if (targetIdx != index) {
+            loading = true
+            content = null
+            pagerState = null
+            pageCount = 0
+            sliderPage = null
+            lastSave = 0L
+            restoredScrollKey = null
+            targetPageForChapter = targetPage
+            currentPage = targetPage
+            index = targetIdx
+        } else {
+            targetPageForChapter = targetPage
+            currentPage = targetPage
+            store.saveBookPage(currentBook.url, index, targetPage)
+            if (prefs.isPaged && pageCount > 0) {
+                runCatching { pagerState?.scrollToPage(targetPage.coerceIn(0, pageCount - 1)) }
+            }
+        }
+        chapterHighlights = store.loadChapterHighlights(currentBook.url, targetIdx)
+        val chTitle = currentChapters.getOrNull(targetIdx)?.name?.ifBlank { null }
+            ?: hint.chapterName.ifBlank { "第 ${targetIdx + 1} 章" }
+        if (showToast) {
+            Toast.makeText(ctx, "已同步至「$chTitle」", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // 打开书籍时检查云端是否有更新阅读进度（参考静读天下专业版开书同步逻辑）
+    LaunchedEffect(currentBook.url) {
+        val hint = withContext(Dispatchers.IO) {
+            CloudSyncManager.checkBookRemoteProgress(ctx, store, currentBook, index, currentPage)
+        } ?: return@LaunchedEffect
+        val resolvedIdx = resolveRemoteChapterIndex(hint)
+        if (resolvedIdx == index && hint.pageIndex == currentPage) return@LaunchedEffect
+        val cfg = store.cloudSyncConfig()
+        if (cfg.promptBeforeJump) {
+            remoteProgressPrompt = hint
+        } else {
+            jumpToRemoteProgress(hint, showToast = true)
+        }
     }
 
     // 加载章节 + 30s超时自动换源 + 后台预取下一章
@@ -611,7 +671,13 @@ fun ReaderScreen(
     }
 
     val saveOnExit = rememberUpdatedState(::persistProgress)
-    DisposableEffect(Unit) { onDispose { saveOnExit.value(); TtsPlayer.stop() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            saveOnExit.value()
+            TtsPlayer.stop()
+            CloudSyncManager.autoSyncOnPause(ctx, store, forceAfterReader = true)
+        }
+    }
 
     var ttsSheetMode by remember { mutableIntStateOf(0) } // 0=迷你条 1=全屏封面 2=全屏歌词正文
     LaunchedEffect(TtsPlayer.isActive) {
@@ -2197,6 +2263,65 @@ fun ReaderScreen(
             onDismiss = {
                 showQuoteCard = false
                 quoteCardInitialText = null
+            },
+        )
+    }
+
+    // ── 云端更新进度跳转确认弹窗（参考静读天下专业版） ──
+    remoteProgressPrompt?.let { hint ->
+        val targetIdx = resolveRemoteChapterIndex(hint)
+        val localLabel = currentChapters.getOrNull(index)?.name?.ifBlank { "第 ${index + 1} 章" }
+            ?: "第 ${index + 1} 章"
+        val remoteLabel = currentChapters.getOrNull(targetIdx)?.name?.ifBlank { null }
+            ?: hint.chapterName.ifBlank { "第 ${targetIdx + 1} 章" }
+        val timeText = if (hint.remoteLastReadAt > 0L) {
+            java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(hint.remoteLastReadAt))
+        } else ""
+        val sourceLine = buildString {
+            if (hint.remoteDevice.isNotBlank()) append("来自 ${hint.remoteDevice}")
+            if (timeText.isNotBlank()) {
+                if (isNotEmpty()) append(" · ")
+                append(timeText)
+            }
+        }
+        AdaptiveDialog(
+            onDismissRequest = { remoteProgressPrompt = null },
+            title = { Text("发现云端新进度") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (sourceLine.isNotBlank()) {
+                        Text(
+                            sourceLine,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        "云端进度：$remoteLabel" + if (hint.pageIndex > 0) "（第 ${hint.pageIndex + 1} 页）" else "",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        "当前本机：$localLabel" + if (currentPage > 0) "（第 ${currentPage + 1} 页）" else "",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val h = hint
+                    remoteProgressPrompt = null
+                    scope.launch { jumpToRemoteProgress(h, showToast = true) }
+                }) {
+                    Text("同步并跳转")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { remoteProgressPrompt = null }) {
+                    Text("保留本机")
+                }
             },
         )
     }

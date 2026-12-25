@@ -75,6 +75,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private var appStore: Store? = null
     private var pendingDeepLink by mutableStateOf<ShijuanDeepLinkTarget?>(null)
     private var clipboardLinkPrompt by mutableStateOf<ShijuanDeepLinkTarget?>(null)
     private var lastHandledClipboardLink: String? = null
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
         }
         pendingDeepLink = parseIntentTarget(intent)
         val store = Store(this)
+        appStore = store
         val launchCount = if (savedInstanceState == null) {
             store.incrementAndGetAppLaunchCount()
         } else {
@@ -142,6 +144,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        appStore?.let { CloudSyncManager.autoSyncOnPause(this, it, forceAfterReader = false) }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -201,6 +208,7 @@ sealed class Route {
     data object About : Route()
     data object ExperimentalSettings : Route()
     data object LocalTtsModels : Route()
+    data object CloudSync : Route()
     data class Cache(val fromSettings: Boolean = false) : Route()
     data class Network(val fromSettings: Boolean = true) : Route()
     /** 自定义书源编辑；id 为 null 表示新建 */
@@ -226,6 +234,7 @@ private fun routeDepth(r: Route): Int = when (r) {
     is Route.About -> 2
     is Route.ExperimentalSettings -> 2
     is Route.LocalTtsModels -> 2
+    is Route.CloudSync -> 2
     is Route.Detail -> 1
     is Route.ComicDetail -> if (r.fromCache) 3 else 1
     is Route.Cache -> if (r.fromSettings) 2 else 1
@@ -288,6 +297,15 @@ fun ShijuanApp(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val uiScope = rememberCoroutineScope()
     var section by remember { mutableStateOf(Section.Shelf) }
+
+    LaunchedEffect(Unit) {
+        CloudSyncManager.autoSyncOnLaunch(ctx, store) { summary ->
+            uiScope.launch {
+                refreshShelf()
+                android.widget.Toast.makeText(ctx, "云同步：$summary", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(pendingDeepLink) {
         when (val target = pendingDeepLink) {
@@ -365,6 +383,7 @@ fun ShijuanApp(
                 is Route.Theme -> Route.Settings
                 is Route.ExperimentalSettings -> Route.Settings
                 is Route.LocalTtsModels -> Route.Settings
+                is Route.CloudSync -> Route.Settings
                 is Route.Settings -> Route.Main
                 is Route.Stats -> Route.Main
                 else -> Route.Main
@@ -666,6 +685,11 @@ fun ShijuanApp(
                             onBack = { route = Route.Settings },
                         )
 
+                        is Route.CloudSync -> CloudSyncScreen(
+                            store = store,
+                            onBack = { route = Route.Settings },
+                        )
+
                         is Route.Settings -> SettingsScreen(
                             store = store,
                             onBack = {
@@ -678,6 +702,7 @@ fun ShijuanApp(
                             onOpenAbout = { route = Route.About },
                             onOpenExperimentalSettings = { route = Route.ExperimentalSettings },
                             onOpenLocalTtsModels = { route = Route.LocalTtsModels },
+                            onOpenCloudSync = { route = Route.CloudSync },
                             jmEnabled = isJmEnabled,
                             onJmEnabledChanged = { enabled ->
                                 store.setJmEnabled(enabled)

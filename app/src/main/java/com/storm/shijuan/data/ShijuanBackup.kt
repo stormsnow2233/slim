@@ -11,15 +11,15 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /**
- * 拾卷私有二进制书架备份格式 (.shijuan)
+ * 拾卷私有二进制书架备份与云同步格式 (.shijuan)
  *
  * 文件结构（大端序）：
  * - [0..7]   Magic: "SHIJUAN\x01" (8 bytes)
- * - [8..9]   Format Version: uint16 (当前为 1)
+ * - [8..9]   Format Version: uint16（v1 = 基础书架/进度；v2 = 扩展漫画进度、阅读记录、已读完与划线）
  * - [10..11] Flags: uint16 (bit 0 = GZIP + 密钥流掩码)
  * - [12..19] ExportedAt: int64 (导出时间戳 ms)
  * - [20..23] PayloadCRC32: int32 (解压后二进制载荷的 CRC-32 校验码)
- * - [24..]   Masked Compressed Payload: GZIP 压缩后的二进制 TLV/记录流经 SHA-256 密钥流异或掩码
+ * - [24..]   Masked Compressed Payload: GZIP 压缩后的二进制记录流经 SHA-256 密钥流异或掩码
  */
 object ShijuanBackup {
     private val MAGIC = byteArrayOf(
@@ -32,7 +32,8 @@ object ShijuanBackup {
         'N'.code.toByte(),
         0x01,
     )
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION_V1 = 1
+    private const val FORMAT_VERSION = 2
     private const val FLAG_GZIP_MASKED = 0x0001
     private const val HEADER_SIZE = 24
     private const val MAX_STR_BYTES = 2 * 1024 * 1024 // 2 MB 防畸形文件保护
@@ -42,6 +43,10 @@ object ShijuanBackup {
         val novels: List<ShelfItem>,
         val comics: List<Comic>,
         val progresses: Map<String, Store.BookProgress>,
+        val comicRecords: List<ComicRecord> = emptyList(),
+        val readingRecords: List<ReadingRecord> = emptyList(),
+        val finishedBooks: List<FinishedBookRecord> = emptyList(),
+        val highlights: Map<String, Map<Int, List<String>>> = emptyMap(),
     )
 
     data class ImportResult(
@@ -51,38 +56,276 @@ object ShijuanBackup {
         val totalComics: Int,
     )
 
-    fun exportToBytes(store: Store): ByteArray {
+    fun snapshotFromStore(store: Store, includeHighlights: Boolean = true): BackupData {
         val novels = store.shelf()
         val comics = store.comicShelf()
+        val readingRecords = store.records()
+        val comicRecords = store.comicRecords().filter { it.comic.sourceId != "jm" }
+        val finishedBooks = store.finishedBooks()
+
+        val allNovelUrls = LinkedHashSet<String>()
+        for (item in novels) if (item.book.url.isNotBlank()) allNovelUrls.add(item.book.url)
+        for (rec in readingRecords) if (rec.book.url.isNotBlank()) allNovelUrls.add(rec.book.url)
+
         val progresses = LinkedHashMap<String, Store.BookProgress>()
-        for (item in novels) {
-            val url = item.book.url
-            if (url.isNotBlank()) {
-                progresses[url] = store.loadBookProgress(url)
+        val highlights = LinkedHashMap<String, Map<Int, List<String>>>()
+        for (url in allNovelUrls) {
+            progresses[url] = store.loadBookProgress(url)
+            if (includeHighlights) {
+                val hl = store.loadAllBookHighlights(url)
+                if (hl.isNotEmpty()) highlights[url] = hl
             }
         }
-        return encode(
-            BackupData(
-                exportedAt = System.currentTimeMillis(),
-                novels = novels,
-                comics = comics,
-                progresses = progresses,
-            )
+        return BackupData(
+            exportedAt = System.currentTimeMillis(),
+            novels = novels,
+            comics = comics,
+            progresses = progresses,
+            comicRecords = comicRecords,
+            readingRecords = readingRecords,
+            finishedBooks = finishedBooks,
+            highlights = highlights,
         )
     }
 
-    fun encode(data: BackupData): ByteArray {
-        val rawPayload = buildBinaryPayload(data)
+    fun exportToBytes(store: Store, includeHighlights: Boolean = true): ByteArray =
+        encode(snapshotFromStore(store, includeHighlights))
+
+    /** 计算与 exportedAt 无关的稳定内容指纹（用于自动同步判断本地/云端是否真正有变动） */
+    fun contentFingerprint(data: BackupData): String {
+        val canonical = BackupData(
+            exportedAt = 0L,
+            novels = data.novels.sortedWith(compareBy({ it.book.sourceId }, { it.book.url })),
+            comics = data.comics.filter { it.sourceId != "jm" }.sortedWith(compareBy({ it.sourceId }, { it.url })),
+            progresses = data.progresses.toSortedMap(),
+            comicRecords = data.comicRecords.filter { it.comic.sourceId != "jm" }.sortedBy { it.comic.url },
+            readingRecords = data.readingRecords.sortedWith(compareBy({ it.book.sourceId }, { it.book.url })),
+            finishedBooks = data.finishedBooks.sortedBy { it.key },
+            highlights = data.highlights.entries
+                .sortedBy { it.key }
+                .associate { (u, chMap) -> u to chMap.toSortedMap() },
+        )
+        val raw = buildBinaryPayload(canonical, FORMAT_VERSION)
+        return CloudSyncCrypto.sha256Hex(raw)
+    }
+
+    /**
+     * 智能双向合并两份备份：
+     * - 书架取并集；同书按最新 lastReadAt（平局按更靠后的章节/页码/进度）保留较新阅读进度，保留较早 addedAt 与更完整元数据
+     * - 漫画记录、小说阅读记忆按最新 lastReadAt 合并
+     * - 已读完记录取并集（保留较新完成时间）
+     * - 正文划线按 (bookUrl, chapterIndex) 去重取并集
+     */
+    fun mergeBackupData(
+        local: BackupData,
+        remote: BackupData,
+        includeNewShelfBooks: Boolean = true,
+    ): BackupData {
+        // 1. 小说书架合并
+        val novelMap = LinkedHashMap<Pair<String, String>, ShelfItem>()
+        for (item in local.novels) {
+            novelMap[item.book.url to item.book.sourceId] = item
+        }
+        for (item in remote.novels) {
+            val key = item.book.url to item.book.sourceId
+            val cur = novelMap[key]
+            if (cur != null) {
+                novelMap[key] = mergeShelfItem(cur, item)
+            } else if (includeNewShelfBooks) {
+                novelMap[key] = item
+            }
+        }
+        val mergedNovels = novelMap.values.sortedByDescending { maxOf(it.lastReadAt, it.addedAt) }
+
+        // 2. 漫画书架合并
+        val comicMap = LinkedHashMap<Pair<String, String>, Comic>()
+        for (c in local.comics) if (c.sourceId != "jm") comicMap[c.url to c.sourceId] = c
+        for (c in remote.comics) {
+            if (c.sourceId == "jm") continue
+            val key = c.url to c.sourceId
+            val cur = comicMap[key]
+            if (cur != null) {
+                comicMap[key] = mergeComicMeta(cur, c)
+            } else if (includeNewShelfBooks) {
+                comicMap[key] = c
+            }
+        }
+        val mergedComics = comicMap.values.toList()
+
+        // 3. 小说阅读记忆合并
+        val recMap = LinkedHashMap<Pair<String, String>, ReadingRecord>()
+        for (r in local.readingRecords) recMap[r.book.url to r.book.sourceId] = r
+        for (r in remote.readingRecords) {
+            val key = r.book.url to r.book.sourceId
+            val cur = recMap[key]
+            recMap[key] = if (cur == null) r else mergeReadingRecord(cur, r)
+        }
+        val mergedRecords = recMap.values.sortedByDescending { it.lastReadAt }.take(60)
+
+        // 4. 小说精细进度合并（优先参考各侧的 lastReadAt）
+        val localReadTime = HashMap<String, Long>()
+        for (item in local.novels) localReadTime[item.book.url] = maxOf(localReadTime[item.book.url] ?: 0L, item.lastReadAt)
+        for (rec in local.readingRecords) localReadTime[rec.book.url] = maxOf(localReadTime[rec.book.url] ?: 0L, rec.lastReadAt)
+        val remoteReadTime = HashMap<String, Long>()
+        for (item in remote.novels) remoteReadTime[item.book.url] = maxOf(remoteReadTime[item.book.url] ?: 0L, item.lastReadAt)
+        for (rec in remote.readingRecords) remoteReadTime[rec.book.url] = maxOf(remoteReadTime[rec.book.url] ?: 0L, rec.lastReadAt)
+
+        val mergedProgresses = LinkedHashMap<String, Store.BookProgress>()
+        val allProgUrls = LinkedHashSet<String>()
+        allProgUrls.addAll(local.progresses.keys)
+        allProgUrls.addAll(remote.progresses.keys)
+        for (url in allProgUrls) {
+            val lp = local.progresses[url]
+            val rp = remote.progresses[url]
+            mergedProgresses[url] = when {
+                lp == null -> rp!!
+                rp == null -> lp
+                else -> pickNewerProgress(lp, localReadTime[url] ?: 0L, rp, remoteReadTime[url] ?: 0L)
+            }
+        }
+
+        // 5. 漫画阅读记录合并
+        val comicRecMap = LinkedHashMap<String, ComicRecord>()
+        for (r in local.comicRecords) if (r.comic.sourceId != "jm") comicRecMap[r.comic.url] = r
+        for (r in remote.comicRecords) {
+            if (r.comic.sourceId == "jm") continue
+            val cur = comicRecMap[r.comic.url]
+            comicRecMap[r.comic.url] = if (cur == null) r else mergeComicRecord(cur, r)
+        }
+        val mergedComicRecords = comicRecMap.values.sortedByDescending { it.lastReadAt }.take(60)
+
+        // 6. 已读完记录合并
+        val finishedMap = LinkedHashMap<String, FinishedBookRecord>()
+        for (f in local.finishedBooks) finishedMap[f.key] = f
+        for (f in remote.finishedBooks) {
+            val cur = finishedMap[f.key]
+            if (cur == null || f.finishedAtMs > cur.finishedAtMs) {
+                finishedMap[f.key] = f
+            }
+        }
+        val mergedFinished = finishedMap.values.sortedWith(
+            compareByDescending<FinishedBookRecord> { it.finishedDate }.thenByDescending { it.finishedAtMs }
+        )
+
+        // 7. 划线取并集
+        val mergedHighlights = LinkedHashMap<String, Map<Int, List<String>>>()
+        val allHlUrls = LinkedHashSet<String>()
+        allHlUrls.addAll(local.highlights.keys)
+        allHlUrls.addAll(remote.highlights.keys)
+        for (url in allHlUrls) {
+            val lm = local.highlights[url].orEmpty()
+            val rm = remote.highlights[url].orEmpty()
+            val chMap = LinkedHashMap<Int, List<String>>()
+            val chKeys = LinkedHashSet<Int>().apply { addAll(lm.keys); addAll(rm.keys) }
+            for (chIdx in chKeys) {
+                val combined = (lm[chIdx].orEmpty() + rm[chIdx].orEmpty()).map { it.trim() }.filter { it.isNotBlank() }.distinct().take(200)
+                if (combined.isNotEmpty()) chMap[chIdx] = combined
+            }
+            if (chMap.isNotEmpty()) mergedHighlights[url] = chMap
+        }
+
+        return BackupData(
+            exportedAt = maxOf(System.currentTimeMillis(), maxOf(local.exportedAt, remote.exportedAt)),
+            novels = mergedNovels,
+            comics = mergedComics,
+            progresses = mergedProgresses,
+            comicRecords = mergedComicRecords,
+            readingRecords = mergedRecords,
+            finishedBooks = mergedFinished,
+            highlights = mergedHighlights,
+        )
+    }
+
+    private fun mergeShelfItem(a: ShelfItem, b: ShelfItem): ShelfItem {
+        val pickB = when {
+            b.lastReadAt != a.lastReadAt -> b.lastReadAt > a.lastReadAt
+            b.chapterIndex != a.chapterIndex -> b.chapterIndex > a.chapterIndex
+            b.pageIndex != a.pageIndex -> b.pageIndex > a.pageIndex
+            else -> b.progress > a.progress
+        }
+        val winner = if (pickB) b else a
+        val other = if (pickB) a else b
+        val mergedBook = winner.book.copy(
+            cover = winner.book.cover.ifBlank { other.book.cover },
+            intro = winner.book.intro.ifBlank { other.book.intro },
+            latest = winner.book.latest.ifBlank { other.book.latest },
+            author = winner.book.author.ifBlank { other.book.author },
+        )
+        val earliestAdded = when {
+            a.addedAt > 0L && b.addedAt > 0L -> minOf(a.addedAt, b.addedAt)
+            else -> maxOf(a.addedAt, b.addedAt)
+        }
+        return winner.copy(
+            book = mergedBook,
+            addedAt = earliestAdded,
+            totalChapters = maxOf(a.totalChapters, b.totalChapters),
+        )
+    }
+
+    private fun mergeComicMeta(a: Comic, b: Comic): Comic = a.copy(
+        cover = a.cover.ifBlank { b.cover },
+        author = a.author.ifBlank { b.author },
+        intro = a.intro.ifBlank { b.intro },
+        latest = b.latest.ifBlank { a.latest },
+        status = a.status.ifBlank { b.status },
+        detailed = a.detailed || b.detailed,
+    )
+
+    private fun mergeReadingRecord(a: ReadingRecord, b: ReadingRecord): ReadingRecord {
+        val pickB = when {
+            b.lastReadAt != a.lastReadAt -> b.lastReadAt > a.lastReadAt
+            b.chapterIndex != a.chapterIndex -> b.chapterIndex > a.chapterIndex
+            else -> b.pageIndex > a.pageIndex
+        }
+        val winner = if (pickB) b else a
+        val other = if (pickB) a else b
+        return winner.copy(
+            book = winner.book.copy(cover = winner.book.cover.ifBlank { other.book.cover }),
+            total = maxOf(a.total, b.total),
+        )
+    }
+
+    private fun mergeComicRecord(a: ComicRecord, b: ComicRecord): ComicRecord {
+        val pickB = when {
+            b.lastReadAt != a.lastReadAt -> b.lastReadAt > a.lastReadAt
+            b.chapterIndex != a.chapterIndex -> b.chapterIndex > a.chapterIndex
+            else -> b.pageIndex > a.pageIndex
+        }
+        return if (pickB) b else a
+    }
+
+    private fun pickNewerProgress(
+        lp: Store.BookProgress,
+        lt: Long,
+        rp: Store.BookProgress,
+        rt: Long,
+    ): Store.BookProgress {
+        val lpEmpty = lp.chapterIndex == 0 && lp.page == 0 && lp.scrollY == 0
+        val rpEmpty = rp.chapterIndex == 0 && rp.page == 0 && rp.scrollY == 0
+        if (lpEmpty && !rpEmpty) return rp
+        if (rpEmpty && !lpEmpty) return lp
+        if (rt != lt) return if (rt > lt) rp else lp
+        return when {
+            rp.chapterIndex != lp.chapterIndex -> if (rp.chapterIndex > lp.chapterIndex) rp else lp
+            rp.page != lp.page -> if (rp.page > lp.page) rp else lp
+            else -> if (rp.scrollY > lp.scrollY) rp else lp
+        }
+    }
+
+    fun encode(data: BackupData): ByteArray = encodeWithVersion(data, FORMAT_VERSION)
+
+    internal fun encodeWithVersion(data: BackupData, version: Int): ByteArray {
+        val rawPayload = buildBinaryPayload(data, version)
         val crc = CRC32().apply { update(rawPayload) }.value.toInt()
 
         val gzBos = ByteArrayOutputStream()
         GZIPOutputStream(gzBos).use { it.write(rawPayload) }
         val compressed = gzBos.toByteArray()
-        val masked = applyKeyStreamMask(compressed, FORMAT_VERSION, data.exportedAt)
+        val masked = applyKeyStreamMask(compressed, version, data.exportedAt)
 
         val out = ByteBuffer.allocate(HEADER_SIZE + masked.size)
         out.put(MAGIC)
-        out.putShort(FORMAT_VERSION.toShort())
+        out.putShort(version.toShort())
         out.putShort(FLAG_GZIP_MASKED.toShort())
         out.putLong(data.exportedAt)
         out.putInt(crc)
@@ -101,7 +344,7 @@ object ShijuanBackup {
             throw IllegalArgumentException("不是有效的 .shijuan 书架备份文件")
         }
         val version = buf.short.toInt() and 0xFFFF
-        if (version !in 1..FORMAT_VERSION) {
+        if (version !in FORMAT_VERSION_V1..FORMAT_VERSION) {
             throw IllegalArgumentException("不支持的备份格式版本：v$version")
         }
         val flags = buf.short.toInt() and 0xFFFF
@@ -123,52 +366,33 @@ object ShijuanBackup {
             throw IllegalArgumentException("备份文件校验失败，文件可能已损坏")
         }
 
-        return readBinaryPayload(exportedAt, rawPayload)
+        return readBinaryPayload(exportedAt, version, rawPayload)
     }
 
     fun applyBackup(store: Store, data: BackupData, overwrite: Boolean): ImportResult {
-        val finalNovels: List<ShelfItem>
-        val addedNovels: Int
-        if (overwrite) {
-            finalNovels = data.novels
-            addedNovels = data.novels.size
-        } else {
-            val existing = store.shelf().toMutableList()
-            val seen = existing.mapTo(HashSet()) { it.book.url to it.book.sourceId }
-            var added = 0
-            for (item in data.novels) {
-                if (seen.add(item.book.url to item.book.sourceId)) {
-                    existing.add(item)
-                    added++
-                }
-            }
-            finalNovels = existing
-            addedNovels = added
-        }
+        val effective = if (overwrite) data else mergeBackupData(snapshotFromStore(store, includeHighlights = true), data)
+        val oldNovelKeys = store.shelf().mapTo(HashSet()) { it.book.url to it.book.sourceId }
+        val oldComicKeys = store.comicShelf().mapTo(HashSet()) { it.url to it.sourceId }
 
-        val finalComics: List<Comic>
-        val addedComics: Int
-        if (overwrite) {
-            finalComics = data.comics
-            addedComics = data.comics.size
-        } else {
-            val existing = store.comicShelf().toMutableList()
-            val seen = existing.mapTo(HashSet()) { it.url to it.sourceId }
-            var added = 0
-            for (comic in data.comics) {
-                if (comic.sourceId != "jm" && seen.add(comic.url to comic.sourceId)) {
-                    existing.add(comic)
-                    added++
-                }
-            }
-            finalComics = existing
-            addedComics = added
-        }
+        val finalNovels = effective.novels
+        val finalComics = effective.comics.filter { it.sourceId != "jm" }
+        val addedNovels = if (overwrite) finalNovels.size else finalNovels.count { (it.book.url to it.book.sourceId) !in oldNovelKeys }
+        val addedComics = if (overwrite) finalComics.size else finalComics.count { (it.url to it.sourceId) !in oldComicKeys }
 
-        for ((bookUrl, progress) in data.progresses) {
-            if (overwrite || store.loadBookProgress(bookUrl).let { it.chapterIndex == 0 && it.page == 0 && it.scrollY == 0 }) {
-                store.saveBookProgress(bookUrl, progress)
-            }
+        for ((bookUrl, progress) in effective.progresses) {
+            store.saveBookProgress(bookUrl, progress)
+        }
+        if (overwrite || effective.readingRecords.isNotEmpty()) {
+            store.saveRecords(effective.readingRecords)
+        }
+        if (overwrite || effective.comicRecords.isNotEmpty()) {
+            store.saveComicRecords(effective.comicRecords)
+        }
+        if (overwrite || effective.finishedBooks.isNotEmpty()) {
+            store.saveFinishedBooks(effective.finishedBooks)
+        }
+        for ((bookUrl, chMap) in effective.highlights) {
+            store.saveBookHighlightsMap(bookUrl, chMap)
         }
 
         store.saveShelf(finalNovels)
@@ -181,28 +405,12 @@ object ShijuanBackup {
         )
     }
 
-    private fun buildBinaryPayload(data: BackupData): ByteArray {
+    private fun buildBinaryPayload(data: BackupData, version: Int): ByteArray {
         val bos = ByteArrayOutputStream()
         DataOutputStream(bos).use { out ->
             out.writeInt(data.novels.size)
             for (item in data.novels) {
-                val b = item.book
-                writeStr(out, b.name)
-                writeStr(out, b.author)
-                writeStr(out, b.cover)
-                writeStr(out, b.intro)
-                writeStr(out, b.latest)
-                writeStr(out, b.url)
-                writeStr(out, b.sourceId)
-                writeStr(out, b.sourceName)
-                writeStr(out, b.kind)
-                writeStr(out, b.wordCount)
-                out.writeBoolean(b.external)
-                writeStr(out, b.downloadUrl)
-                writeStr(out, b.year)
-                writeStr(out, b.language)
-                out.writeBoolean(b.isImported)
-
+                writeBook(out, item.book)
                 out.writeInt(item.chapterIndex)
                 writeStr(out, item.chapterName)
                 out.writeFloat(item.progress)
@@ -214,17 +422,7 @@ object ShijuanBackup {
 
             out.writeInt(data.comics.size)
             for (c in data.comics) {
-                writeStr(out, c.name)
-                writeStr(out, c.cover)
-                writeStr(out, c.author)
-                writeStr(out, c.intro)
-                writeStr(out, c.latest)
-                writeStr(out, c.url)
-                writeStr(out, c.sourceId)
-                writeStr(out, c.sourceName)
-                writeStr(out, c.status)
-                writeStr(out, c.pathWord)
-                out.writeBoolean(c.detailed)
+                writeComic(out, c)
             }
 
             out.writeInt(data.progresses.size)
@@ -234,32 +432,62 @@ object ShijuanBackup {
                 out.writeInt(p.page)
                 out.writeInt(p.scrollY)
             }
+
+            if (version >= FORMAT_VERSION) {
+                out.writeInt(data.comicRecords.size)
+                for (cr in data.comicRecords) {
+                    writeComic(out, cr.comic)
+                    out.writeInt(cr.chapterIndex)
+                    writeStr(out, cr.chapterName)
+                    out.writeInt(cr.pageIndex)
+                    out.writeLong(cr.lastReadAt)
+                }
+
+                out.writeInt(data.readingRecords.size)
+                for (rr in data.readingRecords) {
+                    writeBook(out, rr.book)
+                    out.writeInt(rr.chapterIndex)
+                    writeStr(out, rr.chapterName)
+                    out.writeFloat(rr.progress)
+                    out.writeInt(rr.pageIndex)
+                    out.writeInt(rr.total)
+                    out.writeLong(rr.lastReadAt)
+                }
+
+                out.writeInt(data.finishedBooks.size)
+                for (fb in data.finishedBooks) {
+                    writeStr(out, fb.key)
+                    out.writeBoolean(fb.isComic)
+                    writeStr(out, fb.sourceId)
+                    writeStr(out, fb.url)
+                    writeStr(out, fb.name)
+                    writeStr(out, fb.author)
+                    writeStr(out, fb.cover)
+                    writeStr(out, fb.finishedDate)
+                    out.writeLong(fb.finishedAtMs)
+                }
+
+                out.writeInt(data.highlights.size)
+                for ((url, chMap) in data.highlights) {
+                    writeStr(out, url)
+                    out.writeInt(chMap.size)
+                    for ((chIdx, quotes) in chMap) {
+                        out.writeInt(chIdx)
+                        out.writeInt(quotes.size)
+                        for (q in quotes) writeStr(out, q)
+                    }
+                }
+            }
         }
         return bos.toByteArray()
     }
 
-    private fun readBinaryPayload(exportedAt: Long, rawPayload: ByteArray): BackupData {
+    private fun readBinaryPayload(exportedAt: Long, version: Int, rawPayload: ByteArray): BackupData {
         DataInputStream(ByteArrayInputStream(rawPayload)).use { inp ->
             val novelCount = inp.readInt().coerceAtLeast(0)
             val novels = ArrayList<ShelfItem>(novelCount.coerceAtMost(10000))
             repeat(novelCount) {
-                val book = Book(
-                    name = readStr(inp),
-                    author = readStr(inp),
-                    cover = readStr(inp),
-                    intro = readStr(inp),
-                    latest = readStr(inp),
-                    url = readStr(inp),
-                    sourceId = readStr(inp),
-                    sourceName = readStr(inp),
-                    kind = readStr(inp),
-                    wordCount = readStr(inp),
-                    external = inp.readBoolean(),
-                    downloadUrl = readStr(inp),
-                    year = readStr(inp),
-                    language = readStr(inp),
-                    isImported = inp.readBoolean(),
-                )
+                val book = readBook(inp)
                 val chapterIndex = inp.readInt()
                 val chapterName = readStr(inp)
                 val progress = inp.readFloat()
@@ -284,21 +512,7 @@ object ShijuanBackup {
             val comicCount = inp.readInt().coerceAtLeast(0)
             val comics = ArrayList<Comic>(comicCount.coerceAtMost(10000))
             repeat(comicCount) {
-                comics.add(
-                    Comic(
-                        name = readStr(inp),
-                        cover = readStr(inp),
-                        author = readStr(inp),
-                        intro = readStr(inp),
-                        latest = readStr(inp),
-                        url = readStr(inp),
-                        sourceId = readStr(inp),
-                        sourceName = readStr(inp),
-                        status = readStr(inp),
-                        pathWord = readStr(inp),
-                        detailed = inp.readBoolean(),
-                    )
-                )
+                comics.add(readComic(inp))
             }
 
             val progressCount = inp.readInt().coerceAtLeast(0)
@@ -313,14 +527,158 @@ object ShijuanBackup {
                 }
             }
 
+            if (version < FORMAT_VERSION) {
+                return BackupData(
+                    exportedAt = exportedAt,
+                    novels = novels,
+                    comics = comics,
+                    progresses = progresses,
+                )
+            }
+
+            val comicRecCount = inp.readInt().coerceAtLeast(0)
+            val comicRecords = ArrayList<ComicRecord>(comicRecCount.coerceAtMost(10000))
+            repeat(comicRecCount) {
+                comicRecords.add(
+                    ComicRecord(
+                        comic = readComic(inp),
+                        chapterIndex = inp.readInt(),
+                        chapterName = readStr(inp),
+                        pageIndex = inp.readInt(),
+                        lastReadAt = inp.readLong(),
+                    )
+                )
+            }
+
+            val readingRecCount = inp.readInt().coerceAtLeast(0)
+            val readingRecords = ArrayList<ReadingRecord>(readingRecCount.coerceAtMost(10000))
+            repeat(readingRecCount) {
+                readingRecords.add(
+                    ReadingRecord(
+                        book = readBook(inp),
+                        chapterIndex = inp.readInt(),
+                        chapterName = readStr(inp),
+                        progress = inp.readFloat(),
+                        pageIndex = inp.readInt(),
+                        total = inp.readInt(),
+                        lastReadAt = inp.readLong(),
+                    )
+                )
+            }
+
+            val finishedCount = inp.readInt().coerceAtLeast(0)
+            val finishedBooks = ArrayList<FinishedBookRecord>(finishedCount.coerceAtMost(10000))
+            repeat(finishedCount) {
+                finishedBooks.add(
+                    FinishedBookRecord(
+                        key = readStr(inp),
+                        isComic = inp.readBoolean(),
+                        sourceId = readStr(inp),
+                        url = readStr(inp),
+                        name = readStr(inp),
+                        author = readStr(inp),
+                        cover = readStr(inp),
+                        finishedDate = readStr(inp),
+                        finishedAtMs = inp.readLong(),
+                    )
+                )
+            }
+
+            val hlBookCount = inp.readInt().coerceAtLeast(0)
+            val highlights = LinkedHashMap<String, Map<Int, List<String>>>(hlBookCount.coerceAtMost(5000))
+            repeat(hlBookCount) {
+                val url = readStr(inp)
+                val chCount = inp.readInt().coerceAtLeast(0)
+                val chMap = LinkedHashMap<Int, List<String>>(chCount.coerceAtMost(5000))
+                repeat(chCount) {
+                    val chIdx = inp.readInt()
+                    val qCount = inp.readInt().coerceAtLeast(0)
+                    val quotes = ArrayList<String>(qCount.coerceAtMost(500))
+                    repeat(qCount) {
+                        val q = readStr(inp)
+                        if (q.isNotBlank()) quotes.add(q)
+                    }
+                    if (quotes.isNotEmpty()) chMap[chIdx] = quotes
+                }
+                if (url.isNotBlank() && chMap.isNotEmpty()) highlights[url] = chMap
+            }
+
             return BackupData(
                 exportedAt = exportedAt,
                 novels = novels,
                 comics = comics,
                 progresses = progresses,
+                comicRecords = comicRecords,
+                readingRecords = readingRecords,
+                finishedBooks = finishedBooks,
+                highlights = highlights,
             )
         }
     }
+
+    private fun writeBook(out: DataOutputStream, b: Book) {
+        writeStr(out, b.name)
+        writeStr(out, b.author)
+        writeStr(out, b.cover)
+        writeStr(out, b.intro)
+        writeStr(out, b.latest)
+        writeStr(out, b.url)
+        writeStr(out, b.sourceId)
+        writeStr(out, b.sourceName)
+        writeStr(out, b.kind)
+        writeStr(out, b.wordCount)
+        out.writeBoolean(b.external)
+        writeStr(out, b.downloadUrl)
+        writeStr(out, b.year)
+        writeStr(out, b.language)
+        out.writeBoolean(b.isImported)
+    }
+
+    private fun readBook(inp: DataInputStream): Book = Book(
+        name = readStr(inp),
+        author = readStr(inp),
+        cover = readStr(inp),
+        intro = readStr(inp),
+        latest = readStr(inp),
+        url = readStr(inp),
+        sourceId = readStr(inp),
+        sourceName = readStr(inp),
+        kind = readStr(inp),
+        wordCount = readStr(inp),
+        external = inp.readBoolean(),
+        downloadUrl = readStr(inp),
+        year = readStr(inp),
+        language = readStr(inp),
+        isImported = inp.readBoolean(),
+    )
+
+    private fun writeComic(out: DataOutputStream, c: Comic) {
+        writeStr(out, c.name)
+        writeStr(out, c.cover)
+        writeStr(out, c.author)
+        writeStr(out, c.intro)
+        writeStr(out, c.latest)
+        writeStr(out, c.url)
+        writeStr(out, c.sourceId)
+        writeStr(out, c.sourceName)
+        writeStr(out, c.status)
+        writeStr(out, c.pathWord)
+        out.writeBoolean(c.detailed)
+    }
+
+    private fun readComic(inp: DataInputStream): Comic = Comic(
+        name = readStr(inp),
+        cover = readStr(inp),
+        author = readStr(inp),
+        intro = readStr(inp),
+        latest = readStr(inp),
+        url = readStr(inp),
+        sourceId = readStr(inp),
+        sourceName = readStr(inp),
+        status = readStr(inp),
+        pathWord = readStr(inp),
+        detailed = inp.readBoolean(),
+    )
 
     private fun writeStr(out: DataOutputStream, value: String) {
         val bytes = value.toByteArray(Charsets.UTF_8)

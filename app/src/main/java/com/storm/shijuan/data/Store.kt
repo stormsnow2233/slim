@@ -310,6 +310,47 @@ class Store(val context: Context) {
         }
     }
 
+    /** 读取指定书籍全部章节的正文划线（用于备份与云同步） */
+    @Synchronized
+    fun loadAllBookHighlights(bookUrl: String): Map<Int, List<String>> {
+        if (bookUrl.isBlank()) return emptyMap()
+        val raw = sp.getString(bookHighlightKey(bookUrl), null) ?: return emptyMap()
+        return runCatching {
+            val root = org.json.JSONObject(raw)
+            val out = LinkedHashMap<Int, List<String>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val chIdx = k.toIntOrNull() ?: continue
+                val arr = root.optJSONArray(k) ?: continue
+                val list = (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }
+                if (list.isNotEmpty()) out[chIdx] = list
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    /** 批量写入指定书籍全部章节的划线（用于备份与云同步恢复） */
+    @Synchronized
+    fun saveBookHighlightsMap(bookUrl: String, map: Map<Int, List<String>>) {
+        if (bookUrl.isBlank()) return
+        val key = bookHighlightKey(bookUrl)
+        val root = org.json.JSONObject()
+        for ((chIdx, quotes) in map) {
+            val cleaned = quotes.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(200)
+            if (cleaned.isNotEmpty()) {
+                val arr = JSONArray()
+                cleaned.forEach { arr.put(it) }
+                root.put(chIdx.toString(), arr)
+            }
+        }
+        if (root.length() == 0) {
+            sp.edit().remove(key).apply()
+        } else {
+            sp.edit().putString(key, root.toString()).apply()
+        }
+    }
+
     /** 切换某段文字的划线状态，返回更新后的本章划线列表 */
     @Synchronized
     fun toggleChapterHighlight(bookUrl: String, chapterIndex: Int, quote: String): Pair<Boolean, List<String>> {
@@ -1327,6 +1368,89 @@ class Store(val context: Context) {
     fun loadTtsProgress(chapterKey: String): Int {
         if (chapterKey.isBlank()) return 0
         return sp.getInt("tts_seg_${chapterKey.hashCode()}", 0).coerceAtLeast(0)
+    }
+
+    /** 批量写入小说阅读记忆（用于备份恢复与云同步合并） */
+    fun saveRecords(items: List<ReadingRecord>) {
+        val sorted = items.sortedByDescending { it.lastReadAt }.take(60)
+        sp.edit().putString("records", ReadingRecord.listToJson(sorted)).apply()
+        notifyShelfChanged()
+    }
+
+    /** 批量写入漫画阅读记忆（用于备份恢复与云同步合并） */
+    fun saveComicRecords(items: List<ComicRecord>) {
+        val sorted = items.filter { it.comic.sourceId != "jm" }
+            .sortedByDescending { it.lastReadAt }
+            .take(60)
+        sp.edit().putString("comic_records", ComicRecord.listToJson(sorted)).apply()
+        notifyShelfChanged()
+    }
+
+    /** 批量写入已读完记录（用于备份恢复与云同步合并） */
+    fun saveFinishedBooks(items: List<FinishedBookRecord>) {
+        saveFinishedList(items)
+    }
+
+    // ── 云同步配置（同步码与 WebDAV 密码经 SecureStore 加密保存） ──
+    fun cloudSyncConfig(): CloudSyncConfig {
+        val raw = sp.getString("cloud_sync_cfg_v1", null) ?: return CloudSyncConfig()
+        return runCatching {
+            val o = JSONObject(raw)
+            CloudSyncConfig(
+                provider = CloudSyncProvider.fromId(o.optString("provider")),
+                autoSync = o.optBoolean("autoSync", true),
+                wifiOnly = o.optBoolean("wifiOnly", false),
+                syncOnOpenBook = o.optBoolean("syncOnOpenBook", true),
+                promptBeforeJump = o.optBoolean("promptBeforeJump", true),
+                syncOnExitReader = o.optBoolean("syncOnExitReader", true),
+                syncOnLaunch = o.optBoolean("syncOnLaunch", true),
+                syncShelfBooks = o.optBoolean("syncShelfBooks", true),
+                syncHighlights = o.optBoolean("syncHighlights", true),
+                strategy = CloudSyncStrategy.fromId(o.optString("strategy")),
+                d1Endpoint = o.optString("d1Endpoint").ifBlank { CloudSyncManager.DEFAULT_D1_ENDPOINT },
+                syncCode = SecureStore.decrypt(o.optString("syncCode")),
+                webdavUrl = o.optString("webdavUrl"),
+                webdavUser = o.optString("webdavUser"),
+                webdavPassword = SecureStore.decrypt(o.optString("webdavPassword")),
+                webdavDir = o.optString("webdavDir").ifBlank { "Shijuan" },
+                webdavKeepSnapshots = o.optInt("webdavKeepSnapshots", 5).coerceIn(0, 20),
+                lastSyncAt = o.optLong("lastSyncAt", 0L),
+                lastSyncOk = o.optBoolean("lastSyncOk", false),
+                lastSyncSummary = o.optString("lastSyncSummary"),
+                lastPayloadHash = o.optString("lastPayloadHash"),
+                lastRemoteEtag = o.optString("lastRemoteEtag"),
+                lastRemoteDevice = o.optString("lastRemoteDevice"),
+            )
+        }.getOrDefault(CloudSyncConfig())
+    }
+
+    fun saveCloudSyncConfig(cfg: CloudSyncConfig) {
+        val o = JSONObject().apply {
+            put("provider", cfg.provider.id)
+            put("autoSync", cfg.autoSync)
+            put("wifiOnly", cfg.wifiOnly)
+            put("syncOnOpenBook", cfg.syncOnOpenBook)
+            put("promptBeforeJump", cfg.promptBeforeJump)
+            put("syncOnExitReader", cfg.syncOnExitReader)
+            put("syncOnLaunch", cfg.syncOnLaunch)
+            put("syncShelfBooks", cfg.syncShelfBooks)
+            put("syncHighlights", cfg.syncHighlights)
+            put("strategy", cfg.strategy.id)
+            put("d1Endpoint", cfg.d1Endpoint.trim().ifBlank { CloudSyncManager.DEFAULT_D1_ENDPOINT })
+            put("syncCode", if (cfg.syncCode.isBlank()) "" else SecureStore.encrypt(cfg.syncCode.trim()))
+            put("webdavUrl", cfg.webdavUrl.trim())
+            put("webdavUser", cfg.webdavUser.trim())
+            put("webdavPassword", if (cfg.webdavPassword.isEmpty()) "" else SecureStore.encrypt(cfg.webdavPassword))
+            put("webdavDir", cfg.webdavDir.trim().ifBlank { "Shijuan" })
+            put("webdavKeepSnapshots", cfg.webdavKeepSnapshots.coerceIn(0, 20))
+            put("lastSyncAt", cfg.lastSyncAt)
+            put("lastSyncOk", cfg.lastSyncOk)
+            put("lastSyncSummary", cfg.lastSyncSummary)
+            put("lastPayloadHash", cfg.lastPayloadHash)
+            put("lastRemoteEtag", cfg.lastRemoteEtag)
+            put("lastRemoteDevice", cfg.lastRemoteDevice)
+        }
+        sp.edit().putString("cloud_sync_cfg_v1", o.toString()).apply()
     }
 
     /** 清除离线缓存；保留书架、阅读进度、搜索历史和应用设置。 */

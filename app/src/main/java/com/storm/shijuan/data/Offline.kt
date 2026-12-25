@@ -65,6 +65,16 @@ object Offline {
         return probe(cm)
     }
 
+    /** 当前是否处于 Wi-Fi 连接（用于「仅 Wi-Fi 自动同步」策略） */
+    fun isWifi(ctx: Context): Boolean {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val net = cm.activeNetwork ?: return false
+        val cap = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: return false
+        return cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
     /** 重新问一次系统，给提示条上的「重新检测」用 */
     fun refresh(ctx: Context) {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
