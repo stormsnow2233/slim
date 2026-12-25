@@ -266,4 +266,225 @@ class SyncSecurityAndUpdateHardeningTest {
         assertFalse(otherThreadFlag)
         assertFalse(Net.isForceRefreshActive())
     }
+
+    @Test
+    fun staleOfflineDeviceDoesNotResurrectGcDeletedItemsWhilePreservingPostHorizonEdits() {
+        val dayMs = 24L * 3600L * 1000L
+        val tSyncB = 10L * dayMs
+        val tDeleted = 50L * dayMs
+        val tHorizon = tDeleted // 设备 A 已 GC 掉 tDeleted 的墓碑，将 horizon 推进到 tDeleted
+        val tNow = 240L * dayMs
+
+        val oldNote = BookNoteEntry(
+            id = "old-deleted-note",
+            bookUrl = "https://book.test/old",
+            bookTitle = "旧书",
+            chapterIndex = 0,
+            quote = "已被删除并 GC 的笔记",
+            createdAt = 5L * dayMs,
+            updatedAt = 8L * dayMs, // <= tHorizon
+        )
+        val newLocalNote = BookNoteEntry(
+            id = "new-post-horizon-note",
+            bookUrl = "https://book.test/new",
+            bookTitle = "新书",
+            chapterIndex = 1,
+            quote = "离线期间新写的笔记",
+            createdAt = tHorizon + 10L * dayMs,
+            updatedAt = tHorizon + 10L * dayMs, // > tHorizon
+        )
+        val oldNovel = ShelfItem(
+            book = Book(name = "已删旧书", url = "https://book.test/old", sourceId = "qq"),
+            addedAt = 5L * dayMs,
+            lastReadAt = 8L * dayMs, // <= tHorizon
+        )
+        val newNovel = ShelfItem(
+            book = Book(name = "离线新加书", url = "https://book.test/new", sourceId = "qq"),
+            addedAt = tHorizon + 5L * dayMs,
+            lastReadAt = tHorizon + 5L * dayMs, // > tHorizon
+        )
+        val oldComic = Comic(name = "已删旧漫", url = "https://comic.test/old", sourceId = "copymanga")
+        val oldComicRec = ComicRecord(comic = oldComic, chapterIndex = 3, lastReadAt = 8L * dayMs)
+
+        // 云端已经 GC 掉旧墓碑（tombstones 为空），但保留了 tombstoneHorizonMs = tHorizon
+        val remoteCloud = ShijuanBackup.BackupData(
+            exportedAt = tNow,
+            novels = emptyList(),
+            comics = emptyList(),
+            progresses = emptyMap(),
+            notes = emptyList(),
+            tombstones = emptyList(),
+            tombstoneHorizonMs = tHorizon,
+            deviceWatermarks = mapOf("dev-A" to tNow),
+        )
+        // 长期离线设备 B（上次同步在 tSyncB < tHorizon）恢复联网
+        val staleLocalB = ShijuanBackup.BackupData(
+            exportedAt = tNow,
+            novels = listOf(oldNovel, newNovel),
+            comics = listOf(oldComic),
+            comicRecords = listOf(oldComicRec),
+            progresses = emptyMap(),
+            notes = listOf(oldNote, newLocalNote),
+            highlights = NoteQueryEngine.toLegacyHighlightsMap(listOf(oldNote, newLocalNote)),
+        )
+
+        assertTrue(TombstoneLogic.isStaleDevice(tSyncB, remoteCloud.tombstoneHorizonMs))
+        val merged = ShijuanBackup.mergeBackupData(
+            local = staleLocalB,
+            remote = remoteCloud,
+            localLastSyncAt = tSyncB,
+            localDeviceId = "dev-B",
+            nowMs = tNow,
+        )
+        // horizon 之前的已删旧数据不得复活
+        assertEquals(listOf("new-post-horizon-note"), merged.notes.map { it.id })
+        assertEquals(listOf("https://book.test/new"), merged.novels.map { it.book.url })
+        assertTrue(merged.comics.isEmpty())
+        assertEquals(tHorizon, merged.tombstoneHorizonMs)
+        assertEquals(tNow, merged.deviceWatermarks["dev-B"])
+
+        // 全新设备首次接入（localLastSyncAt == 0L）不得误删本地已有书架
+        assertFalse(TombstoneLogic.isStaleDevice(0L, remoteCloud.tombstoneHorizonMs))
+        val freshDeviceMerged = ShijuanBackup.mergeBackupData(
+            local = staleLocalB,
+            remote = remoteCloud,
+            localLastSyncAt = 0L,
+            localDeviceId = "dev-C",
+            nowMs = tNow,
+        )
+        assertEquals(2, freshDeviceMerged.novels.size)
+        assertEquals(2, freshDeviceMerged.notes.size)
+        assertEquals(1, freshDeviceMerged.comics.size)
+    }
+
+    @Test
+    fun markRestoredPreservesLwwTombstoneAndConvergesAcrossDevices() {
+        val dir = Files.createTempDirectory("slim_tomb_restore").toFile()
+        try {
+            val storeA = TombstoneStore(File(dir, "tomb_a.json")) { "dev-A" }
+            val entityId = DeletedEntry.novelEntityId("qq", "https://book.test/readd")
+            // 1. 设备 A 在 t=5000 删除书籍，t=7000 重新加回书架
+            storeA.recordDeletion(DeletedEntry.TYPE_NOVEL, entityId, deletedAt = 5_000L)
+            storeA.markRestored(DeletedEntry.TYPE_NOVEL, entityId, restoredAt = 7_000L)
+
+            val entriesA = storeA.all(nowMs = 8_000L)
+            assertEquals(1, entriesA.size)
+            assertEquals(5_000L, entriesA[0].deletedAt)
+            assertEquals(7_000L, entriesA[0].restoredAt)
+            assertFalse(entriesA[0].isCurrentlyDeleted)
+
+            // 持久化重载后 restoredAt 保持不丢
+            val reloadedA = TombstoneStore(File(dir, "tomb_a.json")) { "dev-A" }
+            assertEquals(7_000L, reloadedA.all(nowMs = 8_000L).single().restoredAt)
+
+            // 2. 设备 B 仅同步过 t=5000 的删除墓碑（restoredAt=0），与设备 A 合并后应收敛为已恢复
+            val staleTombB = listOf(
+                DeletedEntry(entityId, DeletedEntry.TYPE_NOVEL, deletedAt = 5_000L, deviceId = "dev-A", revision = 1L, restoredAt = 0L)
+            )
+            val novel = ShelfItem(
+                book = Book(name = "重加之书", url = "https://book.test/readd", sourceId = "qq"),
+                addedAt = 7_000L,
+                lastReadAt = 7_000L,
+            )
+            val cloudA = ShijuanBackup.BackupData(
+                exportedAt = 8_000L,
+                novels = listOf(novel),
+                comics = emptyList(),
+                progresses = emptyMap(),
+                tombstones = entriesA,
+            )
+            val localB = ShijuanBackup.BackupData(
+                exportedAt = 6_000L,
+                novels = emptyList(),
+                comics = emptyList(),
+                progresses = emptyMap(),
+                tombstones = staleTombB,
+            )
+            val merged = ShijuanBackup.mergeBackupData(localB, cloudA, nowMs = 8_000L)
+            assertEquals(1, merged.novels.size)
+            assertEquals(7_000L, merged.tombstones.single().restoredAt)
+            assertFalse(merged.tombstones.single().isCurrentlyDeleted)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun watermarkAwareGcAdvancesHorizonOnlyWhenAllActiveDevicesAcked() {
+        val dayMs = 24L * 3600L * 1000L
+        val deletedAt = 10L * dayMs
+        val now = 60L * dayMs // 仅过 50 天（< 180 天 TTL）
+        val tomb = DeletedEntry("n-ack", DeletedEntry.TYPE_NOTE, deletedAt, "dev-A", 1L)
+
+        // 场景 1：设备 B 尚未确认（watermark = 5d < deletedAt），不得提前 GC
+        val resNotAcked = TombstoneLogic.mergeAndPruneWithHorizon(
+            local = listOf(tomb),
+            remote = emptyList(),
+            existingHorizonMs = 0L,
+            deviceWatermarks = mapOf("dev-A" to now, "dev-B" to 5L * dayMs),
+            nowMs = now,
+        )
+        assertEquals(1, resNotAcked.tombstones.size)
+        assertEquals(0L, resNotAcked.tombstoneHorizonMs)
+
+        // 场景 2：所有活跃设备（A 和 B）均在 deletedAt + 30d 之后完成过同步 -> 可安全 GC 并推进 horizon
+        val resAllAcked = TombstoneLogic.mergeAndPruneWithHorizon(
+            local = listOf(tomb),
+            remote = emptyList(),
+            existingHorizonMs = 0L,
+            deviceWatermarks = mapOf(
+                "dev-A" to now,
+                "dev-B" to (deletedAt + DeletedEntry.ACK_SAFETY_BUFFER_MS + 1_000L),
+            ),
+            nowMs = now,
+        )
+        assertTrue(resAllAcked.tombstones.isEmpty())
+        assertEquals(deletedAt, resAllAcked.tombstoneHorizonMs)
+        assertEquals(1, resAllAcked.prunedCount)
+    }
+
+    @Test
+    fun shijuanBackupV5RoundTripsHorizonWatermarksAndRestoredAtAndIgnoresWatermarksInFingerprint() {
+        val v5 = ShijuanBackup.BackupData(
+            exportedAt = 1_765_780_005_000L,
+            novels = emptyList(),
+            comics = emptyList(),
+            progresses = emptyMap(),
+            tombstones = listOf(
+                DeletedEntry(
+                    entityId = "n-restored",
+                    entityType = DeletedEntry.TYPE_NOTE,
+                    deletedAt = 1_765_780_000_000L,
+                    deviceId = "dev-A",
+                    revision = 2L,
+                    restoredAt = 1_765_780_003_000L,
+                )
+            ),
+            tombstoneHorizonMs = 1_765_700_000_000L,
+            deviceWatermarks = mapOf("dev-A" to 1_765_780_005_000L, "dev-B" to 1_765_770_000_000L),
+        )
+
+        val encoded = ShijuanBackup.encode(v5)
+        val decoded = ShijuanBackup.parseFromBytes(encoded)
+        assertEquals(1_765_700_000_000L, decoded.tombstoneHorizonMs)
+        assertEquals(mapOf("dev-A" to 1_765_780_005_000L, "dev-B" to 1_765_770_000_000L), decoded.deviceWatermarks)
+        assertEquals(1, decoded.tombstones.size)
+        assertEquals(1_765_780_003_000L, decoded.tombstones[0].restoredAt)
+
+        // v4 向下兼容读取
+        val v4Bytes = ShijuanBackup.encodeWithVersion(v5, version = 4)
+        val v4Decoded = ShijuanBackup.parseFromBytes(v4Bytes)
+        assertEquals(0L, v4Decoded.tombstoneHorizonMs)
+        assertTrue(v4Decoded.deviceWatermarks.isEmpty())
+        assertEquals(1, v4Decoded.tombstones.size)
+        assertEquals(0L, v4Decoded.tombstones[0].restoredAt)
+
+        // 仅设备水位时间戳变化不应改变内容指纹（避免无意义空转上传）
+        val sameContentDiffWatermark = v5.copy(deviceWatermarks = mapOf("dev-A" to 1_765_799_999_999L))
+        assertEquals(
+            ShijuanBackup.contentFingerprint(v5),
+            ShijuanBackup.contentFingerprint(sameContentDiffWatermark),
+        )
+    }
 }
+

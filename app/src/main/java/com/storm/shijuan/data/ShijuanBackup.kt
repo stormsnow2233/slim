@@ -35,7 +35,8 @@ object ShijuanBackup {
     private const val FORMAT_VERSION_V1 = 1
     private const val FORMAT_VERSION_V2 = 2
     private const val FORMAT_VERSION_V3 = 3
-    private const val FORMAT_VERSION = 4
+    private const val FORMAT_VERSION_V4 = 4
+    private const val FORMAT_VERSION = 5
     private const val FLAG_GZIP_MASKED = 0x0001
     private const val HEADER_SIZE = 24
     private const val MAX_STR_BYTES = 2 * 1024 * 1024 // 2 MB 防畸形文件保护
@@ -51,6 +52,8 @@ object ShijuanBackup {
         val highlights: Map<String, Map<Int, List<String>>> = emptyMap(),
         val notes: List<BookNoteEntry> = emptyList(),
         val tombstones: List<DeletedEntry> = emptyList(),
+        val tombstoneHorizonMs: Long = 0L,
+        val deviceWatermarks: Map<String, Long> = emptyMap(),
     )
 
     data class ImportResult(
@@ -70,6 +73,8 @@ object ShijuanBackup {
         val comicRecords = store.comicRecords().filter { it.comic.sourceId != "jm" }
         val finishedBooks = store.finishedBooks()
         val tombstones = store.tombstoneStore.all()
+        val tombstoneHorizonMs = store.tombstoneStore.horizonMs()
+        val deviceWatermarks = store.tombstoneStore.watermarks()
 
         val allNovelUrls = LinkedHashSet<String>()
         for (item in novels) if (item.book.url.isNotBlank()) allNovelUrls.add(item.book.url)
@@ -100,13 +105,15 @@ object ShijuanBackup {
             highlights = highlights,
             notes = notes,
             tombstones = tombstones,
+            tombstoneHorizonMs = tombstoneHorizonMs,
+            deviceWatermarks = deviceWatermarks,
         )
     }
 
     fun exportToBytes(store: Store, includeHighlights: Boolean = true): ByteArray =
         encode(snapshotFromStore(store, includeHighlights))
 
-    /** 计算与 exportedAt 无关的稳定内容指纹（用于自动同步判断本地/云端是否真正有变动） */
+    /** 计算与 exportedAt / deviceWatermarks 无关的稳定内容指纹（用于自动同步判断本地/云端是否真正有变动） */
     fun contentFingerprint(data: BackupData): String {
         val canonical = BackupData(
             exportedAt = 0L,
@@ -120,7 +127,11 @@ object ShijuanBackup {
                 .sortedBy { it.key }
                 .associate { (u, chMap) -> u to chMap.toSortedMap() },
             notes = data.notes.sortedWith(compareBy({ it.bookUrl }, { it.chapterIndex }, { it.id })),
-            tombstones = data.tombstones.sortedWith(compareBy({ it.entityType }, { it.entityId }, { it.deletedAt }, { it.revision })),
+            tombstones = data.tombstones.sortedWith(
+                compareBy({ it.entityType }, { it.entityId }, { it.deletedAt }, { it.restoredAt }, { it.revision })
+            ),
+            tombstoneHorizonMs = data.tombstoneHorizonMs,
+            deviceWatermarks = emptyMap(),
         )
         val raw = buildBinaryPayload(canonical, FORMAT_VERSION)
         return CloudSyncCrypto.sha256Hex(raw)
@@ -128,23 +139,42 @@ object ShijuanBackup {
 
     /**
      * 智能双向合并两份备份：
-     * - 优先合并并 GC 裁剪删除墓碑（90 天 / 2000 条），按 LWW 时间戳仲裁防离线设备数据复活
-     * - 书架取并集后过滤有效墓碑；同书按最新 lastReadAt 保留较新阅读进度，保留较早 addedAt 与更完整元数据
-     * - 漫画记录、小说阅读记忆按最新 lastReadAt 合并
-     * - 已读完记录取并集（保留较新完成时间）
-     * - 结构化笔记按 id/内容合并并应用墓碑过滤，旧版划线同步剔除已被墓碑删除的条目
+     * - 维护设备确认水位（deviceWatermarks）与墓碑地平线（tombstoneHorizonMs）
+     * - 优先合并并水位感知 GC 裁剪删除墓碑（180 天 / 全活跃设备已确认 + 30 天缓冲 / 2000 条上限）
+     * - 若本机为超长期离线设备（localLastSyncAt < remote.tombstoneHorizonMs），自动丢弃本机在云端地平线之前且云端已不存在的旧数据，防止 GC 后复活，同时保留地平线之后的新增/编辑内容
+     * - 重新添加的条目保留 restoredAt > deletedAt 墓碑记录，保证多设备一致收敛
      */
     fun mergeBackupData(
         local: BackupData,
         remote: BackupData,
         includeNewShelfBooks: Boolean = true,
         nowMs: Long = maxOf(System.currentTimeMillis(), maxOf(local.exportedAt, remote.exportedAt)),
+        localLastSyncAt: Long = 0L,
+        localDeviceId: String = "",
     ): BackupData {
-        // 0. 合并删除墓碑（按 90 天窗口 + 2000 上限裁剪）
-        val mergedTombstones = TombstoneLogic.mergeAndPrune(local.tombstones, remote.tombstones, nowMs = nowMs)
+        // 0. 合并设备确认水位与删除墓碑（含墓碑地平线推进）
+        val mergedWatermarks = TombstoneLogic.mergeDeviceWatermarks(
+            local = local.deviceWatermarks,
+            remote = remote.deviceWatermarks,
+            currentDeviceId = localDeviceId,
+            nowMs = nowMs,
+        )
+        val tombPrune = TombstoneLogic.mergeAndPruneWithHorizon(
+            local = local.tombstones,
+            remote = remote.tombstones,
+            existingHorizonMs = maxOf(local.tombstoneHorizonMs, remote.tombstoneHorizonMs),
+            deviceWatermarks = mergedWatermarks,
+            nowMs = nowMs,
+        )
+        val mergedTombstones = tombPrune.tombstones
+        val mergedHorizon = tombPrune.tombstoneHorizonMs
         val novelTombstones = TombstoneLogic.indexByType(mergedTombstones, DeletedEntry.TYPE_NOVEL)
         val comicTombstones = TombstoneLogic.indexByType(mergedTombstones, DeletedEntry.TYPE_COMIC)
         val noteTombstones = TombstoneLogic.indexByType(mergedTombstones, DeletedEntry.TYPE_NOTE)
+
+        // 超长期离线设备恢复策略：本机上次同步早于云端已 GC 的墓碑地平线
+        val staleLocal = TombstoneLogic.isStaleDevice(localLastSyncAt, remote.tombstoneHorizonMs)
+        val remoteHorizon = remote.tombstoneHorizonMs
 
         // 1. 漫画阅读记录先合并（为漫画书架 LWW 墓碑仲裁提供最新时间戳）
         val comicRecMap = LinkedHashMap<String, ComicRecord>()
@@ -157,10 +187,16 @@ object ShijuanBackup {
         val mergedComicRecords = comicRecMap.values.sortedByDescending { it.lastReadAt }.take(60)
         val comicReadTimeByUrl = comicRecMap.mapValues { it.value.lastReadAt }
 
-        // 2. 小说书架合并 + 墓碑过滤
+        // 2. 小说书架合并 + 墓碑过滤 + 长期离线预地平线防复活
+        val remoteNovelKeys = remote.novels.mapTo(HashSet()) { it.book.url to it.book.sourceId }
         val novelMap = LinkedHashMap<Pair<String, String>, ShelfItem>()
         for (item in local.novels) {
-            novelMap[item.book.url to item.book.sourceId] = item
+            val key = item.book.url to item.book.sourceId
+            val itemTs = maxOf(item.lastReadAt, item.addedAt)
+            if (staleLocal && key !in remoteNovelKeys && itemTs <= remoteHorizon) {
+                continue
+            }
+            novelMap[key] = item
         }
         for (item in remote.novels) {
             val key = item.book.url to item.book.sourceId
@@ -175,9 +211,18 @@ object ShijuanBackup {
             .filterNot { TombstoneLogic.isNovelDeleted(it, novelTombstones) }
             .sortedByDescending { maxOf(it.lastReadAt, it.addedAt) }
 
-        // 3. 漫画书架合并 + 墓碑过滤
+        // 3. 漫画书架合并 + 墓碑过滤 + 长期离线预地平线防复活
+        val remoteComicKeys = remote.comics.mapTo(HashSet()) { it.url to it.sourceId }
         val comicMap = LinkedHashMap<Pair<String, String>, Comic>()
-        for (c in local.comics) if (c.sourceId != "jm") comicMap[c.url to c.sourceId] = c
+        for (c in local.comics) {
+            if (c.sourceId == "jm") continue
+            val key = c.url to c.sourceId
+            val cTs = comicReadTimeByUrl[c.url] ?: 0L
+            if (staleLocal && key !in remoteComicKeys && cTs <= remoteHorizon) {
+                continue
+            }
+            comicMap[key] = c
+        }
         for (c in remote.comics) {
             if (c.sourceId == "jm") continue
             val key = c.url to c.sourceId
@@ -237,11 +282,22 @@ object ShijuanBackup {
             compareByDescending<FinishedBookRecord> { it.finishedDate }.thenByDescending { it.finishedAtMs }
         )
 
-        // 7. 结构化阅读笔记合并 + 墓碑过滤
-        val mergedNotes = NoteQueryEngine.mergeNotes(local.notes, remote.notes, mergedTombstones)
+        // 7. 结构化阅读笔记合并 + 墓碑过滤 + 长期离线预地平线防复活
+        val remoteNoteIds = remote.notes.mapTo(HashSet()) { it.id }
+        val staleDroppedQuotes = HashSet<Triple<String, Int, String>>()
+        val effectiveLocalNotes = if (staleLocal) {
+            local.notes.filter { n ->
+                val drop = n.id !in remoteNoteIds && n.updatedAt <= remoteHorizon
+                if (drop) staleDroppedQuotes.add(Triple(n.bookUrl.trim(), n.chapterIndex, n.quote.trim()))
+                !drop
+            }
+        } else {
+            local.notes
+        }
+        val mergedNotes = NoteQueryEngine.mergeNotes(effectiveLocalNotes, remote.notes, mergedTombstones)
 
-        // 收集被墓碑淘汰的笔记原文，防止通过旧版 highlights 映射重新复活
-        val deletedQuoteKeys = HashSet<Triple<String, Int, String>>()
+        // 收集被墓碑淘汰或长期离线过滤掉的笔记原文，防止通过旧版 highlights 映射重新复活
+        val deletedQuoteKeys = HashSet<Triple<String, Int, String>>(staleDroppedQuotes)
         if (noteTombstones.isNotEmpty()) {
             for (n in local.notes + remote.notes) {
                 if (TombstoneLogic.isNoteDeleted(n, noteTombstones)) {
@@ -250,16 +306,17 @@ object ShijuanBackup {
             }
         }
 
-        // 8. 旧版划线映射取并集并剔除已墓碑删除条目
+        // 8. 旧版划线映射取并集并剔除已墓碑删除条目（超长期离线设备不再带回未在云端出现的旧版纯文本划线）
         val mergedHighlights = LinkedHashMap<String, Map<Int, List<String>>>()
         val projectedFromNotes = NoteQueryEngine.toLegacyHighlightsMap(mergedNotes)
+        val localHlEffective = if (staleLocal) emptyMap() else local.highlights
         val allHlUrls = LinkedHashSet<String>().apply {
-            addAll(local.highlights.keys)
+            addAll(localHlEffective.keys)
             addAll(remote.highlights.keys)
             addAll(projectedFromNotes.keys)
         }
         for (url in allHlUrls) {
-            val lm = local.highlights[url].orEmpty()
+            val lm = localHlEffective[url].orEmpty()
             val rm = remote.highlights[url].orEmpty()
             val pm = projectedFromNotes[url].orEmpty()
             val chMap = LinkedHashMap<Int, List<String>>()
@@ -286,6 +343,8 @@ object ShijuanBackup {
             highlights = mergedHighlights,
             notes = mergedNotes,
             tombstones = mergedTombstones,
+            tombstoneHorizonMs = mergedHorizon,
+            deviceWatermarks = mergedWatermarks,
         )
     }
 
@@ -447,7 +506,11 @@ object ShijuanBackup {
         for ((bookUrl, chMap) in effective.highlights) {
             store.saveBookHighlightsMap(bookUrl, chMap)
         }
-        store.tombstoneStore.replaceAll(effective.tombstones)
+        store.tombstoneStore.replaceAll(
+            newEntries = effective.tombstones,
+            newHorizonMs = effective.tombstoneHorizonMs,
+            newWatermarks = effective.deviceWatermarks,
+        )
         if (overwrite || effective.notes.isNotEmpty() || effective.tombstones.any { it.entityType == DeletedEntry.TYPE_NOTE }) {
             store.notesStore.replaceAllNotes(effective.notes, notify = true)
         }
@@ -568,7 +631,7 @@ object ShijuanBackup {
                 }
             }
 
-            if (version >= FORMAT_VERSION) {
+            if (version >= FORMAT_VERSION_V4) {
                 out.writeInt(data.tombstones.size)
                 for (t in data.tombstones) {
                     writeStr(out, t.entityId)
@@ -576,6 +639,19 @@ object ShijuanBackup {
                     out.writeLong(t.deletedAt)
                     writeStr(out, t.deviceId)
                     out.writeLong(t.revision)
+                }
+            }
+
+            if (version >= FORMAT_VERSION) {
+                out.writeLong(data.tombstoneHorizonMs)
+                out.writeInt(data.deviceWatermarks.size)
+                for ((devId, ts) in data.deviceWatermarks) {
+                    writeStr(out, devId)
+                    out.writeLong(ts)
+                }
+                out.writeInt(data.tombstones.size)
+                for (t in data.tombstones) {
+                    out.writeLong(t.restoredAt)
                 }
             }
         }
@@ -756,7 +832,7 @@ object ShijuanBackup {
                 emptyList()
             }
 
-            val tombstones = if (version >= FORMAT_VERSION) {
+            val rawTombstones = if (version >= FORMAT_VERSION_V4) {
                 val tombCount = inp.readInt().coerceAtLeast(0)
                 val list = ArrayList<DeletedEntry>(tombCount.coerceAtMost(10000))
                 repeat(tombCount) {
@@ -765,21 +841,49 @@ object ShijuanBackup {
                     val deletedAt = inp.readLong()
                     val deviceId = readStr(inp)
                     val revision = inp.readLong().coerceAtLeast(1L)
-                    if (entityId.isNotBlank() && entityType.isNotBlank() && deletedAt > 0L) {
-                        list.add(
-                            DeletedEntry(
-                                entityId = entityId,
-                                entityType = entityType,
-                                deletedAt = deletedAt,
-                                deviceId = deviceId,
-                                revision = revision,
-                            )
+                    list.add(
+                        DeletedEntry(
+                            entityId = entityId,
+                            entityType = entityType,
+                            deletedAt = deletedAt,
+                            deviceId = deviceId,
+                            revision = revision,
                         )
-                    }
+                    )
                 }
                 list
             } else {
                 emptyList()
+            }
+
+            var tombstoneHorizonMs = 0L
+            val deviceWatermarks = LinkedHashMap<String, Long>()
+            val tombstones = if (version >= FORMAT_VERSION) {
+                tombstoneHorizonMs = inp.readLong().coerceAtLeast(0L)
+                val wmCount = inp.readInt().coerceAtLeast(0)
+                repeat(wmCount) {
+                    val devId = readStr(inp)
+                    val ts = inp.readLong()
+                    if (devId.isNotBlank() && ts > 0L) {
+                        deviceWatermarks[devId] = ts
+                    }
+                }
+                val restoredCount = inp.readInt().coerceAtLeast(0)
+                val restoredList = LongArray(restoredCount.coerceAtMost(10000)) { 0L }
+                repeat(restoredCount) { idx ->
+                    val r = inp.readLong().coerceAtLeast(0L)
+                    if (idx < restoredList.size) restoredList[idx] = r
+                }
+                rawTombstones.mapIndexedNotNull { idx, entry ->
+                    if (entry.entityId.isBlank() || entry.entityType.isBlank() || entry.deletedAt <= 0L) {
+                        null
+                    } else {
+                        val r = if (idx < restoredList.size) restoredList[idx] else 0L
+                        if (r > 0L) entry.copy(restoredAt = r) else entry
+                    }
+                }
+            } else {
+                rawTombstones.filter { it.entityId.isNotBlank() && it.entityType.isNotBlank() && it.deletedAt > 0L }
             }
 
             return BackupData(
@@ -793,6 +897,8 @@ object ShijuanBackup {
                 highlights = highlights,
                 notes = notes,
                 tombstones = tombstones,
+                tombstoneHorizonMs = tombstoneHorizonMs,
+                deviceWatermarks = deviceWatermarks,
             )
         }
     }

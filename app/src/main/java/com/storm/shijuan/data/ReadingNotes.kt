@@ -630,7 +630,7 @@ class ReadingNotesStore(
             cleanEntry
         }
         persistNotes()
-        tombstoneStore?.clearDeletion(DeletedEntry.TYPE_NOTE, saved.id)
+        tombstoneStore?.markRestored(DeletedEntry.TYPE_NOTE, saved.id, restoredAt = saved.updatedAt)
         if (tagsDirty) persistTags()
         if (notify) onBookNotesChanged?.invoke(saved.bookUrl)
         return saved

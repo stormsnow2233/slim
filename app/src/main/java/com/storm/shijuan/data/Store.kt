@@ -99,8 +99,9 @@ class Store(val context: Context) {
     fun addToShelf(book: Book): List<ShelfItem> {
         val list = shelf().toMutableList()
         if (list.none { it.book.url == book.url && it.book.sourceId == book.sourceId }) {
-            list.add(0, ShelfItem(book = book, addedAt = System.currentTimeMillis()))
-            tombstoneStore.clearDeletion(DeletedEntry.TYPE_NOVEL, DeletedEntry.novelEntityId(book.sourceId, book.url))
+            val now = System.currentTimeMillis()
+            list.add(0, ShelfItem(book = book, addedAt = now))
+            tombstoneStore.markRestored(DeletedEntry.TYPE_NOVEL, DeletedEntry.novelEntityId(book.sourceId, book.url), restoredAt = now)
             saveShelf(list)
         }
         return list
@@ -533,7 +534,7 @@ class Store(val context: Context) {
         if (comic.sourceId == "jm") return comicShelf()
         val list = comicShelf().toMutableList()
         if (list.none { it.url == comic.url && it.sourceId == comic.sourceId }) list.add(0, comic)
-        tombstoneStore.clearDeletion(DeletedEntry.TYPE_COMIC, DeletedEntry.comicEntityId(comic.sourceId, comic.url))
+        tombstoneStore.markRestored(DeletedEntry.TYPE_COMIC, DeletedEntry.comicEntityId(comic.sourceId, comic.url))
         saveComicShelf(list)
         return list
     }
