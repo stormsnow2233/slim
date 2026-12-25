@@ -537,6 +537,11 @@ object Net {
         }
     }
 
+    /** 清空内存页面缓存（书架追更检查或手动刷新目录时调用，确保拉取最新章节列表） */
+    fun clearPageCache() {
+        synchronized(pageCache) { pageCache.clear() }
+    }
+
     fun get(
         url: String,
         charset: String = "utf-8",

@@ -114,7 +114,7 @@ fun AdaptiveModalBottomSheet(
     }
 }
 
-/** 书籍封面：无图时按书名生成一个稳定的色块底纹；已读完时附加香槟金边框与徽章 */
+/** 书籍封面：无图时按书名生成一个稳定的色块底纹；已读完时附加香槟金边框与徽章；有未看新章节时切换为绿色边框与「更新了X章/话」徽章 */
 @Composable
 fun BookCover(
     cover: String,
@@ -122,8 +122,10 @@ fun BookCover(
     modifier: Modifier = Modifier,
     corner: Dp = 8.dp,
     finished: Boolean = false,
+    updatedBadgeText: String = "",
 ) {
     val einkMode = LocalEinkMode.current
+    val hasUpdate = updatedBadgeText.isNotBlank()
     val palette = listOf(
         Color(0xFF8C5A2B), Color(0xFF6B7A5A), Color(0xFF7A5560),
         Color(0xFF4F6B78), Color(0xFF8A6A3A), Color(0xFF6A5A78),
@@ -133,21 +135,36 @@ fun BookCover(
     val grayscaleFilter = remember(einkMode) {
         if (einkMode) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
     }
-    val finishedBorderModifier = if (finished) {
-        val borderBrush = if (einkMode) {
-            Brush.linearGradient(listOf(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurface))
-        } else {
-            Brush.linearGradient(
-                listOf(
-                    Color(0xFFF6D365),
-                    Color(0xFFD49B35),
-                    Color(0xFFF2C85B),
-                ),
-            )
+    val statusBorderModifier = when {
+        hasUpdate -> {
+            val borderBrush = if (einkMode) {
+                Brush.linearGradient(listOf(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurface))
+            } else {
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF4ADE80),
+                        Color(0xFF16A34A),
+                        Color(0xFF22C55E),
+                    ),
+                )
+            }
+            Modifier.border(width = 2.4.dp, brush = borderBrush, shape = shape)
         }
-        Modifier.border(width = 2.4.dp, brush = borderBrush, shape = shape)
-    } else {
-        Modifier
+        finished -> {
+            val borderBrush = if (einkMode) {
+                Brush.linearGradient(listOf(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurface))
+            } else {
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFFF6D365),
+                        Color(0xFFD49B35),
+                        Color(0xFFF2C85B),
+                    ),
+                )
+            }
+            Modifier.border(width = 2.4.dp, brush = borderBrush, shape = shape)
+        }
+        else -> Modifier
     }
 
     Box(
@@ -157,7 +174,7 @@ fun BookCover(
                 if (einkMode) Brush.linearGradient(listOf(color, color))
                 else Brush.linearGradient(listOf(color, color.copy(alpha = 0.72f)))
             )
-            .then(finishedBorderModifier)
+            .then(statusBorderModifier)
     ) {
         if (cover.isNotBlank()) {
             val ctx = LocalContext.current
@@ -201,23 +218,30 @@ fun BookCover(
             }
         }
 
-        if (finished) {
+        if (hasUpdate || finished) {
+            val badgeBg = when {
+                einkMode -> MaterialTheme.colorScheme.onSurface
+                hasUpdate -> Color(0xEB16A34A)
+                else -> Color(0xE6C98F28)
+            }
+            val badgeText = if (hasUpdate) updatedBadgeText else "已读完"
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
                     .background(
-                        color = if (einkMode) MaterialTheme.colorScheme.onSurface else Color(0xE6C98F28),
+                        color = badgeBg,
                         shape = RoundedCornerShape(999.dp),
                     )
                     .padding(horizontal = 5.dp, vertical = 1.5.dp),
             ) {
                 Text(
-                    text = "已读完",
+                    text = badgeText,
                     color = if (einkMode) MaterialTheme.colorScheme.surface else Color.White,
                     fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -236,12 +236,37 @@ fun SettingsScreen(
             // ── 书源管理 ──
             MiuixSectionHeader("书源与内容")
             val enabledCount = remember { store.enabledSources().size }
+            var shelfUpdateCheck by remember { mutableStateOf(store.isShelfUpdateCheckEnabled()) }
+            var shelfUpdateNotify by remember { mutableStateOf(store.isShelfUpdateNotifyEnabled()) }
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "书源管理",
                     subtitle = "已启用 $enabledCount 个书源",
                     icon = Icons.Rounded.Layers,
                     onClick = onOpenSources,
+                )
+                MiuixDivider(hasIcon = true)
+                MiuixSwitchPreference(
+                    title = "书架追更提醒",
+                    subtitle = "检测新章节并切换为绿色边框",
+                    icon = Icons.Rounded.NewReleases,
+                    checked = shelfUpdateCheck,
+                    onCheckedChange = { on ->
+                        shelfUpdateCheck = on
+                        store.setShelfUpdateCheckEnabled(on)
+                    },
+                )
+                MiuixDivider(hasIcon = true)
+                MiuixSwitchPreference(
+                    title = "追更消息通知",
+                    subtitle = "发现未看新章节时发送系统通知",
+                    icon = Icons.Rounded.NotificationsActive,
+                    checked = shelfUpdateNotify,
+                    enabled = shelfUpdateCheck,
+                    onCheckedChange = { on ->
+                        shelfUpdateNotify = on
+                        store.setShelfUpdateNotifyEnabled(on)
+                    },
                 )
                 if (jmEnabled) {
                     MiuixDivider(hasIcon = true)

@@ -38,6 +38,9 @@ class Store(val context: Context) {
     /** 漫画记忆的版本号：改动后让界面自动刷新 */
     var comicTick by mutableIntStateOf(0)
         private set
+    /** 书架追更状态版本号：检测更新或阅读新章后驱动封面绿边与徽章即时刷新 */
+    var shelfUpdateTick by mutableIntStateOf(0)
+        private set
 
     fun notifyShelfChanged() {
         shelfTick++
@@ -66,6 +69,7 @@ class Store(val context: Context) {
 
     fun removeFromShelf(bookUrl: String, sourceId: String): List<ShelfItem> {
         val list = shelf().filterNot { it.book.url == bookUrl && it.book.sourceId == sourceId }
+        removeShelfUpdateRecord(bookUrl, sourceId, isComic = false)
         saveShelf(list)
         return list
     }
@@ -80,16 +84,25 @@ class Store(val context: Context) {
         val list = shelf().toMutableList()
         val idx = list.indexOfFirst { it.book.url == book.url && it.book.sourceId == book.sourceId }
         if (idx >= 0) {
+            val resolvedTotal = if (total > 0) total else list[idx].totalChapters
             list[idx] = list[idx].copy(
                 chapterIndex = chapterIndex,
                 chapterName = chapterName,
                 progress = progress,
                 pageIndex = pageIndex,
                 lastReadAt = System.currentTimeMillis(),
-                totalChapters = if (total > 0) total else list[idx].totalChapters,
+                totalChapters = resolvedTotal,
                 book = if (list[idx].book.cover.isBlank() && book.cover.isNotBlank()) book else list[idx].book,
             )
             saveShelf(list)
+            markShelfChapterRead(
+                isComic = false,
+                sourceId = book.sourceId,
+                url = book.url,
+                name = book.name,
+                chapterIndex = chapterIndex,
+                totalChapters = resolvedTotal,
+            )
         }
         return list
     }
@@ -424,6 +437,7 @@ class Store(val context: Context) {
 
     fun removeComicFromShelf(comic: Comic): List<Comic> {
         val list = comicShelf().filterNot { it.url == comic.url && it.sourceId == comic.sourceId }
+        removeShelfUpdateRecord(comic.url, comic.sourceId, isComic = true)
         saveComicShelf(list)
         return list
     }
@@ -558,6 +572,17 @@ class Store(val context: Context) {
         if (idx >= 0) list[idx] = rec else list.add(0, rec)
         val sorted = list.sortedByDescending { it.lastReadAt }.take(40)
         sp.edit().putString("comic_records", ComicRecord.listToJson(sorted)).apply()
+        if (inComicShelf(comic)) {
+            val localTotal = runCatching { ComicDownloader.localChapters(comic).size }.getOrDefault(0)
+            markShelfChapterRead(
+                isComic = true,
+                sourceId = comic.sourceId,
+                url = comic.url,
+                name = comic.name,
+                chapterIndex = chapterIndex,
+                totalChapters = localTotal,
+            )
+        }
         notifyShelfChanged()
     }
 
@@ -1208,6 +1233,13 @@ class Store(val context: Context) {
             ),
         )
         saveFinishedList(list)
+        markShelfUpdateFinished(
+            isComic = false,
+            sourceId = book.sourceId,
+            url = book.url,
+            name = book.name,
+            knownTotal = loadToc(book.url).size,
+        )
     }
 
     fun markComicFinished(comic: Comic, finishedDate: String = ReadingStatsStore.todayKey()) {
@@ -1228,6 +1260,13 @@ class Store(val context: Context) {
             ),
         )
         saveFinishedList(list)
+        markShelfUpdateFinished(
+            isComic = true,
+            sourceId = comic.sourceId,
+            url = comic.url,
+            name = comic.name,
+            knownTotal = runCatching { ComicDownloader.localChapters(comic).size }.getOrDefault(0),
+        )
     }
 
     fun updateFinishedDate(key: String, finishedDate: String) {
@@ -1451,6 +1490,131 @@ class Store(val context: Context) {
             put("lastRemoteDevice", cfg.lastRemoteDevice)
         }
         sp.edit().putString("cloud_sync_cfg_v1", o.toString()).apply()
+    }
+
+    // ── 书架追更提醒（记录在架作品最新章节数与未看更新数） ──
+    @Synchronized
+    fun shelfUpdateRecords(): Map<String, ShelfUpdateRecord> =
+        ShelfUpdateRecord.mapFromJson(sp.getString("shelf_updates_v1", null))
+
+    @Synchronized
+    fun shelfUpdateRecordOf(key: String): ShelfUpdateRecord? = shelfUpdateRecords()[key]
+
+    fun shelfUpdateForNovel(book: Book): ShelfUpdateRecord? =
+        shelfUpdateRecordOf(ShelfUpdateRecord.keyOf(book.url, book.sourceId, isComic = false))
+
+    fun shelfUpdateForComic(comic: Comic): ShelfUpdateRecord? =
+        shelfUpdateRecordOf(ShelfUpdateRecord.keyOf(comic.url, comic.sourceId, isComic = true))
+
+    @Synchronized
+    fun saveShelfUpdateRecords(map: Map<String, ShelfUpdateRecord>) {
+        sp.edit().putString("shelf_updates_v1", ShelfUpdateRecord.mapToJson(map)).apply()
+        shelfUpdateTick++
+    }
+
+    @Synchronized
+    fun putShelfUpdateRecord(record: ShelfUpdateRecord) {
+        val map = ShelfUpdateRecord.mapFromJson(sp.getString("shelf_updates_v1", null))
+        map[record.key] = record
+        sp.edit().putString("shelf_updates_v1", ShelfUpdateRecord.mapToJson(map)).apply()
+        shelfUpdateTick++
+    }
+
+    @Synchronized
+    fun removeShelfUpdateRecord(url: String, sourceId: String, isComic: Boolean) {
+        val map = ShelfUpdateRecord.mapFromJson(sp.getString("shelf_updates_v1", null))
+        val key = ShelfUpdateRecord.keyOf(url, sourceId, isComic)
+        if (map.remove(key) != null) {
+            sp.edit().putString("shelf_updates_v1", ShelfUpdateRecord.mapToJson(map)).apply()
+            shelfUpdateTick++
+        }
+    }
+
+    @Synchronized
+    fun markShelfChapterRead(
+        isComic: Boolean,
+        sourceId: String,
+        url: String,
+        name: String,
+        chapterIndex: Int,
+        totalChapters: Int,
+    ) {
+        if (url.isBlank()) return
+        val map = ShelfUpdateRecord.mapFromJson(sp.getString("shelf_updates_v1", null))
+        val key = ShelfUpdateRecord.keyOf(url, sourceId, isComic)
+        val existing = map[key]
+        val updated = ShelfUpdateLogic.onChapterRead(
+            existing = existing,
+            isComic = isComic,
+            sourceId = sourceId,
+            url = url,
+            name = name,
+            chapterIndex = chapterIndex,
+            totalChapters = totalChapters,
+        ) ?: return
+        if (updated != existing) {
+            map[key] = updated
+            sp.edit().putString("shelf_updates_v1", ShelfUpdateRecord.mapToJson(map)).apply()
+            shelfUpdateTick++
+        }
+    }
+
+    @Synchronized
+    fun markShelfUpdateFinished(
+        isComic: Boolean,
+        sourceId: String,
+        url: String,
+        name: String,
+        knownTotal: Int,
+    ) {
+        if (url.isBlank()) return
+        val map = ShelfUpdateRecord.mapFromJson(sp.getString("shelf_updates_v1", null))
+        val key = ShelfUpdateRecord.keyOf(url, sourceId, isComic)
+        val existing = map[key]
+        val updated = ShelfUpdateLogic.onMarkedFinished(
+            existing = existing,
+            isComic = isComic,
+            sourceId = sourceId,
+            url = url,
+            name = name,
+            knownTotalChapters = knownTotal,
+        ) ?: return
+        if (updated != existing) {
+            map[key] = updated
+            sp.edit().putString("shelf_updates_v1", ShelfUpdateRecord.mapToJson(map)).apply()
+            shelfUpdateTick++
+        }
+    }
+
+    @Synchronized
+    fun markShelfUpdateSeen(url: String, sourceId: String, isComic: Boolean) {
+        val map = ShelfUpdateRecord.mapFromJson(sp.getString("shelf_updates_v1", null))
+        val key = ShelfUpdateRecord.keyOf(url, sourceId, isComic)
+        val existing = map[key] ?: return
+        val updated = ShelfUpdateLogic.markSeen(existing)
+        if (updated != existing) {
+            map[key] = updated
+            sp.edit().putString("shelf_updates_v1", ShelfUpdateRecord.mapToJson(map)).apply()
+            shelfUpdateTick++
+        }
+    }
+
+    fun unreadShelfUpdateCount(): Int = shelfUpdateRecords().values.count { it.unreadCount > 0 }
+
+    fun isShelfUpdateCheckEnabled(): Boolean = sp.getBoolean("shelf_update_check_enabled", true)
+    fun setShelfUpdateCheckEnabled(enabled: Boolean) {
+        sp.edit().putBoolean("shelf_update_check_enabled", enabled).apply()
+        ShelfUpdateManager.syncPeriodicSchedule(context, enabled)
+    }
+
+    fun isShelfUpdateNotifyEnabled(): Boolean = sp.getBoolean("shelf_update_notify_enabled", true)
+    fun setShelfUpdateNotifyEnabled(enabled: Boolean) {
+        sp.edit().putBoolean("shelf_update_notify_enabled", enabled).apply()
+    }
+
+    fun lastShelfUpdateCheckAt(): Long = sp.getLong("shelf_update_last_check_at", 0L)
+    fun setLastShelfUpdateCheckAt(ts: Long) {
+        sp.edit().putLong("shelf_update_last_check_at", ts).apply()
     }
 
     /** 清除离线缓存；保留书架、阅读进度、搜索历史和应用设置。 */
