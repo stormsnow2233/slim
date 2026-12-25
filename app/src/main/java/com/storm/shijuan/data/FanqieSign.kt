@@ -186,11 +186,13 @@ internal object FanqieSign {
     }
 
     fun b64Decode(s: String): ByteArray {
-        val clean = s.filter { it.code > 32 }
-        val out = java.io.ByteArrayOutputStream(clean.length * 3 / 4)
+        val out = ByteArray(s.length * 3 / 4 + 3)
+        var pos = 0
         var buffer = 0
         var bits = 0
-        for (c in clean) {
+        for (i in 0 until s.length) {
+            val c = s[i]
+            if (c.code <= 32) continue
             if (c == '=') break
             val v = when (c) {
                 in 'A'..'Z' -> c - 'A'
@@ -204,15 +206,19 @@ internal object FanqieSign {
             bits += 6
             if (bits >= 8) {
                 bits -= 8
-                out.write((buffer ushr bits) and 0xFF)
+                out[pos++] = ((buffer ushr bits) and 0xFF).toByte()
             }
         }
-        return out.toByteArray()
+        return if (pos == out.size) out else out.copyOf(pos)
     }
 
     // ------------------------------------------------------------------
     //  SM3
     // ------------------------------------------------------------------
+
+    private val SM3_TJ_ROT = IntArray(64) { j ->
+        rol32(if (j < 16) 0x79CC4519 else 0x7A879D8A, j)
+    }
 
     private fun sm3P0(x: Int): Int = x xor rol32(x, 9) xor rol32(x, 17)
     private fun sm3P1(x: Int): Int = x xor rol32(x, 15) xor rol32(x, 23)
@@ -243,9 +249,9 @@ internal object FanqieSign {
             var a = h[0]; var b = h[1]; var c = h[2]; var d = h[3]
             var e = h[4]; var f = h[5]; var g = h[6]; var hh = h[7]
             for (j in 0 until 64) {
-                val tj = if (j < 16) 0x79CC4519 else 0x7A879D8A
-                val ss1 = rol32(rol32(a, 12) + e + rol32(tj, j), 7)
-                val ss2 = ss1 xor rol32(a, 12)
+                val a12 = rol32(a, 12)
+                val ss1 = rol32(a12 + e + SM3_TJ_ROT[j], 7)
+                val ss2 = ss1 xor a12
                 val ff = if (j < 16) a xor b xor c else (a and b) or (a and c) or (b and c)
                 val gg = if (j < 16) e xor f xor g else (e and f) or (e.inv() and g)
                 val tt1 = ff + d + ss2 + wp[j]
@@ -317,13 +323,16 @@ internal object FanqieSign {
     )
     private val TT_MAGIC = byteArrayOf(0x74, 0x63, 0x05, 0x10, 0x00, 0x00)
 
-    fun ttEncrypt(data: ByteArray): ByteArray {
+    private val TT_KEY_IV: ByteArray by lazy {
         val prefixHash = sha512(TT_PREFIX)
-        val keyIv = sha512(prefixHash + TT_CONST)
-        val key = keyIv.copyOfRange(0, 16)
-        val iv = keyIv.copyOfRange(16, 32)
+        sha512(prefixHash + TT_CONST)
+    }
+    private val TT_KEY: ByteArray by lazy { TT_KEY_IV.copyOfRange(0, 16) }
+    private val TT_IV: ByteArray by lazy { TT_KEY_IV.copyOfRange(16, 32) }
+
+    fun ttEncrypt(data: ByteArray): ByteArray {
         val plain = sha512(data) + data
-        return TT_MAGIC + TT_PREFIX + cbcEncrypt(plain, key, iv, pad = true)
+        return TT_MAGIC + TT_PREFIX + cbcEncrypt(plain, TT_KEY, TT_IV, pad = true)
     }
 
     // ------------------------------------------------------------------
@@ -411,9 +420,16 @@ internal object FanqieSign {
         return out
     }
 
-    fun xGorgon(query: String, body: ByteArray?, hasBody: Boolean, khronos: Int, rand: Int): String {
+    fun xGorgon(
+        query: String,
+        body: ByteArray?,
+        hasBody: Boolean,
+        khronos: Int,
+        rand: Int,
+        precomputedBodyMd5: ByteArray? = null,
+    ): String {
         val queryMd5 = md5(query.toByteArray(Charsets.UTF_8))
-        val bodyMd5 = if (hasBody && body != null) md5(body) else ByteArray(16)
+        val bodyMd5 = precomputedBodyMd5 ?: if (hasBody && body != null) md5(body) else ByteArray(16)
         val payload = ByteArray(20)
         System.arraycopy(queryMd5, 0, payload, 0, 4)
         System.arraycopy(bodyMd5, 0, payload, 4, 4)
@@ -448,16 +464,18 @@ internal object FanqieSign {
         table[0] = words[0]
         var b0 = words[0]
         var b8 = words[1]
-        val queue = ArrayList<Long>(40)
-        queue.add(words[2])
-        queue.add(words[3])
+        val queue = LongArray(36)
+        queue[0] = words[2]
+        queue[1] = words[3]
+        var head = 0
+        var tail = 2
         for (i in 0 until 34) {
             var x8 = (ror64(b8, 8) + b0) xor i.toLong()
-            queue.add(x8)
+            queue[tail++] = x8
             x8 = x8 xor ror64(b0, 61)
             table[i + 1] = x8
             b0 = x8
-            b8 = queue.removeAt(0)
+            b8 = queue[head++]
         }
         return table
     }
@@ -644,18 +662,22 @@ internal object FanqieSign {
         return out
     }
 
+    private val MEDUSA_EXPANDED_KEYS: Array<Array<IntArray>> by lazy {
+        Array(4) { word -> expandAes(MEDUSA_AES_KEY, word) }
+    }
+
     private fun aesEncryptMedusa(data: ByteArray, iv: ByteArray, khronos: Int): ByteArray {
         val source = data.copyOf()
         val plaintext = IntArray(32)
         for (i in 0 until 31) {
             val at = i * 8
-            var n0 = (source[at].u8() ushr 4) and 2
-            var n1 = n0 or (source[at + 1].u8() and 64)
-            var n2 = n1 or ((source[at + 2].u8() ushr 2) and 1)
-            var n3 = n2 or (((source[at + 3].u8() shl 3) and 0xFF) and 128)
-            var n4 = n3 or ((source[at + 4].u8() ushr 1) and 4)
-            var n5 = n4 or (((source[at + 5].u8() shl 3) and 0xFF) and 16)
-            var n6 = n5 or (((source[at + 6].u8() shl 5) and 0xFF) and 32)
+            val n0 = (source[at].u8() ushr 4) and 2
+            val n1 = n0 or (source[at + 1].u8() and 64)
+            val n2 = n1 or ((source[at + 2].u8() ushr 2) and 1)
+            val n3 = n2 or (((source[at + 3].u8() shl 3) and 0xFF) and 128)
+            val n4 = n3 or ((source[at + 4].u8() ushr 1) and 4)
+            val n5 = n4 or (((source[at + 5].u8() shl 3) and 0xFF) and 16)
+            val n6 = n5 or (((source[at + 6].u8() shl 5) and 0xFF) and 32)
             plaintext[i] = (n6 or ((source[at + 7].u8() ushr 4) and 8)) and 0xFF
         }
         plaintext[31] = 1
@@ -664,7 +686,7 @@ internal object FanqieSign {
         val boxOffset = word * 256
         val con2 = AES_CON2[word]
         val order = AES_ORDER[word]
-        val keys = expandAes(MEDUSA_AES_KEY, word)
+        val keys = MEDUSA_EXPANDED_KEYS[word]
 
         var previous = iv.copyOf()
         val blocks = ByteArray(32)
@@ -765,6 +787,14 @@ internal object FanqieSign {
         return out.toByteArray()
     }
 
+    private val MEDUSA_FIXED1 = hexToBytes("f7e85ffad7d7dc3bd62ac87057cf6118")
+    private val MEDUSA_FIXED2 = hexToBytes("4001000000000000")
+    private val MEDUSA_VERSION = hexToBytes("03000000f7e85ffad7d7dc3bd62ac87057cf6118")
+    private val MEDUSA_NONE_BYTES = "none".toByteArray(Charsets.UTF_8)
+    private val MEDUSA_NESTED by lazy {
+        protoSint(1, 111) + protoSint(2, 10) + protoSint(3, 694367) + protoSint(5, 586952199)
+    }
+
     fun assembleMedusa(
         rawUrl: String,
         body: ByteArray?,
@@ -773,28 +803,28 @@ internal object FanqieSign {
         deviceId: String,
         versionName: String,
         entropy: Entropy,
+        precomputedBodyMd5: ByteArray? = null,
+        precomputedQuerySm3: ByteArray? = null,
     ): String {
-        val bodyMd5 = if (hasBody && body != null) md5(body) else ByteArray(16)
+        val bodyMd5 = precomputedBodyMd5 ?: if (hasBody && body != null) md5(body) else ByteArray(16)
         val q = rawUrl.indexOf('?')
         val queryRaw = if (q >= 0) rawUrl.substring(q + 1) else ""
-        val querySm3 = sm3(queryRaw.toByteArray(Charsets.UTF_8))
+        val queryBytes = queryRaw.toByteArray(Charsets.UTF_8)
+        val querySm3 = precomputedQuerySm3 ?: sm3(queryBytes)
         val ts = le32(khronos)
         val queryBodyTs = hashF13(querySm3, bodyMd5, ts, khronos)
         val check = (((querySm3[0].u8() and 63) shl 14) or 0x18000001 or
             ((queryBodyTs[0].u8() and 63) shl 8))
 
-        val nested = protoSint(1, 111) + protoSint(2, 10) + protoSint(3, 694367) + protoSint(5, 586952199)
         val nested13 = protoSint(1, entropy.nowSecs) + protoSint(2, -2) + protoSint(4, 200)
         val env = protoSint(1, entropy.envLaunch) +
             protoSint(2, 146331399) + protoSint(3, 146331396) + protoSint(5, 7) +
             protoString(6, "v04.06.04.03-bugfix") + protoSint(7, entropy.envPid) +
             protoBytes(12, deviceProto(deviceId)) + protoBytes(13, nested13) +
             protoString(14, versionName)
-        val queryHash = sm3(queryRaw.toByteArray(Charsets.UTF_8) + bodyMd5 + "none".toByteArray(Charsets.UTF_8))
+        val queryHash = sm3(queryBytes + bodyMd5 + MEDUSA_NONE_BYTES)
 
-        val fixed1 = hexToBytes("f7e85ffad7d7dc3bd62ac87057cf6118")
-        val fixed2 = hexToBytes("4001000000000000")
-        val message = protoBytes(1, fixed1) +
+        val message = protoBytes(1, MEDUSA_FIXED1) +
             protoSint(2, 3) +
             protoSint(3, entropy.messageRandom and 0xFFFFFFFFL) +
             protoString(4, APP_ID) +
@@ -803,11 +833,11 @@ internal object FanqieSign {
             protoString(7, versionName) +
             protoString(8, "v04.06.04-ml-android") +
             protoSint(9, 67503104) +
-            protoBytes(10, fixed2) +
+            protoBytes(10, MEDUSA_FIXED2) +
             protoSint(12, khronos.toLong() and 0xFFFFFFFFL) +
             protoBytes(13, queryBodyTs) +
             protoBytes(14, querySm3.copyOfRange(0, 6)) +
-            protoBytes(15, nested) +
+            protoBytes(15, MEDUSA_NESTED) +
             protoString(16, "AXYQOS6n2m60x1fVZHIrH3iol") +
             protoSint(17, khronos.toLong() and 0xFFFFFFFFL) +
             protoBytes(19, queryHash) +
@@ -820,15 +850,15 @@ internal object FanqieSign {
         val h = kh.first
         val seed = kh.second
         val xored = xmxor(message, h)
-        val transformed = ByteArray(fixed2.size + xored.size)
-        System.arraycopy(fixed2, 0, transformed, 0, fixed2.size)
-        System.arraycopy(xored, 0, transformed, fixed2.size, xored.size)
+        val transformed = ByteArray(MEDUSA_FIXED2.size + xored.size)
+        System.arraycopy(MEDUSA_FIXED2, 0, transformed, 0, MEDUSA_FIXED2.size)
+        System.arraycopy(xored, 0, transformed, MEDUSA_FIXED2.size, xored.size)
         transformed.reverse()
         for (i in transformed.indices) {
             transformed[i] = (transformed[i].u8() xor seed[3 - (i and 3)].u8()).toByte()
         }
 
-        val packedOut = java.io.ByteArrayOutputStream()
+        val packedOut = java.io.ByteArrayOutputStream(11 + transformed.size)
         packedOut.write(0x35)
         packedOut.write(le32(entropy.packedRandom.toInt()))
         packedOut.write(le32(check))
@@ -838,10 +868,9 @@ internal object FanqieSign {
         val packed = packedOut.toByteArray()
         val encrypted = aesEncryptMedusa(packed, MEDUSA_AES_IV, khronos)
 
-        val version = hexToBytes("03000000f7e85ffad7d7dc3bd62ac87057cf6118")
         val prefix = ByteArray(20)
         for (i in 0 until 5) {
-            val v = le32At(version, i * 4)
+            val v = le32At(MEDUSA_VERSION, i * 4)
             putLe32(prefix, i * 4, v xor khronos)
         }
         val out = prefix +
@@ -912,6 +941,19 @@ internal object FanqieSign {
         return di
     }
 
+    private val BRANCH0_SEED = intArrayOf(0xFA, 0x45, 0x61, 0xD7)
+    private val BRANCH0_TAIL = hexToBytes("00000000000001a0")
+    private val BRANCH2_N1S = intArrayOf(
+        0x8980F29B.toInt(), 0xEB549C7F.toInt(), 0xB08726DB.toInt(),
+        0xD40CB5E6.toInt(), 0xE8F559E4.toInt(),
+    )
+    private val BRANCH2_SEED = intArrayOf(0x84, 0x96, 0x77, 0x9D, 0xD4, 0x15, 0x0B, 0xF8)
+    private val BRANCH2_TAIL = hexToBytes("a0010000")
+    private val MD5_SHIFTS_0 = intArrayOf(7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22)
+    private val MD5_SHIFTS_1 = intArrayOf(5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20)
+    private val MD5_SHIFTS_2 = intArrayOf(4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23)
+    private val MD5_SHIFTS_3 = intArrayOf(6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21)
+
     private fun mixRounds(
         stateIn: IntArray,
         rounds: IntArray,
@@ -919,7 +961,8 @@ internal object FanqieSign {
         tt: IntArray,
         ivV1: Int,
     ): IntArray {
-        var state = stateIn.copyOf()
+        val state = stateIn.copyOf()
+        val lastIdx = state.size - 1
         for (i in 0 until rounds[0]) {
             val base = ivV1 + i
             val w = di[base and 127]
@@ -931,11 +974,9 @@ internal object FanqieSign {
                 ((state[rounds[2]] or state[rounds[6]]) and state[rounds[7]])
             val n7 = n5 + n6
             val old = state[rounds[9]]
-            val last = state[state.size - 1]
-            val rotated = IntArray(state.size)
-            rotated[0] = last
-            System.arraycopy(state, 0, rotated, 1, state.size - 1)
-            state = rotated
+            val last = state[lastIdx]
+            for (k in lastIdx downTo 1) state[k] = state[k - 1]
+            state[0] = last
             state[rounds[10]] = n7 + n4
             state[rounds[8]] = old + n4
         }
@@ -954,11 +995,10 @@ internal object FanqieSign {
         val countV2 = ivV1 + khronos
         val tt = IntArray(BRANCH0_TT.size) { ror32(BRANCH0_TT[it], countV1) }
         val n0 = (countV2 + 2) and 7
-        val seed = intArrayOf(0xFA, 0x45, 0x61, 0xD7)
         val pad = ByteArray(4) { i ->
-            (((seed[i] or (seed[i] shl 8)) ushr n0) and 255).toByte()
+            (((BRANCH0_SEED[i] or (BRANCH0_SEED[i] shl 8)) ushr n0) and 255).toByte()
         }
-        val data = querySm3 + bodyMd5 + ts + pad + hexToBytes("00000000000001a0")
+        val data = querySm3 + bodyMd5 + ts + pad + BRANCH0_TAIL
         val di = expandWords(data)
         val init = IntArray(BRANCH0_INIT.size) { ror32(BRANCH0_INIT[it], countV2 and 31) }
         val d = mixRounds(init, BRANCH0_ROUNDS[ivV0], di, tt, ivV1)
@@ -967,7 +1007,7 @@ internal object FanqieSign {
         for (i in 0 until 16) ret[i] = (ret[i].u8() xor ret[16 + i].u8()).toByte()
         val out = ByteArray(20)
         System.arraycopy(ret, 0, out, 0, 16)
-        putLe32(out, 16, sumMd5(ret.copyOfRange(0, 16)))
+        putLe32(out, 16, sumMd5(ret))
         return out
     }
 
@@ -1017,16 +1057,18 @@ internal object FanqieSign {
                 }
             }
         }
-        run(0, intArrayOf(7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22), 0)
-        run(1, intArrayOf(5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20), 16)
-        run(2, intArrayOf(4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23), 32)
-        run(3, intArrayOf(6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21), 48)
+        run(0, MD5_SHIFTS_0, 0)
+        run(1, MD5_SHIFTS_1, 16)
+        run(2, MD5_SHIFTS_2, 32)
+        run(3, MD5_SHIFTS_3, 48)
 
-        val words = le32((start[0] + a) xor end[0]) +
-            le32((start[1] + b) xor end[1]) +
-            le32((start[2] + c) xor end[2]) +
-            le32((start[3] + d) xor end[3])
-        return words + le32(sumMd5(words))
+        val out = ByteArray(20)
+        putLe32(out, 0, (start[0] + a) xor end[0])
+        putLe32(out, 4, (start[1] + b) xor end[1])
+        putLe32(out, 8, (start[2] + c) xor end[2])
+        putLe32(out, 12, (start[3] + d) xor end[3])
+        putLe32(out, 16, sumMd5(out))
+        return out
     }
 
     private fun branch2F13(
@@ -1038,19 +1080,14 @@ internal object FanqieSign {
     ): ByteArray {
         val v = (iv and 13) * 86
         val ivV0 = ((v ushr 15) and 255) + ((v ushr 8) and 255)
-        val n1s = intArrayOf(
-            0x8980F29B.toInt(), 0xEB549C7F.toInt(), 0xB08726DB.toInt(),
-            0xD40CB5E6.toInt(), 0xE8F559E4.toInt(),
-        )
-        val n1 = n1s[minOf(ivV0, n1s.size - 1)]
+        val n1 = BRANCH2_N1S[minOf(ivV0, BRANCH2_N1S.size - 1)]
         val countV1 = (n1 + khronos + 1) and 255
         val countV2 = n1 + khronos
         val shift = (countV2 + 5) and 7
-        val seed = intArrayOf(0x84, 0x96, 0x77, 0x9D, 0xD4, 0x15, 0x0B, 0xF8)
         val pad = ByteArray(8) { i ->
-            (((seed[i] or (seed[i] shl 8)) ushr shift) and 255).toByte()
+            (((BRANCH2_SEED[i] or (BRANCH2_SEED[i] shl 8)) ushr shift) and 255).toByte()
         }
-        val data = querySm3 + bodyMd5 + ts + pad + hexToBytes("a0010000")
+        val data = querySm3 + bodyMd5 + ts + pad + BRANCH2_TAIL
         val begin = ivV0 shl 6
         return md5SumV3(data, countV2, BRANCH2_ORDERS, begin, countV1)
     }
@@ -1092,25 +1129,25 @@ internal object FanqieSign {
         val ent = entropy?.copy() ?: drawEntropy(nowMillis)
         val hasBody = body != null
         val bodyMd5 = if (hasBody) md5(body!!) else ByteArray(16)
+        val baseQuery = encodeQuery(pairs)
+        val queryPrefix = if (baseQuery.isEmpty()) "" else "$baseQuery&"
 
         var query = ""
+        var querySm3: ByteArray? = null
         var ticket = 0L
         var khronos = 0
         for (offset in 0 until 32) {
             ticket = nowMillis + offset
             khronos = (ticket / 1000L).toInt()
-            val withTicket = ArrayList<Pair<String, String>>(pairs.size + 2)
-            withTicket.addAll(pairs)
-            withTicket.add("ts" to khronos.toUInt().toString())
-            withTicket.add("_rticket" to ticket.toString())
-            query = encodeQuery(withTicket)
+            query = "${queryPrefix}ts=${khronos.toUInt()}&_rticket=$ticket"
             val digest = sm3(query.toByteArray(Charsets.UTF_8))
+            querySm3 = digest
             if (branchOf(digest, bodyMd5, le32(khronos)) != 1) break
         }
         if (ent.nowSecs == 0L) ent.nowSecs = khronos.toLong() and 0xFFFFFFFFL
 
         val rawUrl = "https://reading.snssdk.com$path?$query"
-        val headers = LinkedHashMap<String, String>()
+        val headers = LinkedHashMap<String, String>(16)
         headers["Accept"] = "application/json; charset=utf-8,application/x-protobuf"
         headers["x-xs-from-web"] = "0"
         headers["x-ss-req-ticket"] = ticket.toString()
@@ -1121,13 +1158,17 @@ internal object FanqieSign {
         headers["x-khronos"] = khronos.toUInt().toString()
         headers["x-ladon"] = b64Encode(be32(khronos))
         headers["x-argus"] = b64Encode(le32(khronos))
-        headers["x-gorgon"] = xGorgon(query, body, hasBody, khronos, ent.gorgonRandom.toInt())
+        headers["x-gorgon"] = xGorgon(query, body, hasBody, khronos, ent.gorgonRandom.toInt(), bodyMd5)
         headers["x-helios"] = assembleHelios(khronos, ent.heliosRandom.toInt())
-        headers["x-medusa"] = assembleMedusa(rawUrl, body, hasBody, khronos, deviceId, versionName, ent)
+        headers["x-medusa"] = assembleMedusa(
+            rawUrl, body, hasBody, khronos, deviceId, versionName, ent,
+            precomputedBodyMd5 = bodyMd5,
+            precomputedQuerySm3 = querySm3,
+        )
         headers["x-tt-dt"] = ""
         if (hasBody) {
             headers["Content-Type"] = "application/json; charset=UTF-8"
-            headers["x-ss-stub"] = md5(body!!).toHexUpper()
+            headers["x-ss-stub"] = bodyMd5.toHexUpper()
         }
         return SignedRequest(query, headers, ticket, khronos)
     }

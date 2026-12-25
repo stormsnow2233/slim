@@ -52,11 +52,14 @@ internal object FanqieMobile {
     private const val DPI = 460
     private const val CHANNEL = "xiaomi_1967_64"
 
-    private const val REG_HEADER_ORDER =
-        "display_name,update_version_code,manifest_version_code,app_version_minor,aid,channel,package,app_version," +
-            "version_code,os,os_version,os_api,device_model,device_brand,device_manufacturer,cpu_abi,language,timezone," +
-            "access,region,tz_name,tz_offset,cdid,openudid,clientudid,ipv6_list,sim_serial_number,oaid,oaid_may_support," +
-            "req_id,device_platform,guest_mode,is_system_app,sdk_flavor,device_id,install_id"
+    private val REG_HEADER_KEYS = listOf(
+        "display_name", "update_version_code", "manifest_version_code", "app_version_minor",
+        "aid", "channel", "package", "app_version", "version_code", "os", "os_version", "os_api",
+        "device_model", "device_brand", "device_manufacturer", "cpu_abi", "language", "timezone",
+        "access", "region", "tz_name", "tz_offset", "cdid", "openudid", "clientudid", "ipv6_list",
+        "sim_serial_number", "oaid", "oaid_may_support", "req_id", "device_platform", "guest_mode",
+        "is_system_app", "sdk_flavor", "device_id", "install_id",
+    )
 
     private const val PREFS_NAME = "fanqie_mobile"
     private const val PREFS_KEY = "devices"
@@ -69,7 +72,15 @@ internal object FanqieMobile {
 
     private const val NO_PERMISSION_CODE = "101009"
 
+    private val USER_AGENT =
+        "$PKG/$VERSION_CODE (Linux; U; Android $OS_VERSION; zh_CN; $MODEL; Build/$BUILD; " +
+            "Cronet/TTNetVersion:8d40f833 2026-03-03 QuicVersion:21ac1950 2025-11-18)"
+
+    /** 仅保护内存设备池与 SharedPreferences 读写，绝不跨网络 I/O 持有 */
     private val lock = Any()
+    /** 串行化匿名设备注册，避免并发预读同时触发多台重复注册 */
+    private val registerLock = Any()
+
     @Volatile
     private var prefs: SharedPreferences? = null
     private var devices: MutableList<Device>? = null
@@ -128,141 +139,19 @@ internal object FanqieMobile {
     )
 
     private class Device(val data: JSONObject) {
-        val deviceId: String get() = data.str("device_id")
-        val installId: String get() = data.str("install_id")
-        val identity: Identity get() = Identity.fromJson(data.optJSONObject("identity") ?: JSONObject())
-
-        var fails: Int
-            get() = data.optInt("fails", 0)
-            set(v) { data.put("fails", v) }
-
-        var retired: Boolean
-            get() = data.optBoolean("retired", false)
-            set(v) { data.put("retired", v) }
-
-        var cooldownUntil: Long
-            get() = data.optLong("cooldown_until", 0L)
-            set(v) { data.put("cooldown_until", v) }
-
-        val createdAt: Long get() = data.optLong("created_at", 0L)
-
-        var keyHex: String
-            get() = data.str("key_hex")
-            set(v) { data.put("key_hex", v) }
-
-        var keyVer: Int
-            get() = data.optInt("keyver", 0)
-            set(v) { data.put("keyver", v) }
-
-        fun cooldownLeft(): Long = cooldownUntil - System.currentTimeMillis() / 1000L
-
-        fun available(): Boolean = !retired && cooldownLeft() <= 0L
-    }
-
-    private fun ensureLoaded(): MutableList<Device> {
-        devices?.let { return it }
-        val list = ArrayList<Device>()
-        val raw = runCatching { prefs?.getString(PREFS_KEY, null) }.getOrNull()
-        if (!raw.isNullOrBlank()) {
-            runCatching {
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    if (o.str("device_id").isNotBlank() && o.str("install_id").isNotBlank()) {
-                        list.add(Device(o))
-                    }
-                }
-            }
-        }
-        devices = list
-        return list
-    }
-
-    private fun save() {
-        val p = prefs ?: return
-        val arr = JSONArray()
-        devices?.forEach { arr.put(it.data) }
-        runCatching { p.edit().putString(PREFS_KEY, arr.toString()).apply() }
-    }
-
-    private fun acquire(exclude: Set<String>): Device? {
-        val list = ensureLoaded()
-        val nowSec = System.currentTimeMillis() / 1000L
-        return list.filter { !it.retired && it.cooldownUntil <= nowSec && it.deviceId !in exclude }
-            .sortedWith(compareBy({ it.fails }, { it.createdAt }))
-            .firstOrNull()
-    }
-
-    private fun markOk(dev: Device) {
-        dev.fails = maxOf(0, dev.fails - 1)
-        dev.cooldownUntil = 0L
-        save()
-    }
-
-    private fun markFail(dev: Device, reason: String, soft: Boolean) {
-        if (!soft) {
-            dev.fails = dev.fails + 1
-            if (dev.fails >= MAX_FAILS) {
-                dev.retired = true
-                DevLog.d("Fanqie", "移动端设备 ${dev.deviceId.takeLast(6)} 累计失败 ${dev.fails} 次，已弃用（$reason）")
-                save()
-                return
-            }
-        } else {
-            dev.fails = minOf(dev.fails + 1, MAX_FAILS - 1)
-        }
-        val cd = minOf(BASE_COOLDOWN_SEC shl (dev.fails - 1).coerceAtLeast(0), MAX_COOLDOWN_SEC)
-        dev.cooldownUntil = System.currentTimeMillis() / 1000L + cd
-        DevLog.d("Fanqie", "移动端设备 ${dev.deviceId.takeLast(6)} 冷却 ${cd}s（$reason）")
-        save()
-    }
-
-    // ------------------------------------------------------------------
-    //  HTTP
-    // ------------------------------------------------------------------
-
-    @Volatile
-    private var client: OkHttpClient? = null
-    @Volatile
-    private var clientProxy: Net.ProxyCfg? = null
-
-    private fun httpClient(): OkHttpClient {
-        val cfg = Net.proxy()
-        val cur = client
-        if (cur != null && clientProxy == cfg) return cur
-        synchronized(this) {
-            val cur2 = client
-            if (cur2 != null && clientProxy == cfg) return cur2
-            val b = OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .writeTimeout(20, TimeUnit.SECONDS)
-                .callTimeout(25, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(true)
-            runCatching { Net.applyProxy(b, cfg) }
-            val built = b.build()
-            client = built
-            clientProxy = cfg
-            return built
-        }
-    }
-
-    private fun userAgent(): String =
-        "$PKG/$VERSION_CODE (Linux; U; Android $OS_VERSION; zh_CN; $MODEL; Build/$BUILD; " +
-            "Cronet/TTNetVersion:8d40f833 2026-03-03 QuicVersion:21ac1950 2025-11-18)"
-
-    private fun regUserAgent(): String = userAgent()
-
-    private fun devicePairs(dev: Device): List<Pair<String, String>> {
-        val ident = dev.identity
-        return listOf(
-            "iid" to dev.installId,
-            "device_id" to dev.deviceId,
+        val deviceId: String = data.str("device_id")
+        val installId: String = data.str("install_id")
+        val identity: Identity = Identity.fromJson(data.optJSONObject("identity") ?: JSONObject())
+        val createdAt: Long = data.optLong("created_at", 0L)
+        val cookieHeader: String = "store-region=; store-region-src=; install_id=$installId; ttreq="
+        val basePairs: List<Pair<String, String>> = listOf(
+            "iid" to installId,
+            "device_id" to deviceId,
             "ac" to "wifi",
             "channel" to CHANNEL,
             "aid" to AID,
             "app_name" to APP_NAME,
-            "cdid" to ident.cdid,
+            "cdid" to identity.cdid,
             "version_code" to VERSION_CODE,
             "version_name" to VERSION_NAME,
             "device_platform" to "android",
@@ -284,12 +173,148 @@ internal object FanqieMobile {
             "need_personal_recommend" to "1",
             "player_so_load" to "1",
             "is_android_pad_screen" to "0",
-            "openudid" to ident.openudid,
+            "openudid" to identity.openudid,
         )
+
+        var fails: Int = data.optInt("fails", 0)
+        var retired: Boolean = data.optBoolean("retired", false)
+        var cooldownUntil: Long = data.optLong("cooldown_until", 0L)
+
+        @Volatile
+        var keyHex: String = data.str("key_hex")
+        @Volatile
+        var keyVer: Int = data.optInt("keyver", 0)
+
+        /** 将内存字段同步回 JSONObject（仅在 lock 内调用） */
+        fun syncToJson() {
+            data.put("fails", fails)
+            data.put("retired", retired)
+            data.put("cooldown_until", cooldownUntil)
+            data.put("key_hex", keyHex)
+            data.put("keyver", keyVer)
+        }
     }
 
-    private fun cookie(dev: Device): String =
-        "store-region=; store-region-src=; install_id=${dev.installId}; ttreq="
+    private fun ensureLoadedLocked(): MutableList<Device> {
+        devices?.let { return it }
+        val list = ArrayList<Device>()
+        val raw = runCatching { prefs?.getString(PREFS_KEY, null) }.getOrNull()
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.str("device_id").isNotBlank() && o.str("install_id").isNotBlank()) {
+                        val d = Device(o)
+                        if (!d.retired) list.add(d)
+                    }
+                }
+            }
+        }
+        devices = list
+        return list
+    }
+
+    private fun saveLocked() {
+        val list = devices ?: return
+        // 清理已弃用设备，避免 SharedPreferences 无限膨胀
+        list.removeAll { it.retired }
+        val p = prefs ?: return
+        val arr = JSONArray()
+        for (d in list) {
+            d.syncToJson()
+            arr.put(d.data)
+        }
+        runCatching { p.edit().putString(PREFS_KEY, arr.toString()).apply() }
+    }
+
+    private fun acquire(exclude: Set<String>): Device? = synchronized(lock) {
+        val list = ensureLoadedLocked()
+        val nowSec = System.currentTimeMillis() / 1000L
+        var best: Device? = null
+        for (d in list) {
+            if (d.retired || d.cooldownUntil > nowSec || d.deviceId in exclude) continue
+            if (best == null || d.fails < best.fails ||
+                (d.fails == best.fails && d.createdAt < best.createdAt)
+            ) {
+                best = d
+            }
+        }
+        best
+    }
+
+    private fun markOk(dev: Device) = synchronized(lock) {
+        if (dev.fails == 0 && dev.cooldownUntil == 0L) return@synchronized
+        dev.fails = maxOf(0, dev.fails - 1)
+        dev.cooldownUntil = 0L
+        saveLocked()
+    }
+
+    private fun markFail(dev: Device, reason: String, soft: Boolean) = synchronized(lock) {
+        if (!soft) {
+            dev.fails = dev.fails + 1
+            if (dev.fails >= MAX_FAILS) {
+                dev.retired = true
+                DevLog.d("Fanqie", "移动端设备 ${dev.deviceId.takeLast(6)} 累计失败 ${dev.fails} 次，已弃用（$reason）")
+                saveLocked()
+                return@synchronized
+            }
+        } else {
+            dev.fails = minOf(dev.fails + 1, MAX_FAILS - 1)
+        }
+        val cd = minOf(BASE_COOLDOWN_SEC shl (dev.fails - 1).coerceAtLeast(0), MAX_COOLDOWN_SEC)
+        dev.cooldownUntil = System.currentTimeMillis() / 1000L + cd
+        DevLog.d("Fanqie", "移动端设备 ${dev.deviceId.takeLast(6)} 冷却 ${cd}s（$reason）")
+        saveLocked()
+    }
+
+    private fun updateDeviceKey(dev: Device, keyHex: String, keyVer: Int) = synchronized(lock) {
+        dev.keyHex = keyHex
+        dev.keyVer = keyVer
+        saveLocked()
+    }
+
+    // ------------------------------------------------------------------
+    //  HTTP
+    // ------------------------------------------------------------------
+
+    @Volatile
+    private var client: OkHttpClient? = null
+    @Volatile
+    private var clientProxy: Net.ProxyCfg? = null
+    @Volatile
+    private var clientOfficialProxy: Boolean = false
+
+    private fun httpClient(): OkHttpClient {
+        val cfg = Net.proxy()
+        val official = Net.isOfficialProxyActive()
+        val cur = client
+        if (cur != null && clientProxy == cfg && clientOfficialProxy == official) return cur
+        synchronized(this) {
+            val cur2 = client
+            if (cur2 != null && clientProxy == cfg && clientOfficialProxy == official) return cur2
+            val b = OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(25, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+            runCatching { Net.applyProxy(b, cfg) }
+            val built = b.build()
+            client = built
+            clientProxy = cfg
+            clientOfficialProxy = official
+            return built
+        }
+    }
+
+    private fun userAgent(): String = USER_AGENT
+
+    private fun regUserAgent(): String = USER_AGENT
+
+    private fun devicePairs(dev: Device): List<Pair<String, String>> = dev.basePairs
+
+    private fun cookie(dev: Device): String = dev.cookieHeader
 
     private fun send(
         path: String,
@@ -299,6 +324,7 @@ internal object FanqieMobile {
         host: String,
         tag: Any?,
     ): Pair<Int, String> {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("FanqieMobile cancelled")
         val nowMs = System.currentTimeMillis()
         val signed = FanqieSign.signRequest(path, pairs, nowMs, dev.deviceId, VERSION_NAME, body)
         val url = host + path + "?" + signed.query
@@ -311,7 +337,7 @@ internal object FanqieMobile {
         for ((k, v) in signed.headers) {
             if (v.isNotEmpty()) b.header(k, v)
         }
-        b.header("x-reading-request", "$nowMs-${System.currentTimeMillis() * 997L % 2147483647L}")
+        b.header("x-reading-request", "$nowMs-${(nowMs * 997L) % 2147483647L}")
         if (body != null) b.post(body.toRequestBody(null)) else b.get()
         val call = httpClient().newCall(b.build())
         if (tag != null) runCatching { Net.registerCall(tag, call) }
@@ -319,6 +345,11 @@ internal object FanqieMobile {
             call.execute().use { resp ->
                 return resp.code to (resp.body?.string() ?: "")
             }
+        } catch (e: java.io.IOException) {
+            if (call.isCanceled() || Thread.currentThread().isInterrupted) {
+                throw InterruptedException("FanqieMobile request canceled")
+            }
+            throw e
         } finally {
             if (tag != null) runCatching { Net.unregisterCall(tag, call) }
         }
@@ -354,7 +385,7 @@ internal object FanqieMobile {
             ",\"hw_id_version_code\":\"0\",\"take_ms\":\"6\",\"is_track_limited\":\"false\"," +
             "\"query_times\":\"1\",\"id\":" + jsonQuote(p.oaid) +
             ",\"time\":" + jsonQuote((nowMs - 200).toString()) + "}"
-        val fields = LinkedHashMap<String, String>()
+        val fields = LinkedHashMap<String, String>(48)
         fields["display_name"] = jsonQuote("番茄免费小说")
         fields["update_version_code"] = "61732"
         fields["manifest_version_code"] = "61732"
@@ -392,22 +423,39 @@ internal object FanqieMobile {
         fields["device_id"] = jsonQuote("0")
         fields["install_id"] = jsonQuote("0")
 
-        val order = REG_HEADER_ORDER.split(",")
-        val header = StringBuilder()
-        for ((idx, k) in order.withIndex()) {
+        val header = StringBuilder(1024)
+        for ((idx, k) in REG_HEADER_KEYS.withIndex()) {
             if (idx > 0) header.append(',')
             header.append(jsonQuote(k)).append(':').append(fields[k] ?: "null")
         }
         val plain = "{\"magic_tag\":\"ss_app_log\",\"header\":{$header},\"_gen_time\":$nowMs}"
-        val gzOut = ByteArrayOutputStream()
+        val gzOut = ByteArrayOutputStream(512)
         GZIPOutputStream(gzOut).use { it.write(plain.toByteArray(Charsets.UTF_8)) }
         return FanqieSign.ttEncrypt(gzOut.toByteArray())
     }
 
+    private fun acquireOrRegister(exclude: Set<String>, tag: Any?): Device? {
+        acquire(exclude)?.let { return it }
+        synchronized(registerLock) {
+            acquire(exclude)?.let { return it }
+            return registerDevice(tag)
+        }
+    }
+
     private fun registerDevice(tag: Any?): Device? {
-        if (spawned >= MAX_SPAWN_TOTAL) return null
-        spawned++
+        val allowed = synchronized(lock) {
+            if (spawned >= MAX_SPAWN_TOTAL) false
+            else {
+                spawned++
+                true
+            }
+        }
+        if (!allowed) return null
+
         for (attempt in 0 until 2) {
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedException("FanqieMobile registerDevice cancelled")
+            }
             val ident = newIdentity()
             val nowMs = System.currentTimeMillis()
             val body: ByteArray
@@ -434,7 +482,17 @@ internal object FanqieMobile {
             if (tag != null) runCatching { Net.registerCall(tag, call) }
             val raw = try {
                 call.execute().use { r -> if (r.code == 200) (r.body?.string() ?: "") else "" }
+            } catch (e: java.io.IOException) {
+                if (call.isCanceled() || Thread.currentThread().isInterrupted) {
+                    throw InterruptedException("FanqieMobile registerDevice canceled")
+                }
+                DevLog.d("Fanqie", "设备注册请求异常: ${e.message}")
+                ""
             } catch (e: Exception) {
+                if (e is InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw e
+                }
                 DevLog.d("Fanqie", "设备注册请求异常: ${e.message}")
                 ""
             } finally {
@@ -456,13 +514,19 @@ internal object FanqieMobile {
                         put("key_hex", "")
                         put("keyver", 0)
                     })
-                    ensureLoaded().add(d)
-                    save()
-                    DevLog.d("Fanqie", "移动端设备已注册 ${did.takeLast(6)}（池 ${devices?.size ?: 0} 台）")
+                    val poolSize = synchronized(lock) {
+                        val list = ensureLoadedLocked()
+                        list.add(d)
+                        saveLocked()
+                        list.size
+                    }
+                    DevLog.d("Fanqie", "移动端设备已注册 ${did.takeLast(6)}（池 $poolSize 台）")
                     return d
                 }
             }
-            if (attempt == 0) runCatching { Thread.sleep(800L) }
+            if (attempt == 0) {
+                Thread.sleep(800L)
+            }
         }
         return null
     }
@@ -471,7 +535,9 @@ internal object FanqieMobile {
     //  接口
     // ------------------------------------------------------------------
 
-    private fun registerKey(dev: Device, keyVersion: Int, tag: Any?): String {
+    private fun registerKey(dev: Device, keyVersion: Int, tag: Any?): String = synchronized(dev) {
+        if (keyVersion == 0 && dev.keyHex.isNotEmpty()) return dev.keyHex
+        if (keyVersion > 0 && dev.keyHex.isNotEmpty() && dev.keyVer == keyVersion) return dev.keyHex
         val plain = le8(dev.deviceId) + ByteArray(8)
         val iv = UUID.randomUUID().toString().replace("-", "").take(16).toByteArray(Charsets.US_ASCII)
         val ct = FanqieSign.cbcEncrypt(plain, REGISTER_KEY, iv)
@@ -493,9 +559,7 @@ internal object FanqieMobile {
             rawKey.copyOfRange(16, rawKey.size), REGISTER_KEY, rawKey.copyOfRange(0, 16), unpad = true,
         )
         val keyHex = plainKey.toHex()
-        dev.keyHex = keyHex
-        dev.keyVer = data.optInt("keyver", keyVersion)
-        save()
+        updateDeviceKey(dev, keyHex, data.optInt("keyver", keyVersion))
         return keyHex
     }
 
@@ -581,20 +645,17 @@ internal object FanqieMobile {
      * @throws ApiException code=101009 表示付费/VIP 章节（匿名设备确定拿不到）
      * @throws Exception 其他可重试/设备问题
      */
-    fun fetchChapter(itemId: String, fallbackTitle: String, tag: Any? = null): Content = synchronized(lock) {
+    fun fetchChapter(itemId: String, fallbackTitle: String, tag: Any? = null): Content {
         val tried = HashSet<String>()
         var lastErr: Exception? = null
         var attempts = 0
         while (attempts < MAX_ATTEMPTS) {
-            attempts++
-            var dev = acquire(tried)
-            if (dev == null) {
-                val fresh = registerDevice(tag)
-                if (fresh == null) {
-                    throw lastErr ?: ApiException("no_device", "番茄移动端设备注册失败（可能被限流）")
-                }
-                dev = fresh
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedException("FanqieMobile fetchChapter cancelled")
             }
+            attempts++
+            val dev = acquireOrRegister(tried, tag)
+                ?: throw lastErr ?: ApiException("no_device", "番茄移动端设备注册失败（可能被限流）")
             tried.add(dev.deviceId)
             try {
                 var keyHex = getKey(dev, tag)
@@ -618,11 +679,10 @@ internal object FanqieMobile {
                 } else {
                     markFail(dev, "code=${e.apiCode} ${e.message.orEmpty().take(30)}", soft = false)
                 }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
             } catch (e: Exception) {
-                if (e is InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw e
-                }
                 lastErr = e
                 // 密钥协商失败 / 网络异常：设备冷却，换设备
                 markFail(dev, "${e.javaClass.simpleName} ${e.message.orEmpty().take(30)}", soft = e !is IllegalStateException)
