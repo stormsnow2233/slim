@@ -51,7 +51,7 @@ enum class NoteHighlightColor(
     );
 
     fun bgArgb(isDarkPaper: Boolean, isEink: Boolean): Int {
-        if (isEink) return 0x26000000
+        if (isEink) return if (isDarkPaper) 0x3DFFFFFF else 0x26000000
         return if (isDarkPaper) darkBgArgb else lightBgArgb
     }
 

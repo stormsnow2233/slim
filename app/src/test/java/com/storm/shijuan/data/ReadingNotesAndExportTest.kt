@@ -1,6 +1,12 @@
 package com.storm.shijuan.data
 
 import com.storm.shijuan.ui.ReaderTextSelection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -10,6 +16,12 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipInputStream
 
 class ReadingNotesAndExportTest {
@@ -350,5 +362,187 @@ class ReadingNotesAndExportTest {
         val hitPlain = ReaderTextSelection.findNoteAtCharOffset(text, listOf(plain, anno), text.indexOf("少年"))
         assertEquals("p", hitPlain?.id)
         assertNull(ReaderTextSelection.findNoteAtCharOffset(text, listOf(plain, anno), 0))
+    }
+
+    @Test
+    fun noteHighlightColorBgArgbSupportsAllPaperAndEinkModes() {
+        assertEquals(5, NoteHighlightColor.entries.size)
+        for (color in NoteHighlightColor.entries) {
+            assertEquals(color.lightBgArgb, color.bgArgb(isDarkPaper = false, isEink = false))
+            assertEquals(color.darkBgArgb, color.bgArgb(isDarkPaper = true, isEink = false))
+            assertEquals(0x26000000, color.bgArgb(isDarkPaper = false, isEink = true))
+            assertEquals(0x3DFFFFFF, color.bgArgb(isDarkPaper = true, isEink = true))
+        }
+    }
+
+    @Test
+    fun obsidianBookLockSerializesSameBookAndAllowsParallelDifferentBooks() {
+        val bookA = "https://test.local/obsidian-lock-a"
+        val startLatch = CountDownLatch(1)
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+        var counter = 0
+
+        val threads = (1..4).map {
+            Thread {
+                startLatch.await(5, TimeUnit.SECONDS)
+                ObsidianVaultSync.withBookLock(bookA) {
+                    val cur = active.incrementAndGet()
+                    maxActive.accumulateAndGet(cur) { a, b -> maxOf(a, b) }
+                    Thread.sleep(15)
+                    counter++
+                    active.decrementAndGet()
+                }
+            }.apply { start() }
+        }
+        startLatch.countDown()
+        threads.forEach {
+            it.join(5_000)
+            assertFalse(it.isAlive)
+        }
+        assertEquals(1, maxActive.get())
+        assertEquals(4, counter)
+
+        val bothEntered = CountDownLatch(2)
+        val t1Both = AtomicBoolean(false)
+        val t2Both = AtomicBoolean(false)
+        val t1 = Thread {
+            ObsidianVaultSync.withBookLock("https://test.local/obsidian-lock-b1") {
+                bothEntered.countDown()
+                t1Both.set(bothEntered.await(5, TimeUnit.SECONDS))
+            }
+        }.apply { start() }
+        val t2 = Thread {
+            ObsidianVaultSync.withBookLock("https://test.local/obsidian-lock-b2") {
+                bothEntered.countDown()
+                t2Both.set(bothEntered.await(5, TimeUnit.SECONDS))
+            }
+        }.apply { start() }
+        t1.join(5_000)
+        t2.join(5_000)
+        assertFalse(t1.isAlive)
+        assertFalse(t2.isAlive)
+        assertTrue(t1Both.get())
+        assertTrue(t2Both.get())
+    }
+
+    @Test
+    fun obsidianUpdateStatusLockedSerializesConcurrentConfigUpdates() {
+        var stored = ObsidianSyncConfig(
+            treeUri = "content://vault/tree",
+            treeLabel = "Vault",
+            subDir = "SLIM",
+            autoSync = true,
+        )
+        val startLatch = CountDownLatch(1)
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+        val clockTick = AtomicLong(0L)
+
+        val threads = (1..8).map { idx ->
+            Thread {
+                startLatch.await(5, TimeUnit.SECONDS)
+                ObsidianVaultSync.updateStatusLocked(
+                    read = {
+                        val cur = active.incrementAndGet()
+                        maxActive.accumulateAndGet(cur) { a, b -> maxOf(a, b) }
+                        Thread.sleep(5)
+                        stored
+                    },
+                    write = {
+                        stored = it
+                        active.decrementAndGet()
+                    },
+                    ok = true,
+                    message = "book-$idx",
+                    clock = { clockTick.incrementAndGet() },
+                )
+            }.apply { start() }
+        }
+        startLatch.countDown()
+        threads.forEach {
+            it.join(5_000)
+            assertFalse(it.isAlive)
+        }
+        assertEquals(1, maxActive.get())
+        assertEquals(8L, stored.lastSyncAt)
+        assertTrue(stored.lastSyncOk)
+        assertEquals("content://vault/tree", stored.treeUri)
+        assertEquals("SLIM", stored.subDir)
+    }
+
+    @Test
+    fun obsidianScheduleDebouncedPreservesNewerJobAndCancelsSupersededPendingJob() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val jobs = ConcurrentHashMap<String, Job>()
+        try {
+            val bookUrl = "https://test.local/obsidian-debounce-race"
+            val job1Started = CountDownLatch(1)
+            val allowJob1Finish = CountDownLatch(1)
+            val job2Started = CountDownLatch(1)
+            val allowJob2Finish = CountDownLatch(1)
+
+            val job1 = ObsidianVaultSync.scheduleDebounced(
+                bookUrl = bookUrl,
+                debounceMs = 0L,
+                jobs = jobs,
+                scope = scope,
+            ) {
+                job1Started.countDown()
+                allowJob1Finish.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(job1Started.await(5, TimeUnit.SECONDS))
+
+            val job2 = ObsidianVaultSync.scheduleDebounced(
+                bookUrl = bookUrl,
+                debounceMs = 0L,
+                jobs = jobs,
+                scope = scope,
+            ) {
+                job2Started.countDown()
+                allowJob2Finish.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(job1.isCancelled)
+            assertEquals(job2, jobs[bookUrl])
+
+            allowJob1Finish.countDown()
+            runBlocking { job1.join() }
+            assertEquals(job2, jobs[bookUrl])
+
+            assertTrue(job2Started.await(5, TimeUnit.SECONDS))
+            allowJob2Finish.countDown()
+            runBlocking { job2.join() }
+            assertNull(jobs[bookUrl])
+
+            val debounceUrl = "https://test.local/obsidian-debounce-cancel"
+            val cancelledRan = AtomicInteger(0)
+            val latestRan = AtomicInteger(0)
+            val pendingOld = ObsidianVaultSync.scheduleDebounced(
+                bookUrl = debounceUrl,
+                debounceMs = 10_000L,
+                jobs = jobs,
+                scope = scope,
+            ) {
+                cancelledRan.incrementAndGet()
+            }
+            val latest = ObsidianVaultSync.scheduleDebounced(
+                bookUrl = debounceUrl,
+                debounceMs = 0L,
+                jobs = jobs,
+                scope = scope,
+            ) {
+                latestRan.incrementAndGet()
+            }
+            runBlocking {
+                pendingOld.join()
+                latest.join()
+            }
+            assertTrue(pendingOld.isCancelled)
+            assertEquals(0, cancelledRan.get())
+            assertEquals(1, latestRan.get())
+            assertNull(jobs[debounceUrl])
+        } finally {
+            scope.cancel()
+        }
     }
 }

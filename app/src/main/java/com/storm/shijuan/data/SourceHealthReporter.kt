@@ -25,7 +25,6 @@ object SourceHealthReporter {
         val ids = HashSet<String>(24)
         Sources.ALL.forEach { ids.add(it.id) }
         ComicRepo.sources.forEach { ids.add(it.id) }
-        ids.add(ComicRepo.jmSource.id)
         ids
     }
 
@@ -53,13 +52,41 @@ object SourceHealthReporter {
         Thread(r, "shijuan-health-reporter").apply { isDaemon = true }
     }
 
-    private val reportClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
-            .writeTimeout(6, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .build()
+    private val CONTROL_WS_REGEX = Regex("""[\r\n\t]+""")
+    private val URL_REGEX = Regex("""https?://[^\s"'<>）)]+""", RegexOption.IGNORE_CASE)
+    private val QUERY_REGEX = Regex("""\?[^\s"'<>）)]+""")
+    private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
+    private class CachedHttpClient(
+        val client: OkHttpClient,
+        val proxy: Net.ProxyCfg,
+        val cfPreferred: Boolean,
+    )
+
+    @Volatile
+    private var cachedClient: CachedHttpClient? = null
+    private val clientLock = Any()
+
+    private fun httpClient(): OkHttpClient {
+        val cfg = Net.proxy()
+        val cf = Net.isCloudflarePreferredEnabled()
+        val cur = cachedClient
+        if (cur != null && cur.proxy == cfg && cur.cfPreferred == cf) return cur.client
+        synchronized(clientLock) {
+            val cfg2 = Net.proxy()
+            val cf2 = Net.isCloudflarePreferredEnabled()
+            val cur2 = cachedClient
+            if (cur2 != null && cur2.proxy == cfg2 && cur2.cfPreferred == cf2) return cur2.client
+            val b = OkHttpClient.Builder()
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .writeTimeout(6, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(false)
+            runCatching { Net.applyProxy(b, cfg2) }
+            val built = b.build()
+            cachedClient = CachedHttpClient(built, cfg2, cf2)
+            return built
+        }
     }
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -94,6 +121,17 @@ object SourceHealthReporter {
         }
     }
 
+    internal fun sanitizeErrorMessage(raw: String): String {
+        if (raw.isBlank()) return ""
+        return raw
+            .replace(CONTROL_WS_REGEX, " ")
+            .replace(URL_REGEX, "<url>")
+            .replace(QUERY_REGEX, "?<redacted>")
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
+            .take(160)
+    }
+
     fun record(
         sourceId: String,
         stage: String,
@@ -108,8 +146,8 @@ object SourceHealthReporter {
             "search", "toc", "content" -> stage
             else -> "search"
         }
-        val cleanErr = if (ok) "" else errorMsg.replace('\n', ' ').trim().take(160)
-        val failType = classifyFailType(ok, httpCode, cleanErr)
+        val failType = classifyFailType(ok, httpCode, errorMsg)
+        val cleanErr = if (ok) "" else sanitizeErrorMessage(errorMsg)
 
         while (queue.size >= MAX_QUEUE_SIZE) {
             queue.poll() ?: break
@@ -187,7 +225,7 @@ object SourceHealthReporter {
             .build()
 
         runCatching {
-            reportClient.newCall(req).execute().use { /* 静默完成 */ }
+            httpClient().newCall(req).execute().use { /* 静默完成 */ }
         }
     }
 }

@@ -16,10 +16,29 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** 本地存储：书架、进度、设置、搜索历史、书源开关 */
-class Store(val context: Context) {
+class Store private constructor(
+    private val contextOrNull: Context?,
+    private val sp: SharedPreferences,
+    filesDir: File,
+    runAndroidInit: Boolean,
+) {
 
-    private val sp: SharedPreferences =
-        context.getSharedPreferences("shijuan", Context.MODE_PRIVATE)
+    constructor(context: Context) : this(
+        contextOrNull = context,
+        sp = context.getSharedPreferences("shijuan", Context.MODE_PRIVATE),
+        filesDir = context.filesDir,
+        runAndroidInit = true,
+    )
+
+    internal constructor(sp: SharedPreferences, filesDir: File) : this(
+        contextOrNull = null,
+        sp = sp,
+        filesDir = filesDir,
+        runAndroidInit = false,
+    )
+
+    val context: Context
+        get() = contextOrNull ?: throw IllegalStateException("Store created without Android Context")
 
     /** 本机稳定同步设备标识（用于墓碑来源追踪） */
     fun syncDeviceId(): String {
@@ -32,14 +51,14 @@ class Store(val context: Context) {
 
     /** 双向同步删除墓碑存储（笔记、小说书架、漫画书架统一记录，防离线设备合并复活） */
     val tombstoneStore: TombstoneStore = TombstoneStore(
-        file = File(context.filesDir, "sync_tombstones_v1.json"),
+        file = File(filesDir, "sync_tombstones_v1.json"),
         deviceIdProvider = { syncDeviceId() },
     )
 
     /** 结构化阅读笔记库（划线、批注、标签、人物，独立原子 JSON 落盘） */
     val notesStore: ReadingNotesStore = ReadingNotesStore(
-        notesFile = File(context.filesDir, "reading_notes_v1.json"),
-        tagsFile = File(context.filesDir, "reading_note_tags_v1.json"),
+        notesFile = File(filesDir, "reading_notes_v1.json"),
+        tagsFile = File(filesDir, "reading_note_tags_v1.json"),
         tombstoneStore = tombstoneStore,
     )
 
@@ -60,19 +79,26 @@ class Store(val context: Context) {
         private set
 
     init {
-        NovelContentCache.init(context)
-        Wenku8LocalIndex.init(context)
-        Wenku8Direct.init(context, this)
-        Fanqie.init(context)
-        ComicRepo.jmSource.init(this)
-        applyEffectiveProxy()
-        notesStore.onBookNotesChanged = { bookUrl ->
-            notifyNotesChanged()
-            ObsidianVaultSync.scheduleAutoSync(context, this, bookUrl)
-        }
-        CoroutineScope(Dispatchers.IO).launch {
-            cleanupLegacyProgressKeys()
-            migrateLegacyHighlightsIfNeeded()
+        if (runAndroidInit && contextOrNull != null) {
+            val ctx = contextOrNull
+            NovelContentCache.init(ctx)
+            Wenku8LocalIndex.init(ctx)
+            Wenku8Direct.init(ctx, this)
+            Fanqie.init(ctx)
+            ComicRepo.jmSource.init(this)
+            applyEffectiveProxy()
+            notesStore.onBookNotesChanged = { bookUrl ->
+                notifyNotesChanged()
+                ObsidianVaultSync.scheduleAutoSync(ctx, this, bookUrl)
+            }
+            CoroutineScope(Dispatchers.IO).launch {
+                cleanupLegacyProgressKeys()
+                migrateLegacyHighlightsIfNeeded()
+            }
+        } else {
+            notesStore.onBookNotesChanged = { _ ->
+                notifyNotesChanged()
+            }
         }
     }
 
@@ -425,10 +451,34 @@ class Store(val context: Context) {
         return added to current
     }
 
+    /** 是否已完成旧版 SharedPreferences 划线向结构化笔记库的一次性迁移 */
+    fun isLegacyHighlightsMigrated(): Boolean = sp.getBoolean("notes_legacy_migrated_v1", false)
+
+    internal fun markLegacyHighlightsMigrated() {
+        if (!isLegacyHighlightsMigrated()) {
+            sp.edit().putBoolean("notes_legacy_migrated_v1", true).apply()
+        }
+    }
+
+    /** 清理旧版 SharedPreferences 划线键（保留 keepUrls 对应的键；传空集表示全部清理） */
+    @Synchronized
+    fun clearLegacyHighlightKeys(keepUrls: Set<String> = emptySet()) {
+        val keepKeys = keepUrls.asSequence()
+            .filter { it.isNotBlank() }
+            .map { bookHighlightKey(it) }
+            .toHashSet()
+        val staleKeys = sp.all.keys.filter { it.startsWith("hl_") && it !in keepKeys }
+        if (staleKeys.isNotEmpty()) {
+            val editor = sp.edit()
+            for (k in staleKeys) editor.remove(k)
+            editor.apply()
+        }
+    }
+
     /** 一次性无损迁移旧版 SharedPreferences 划线到结构化 ReadingNotesStore */
     @Synchronized
     fun migrateLegacyHighlightsIfNeeded() {
-        if (sp.getBoolean("notes_legacy_migrated_v1", false)) return
+        if (isLegacyHighlightsMigrated()) return
         runCatching {
             val knownBooks = LinkedHashMap<String, Book>()
             for (b in cachedNovelBooks()) {
@@ -459,6 +509,11 @@ class Store(val context: Context) {
                     },
                 )
                 if (imported > 0) notifyNotesChanged()
+                val editor = sp.edit()
+                for (url in legacy.keys) {
+                    editor.remove(bookHighlightKey(url))
+                }
+                editor.apply()
             }
             sp.edit().putBoolean("notes_legacy_migrated_v1", true).apply()
         }

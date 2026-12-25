@@ -812,6 +812,148 @@ object CloudSyncManager {
         return CloudSyncOutcome(true, summary, changedLocal = true, remoteDevice = decodeDeviceName(pull.deviceName))
     }
 
+    internal data class SmartMergePlan(
+        val localTarget: ShijuanBackup.BackupData,
+        val cloudTarget: ShijuanBackup.BackupData,
+        val localChanged: Boolean,
+        val needUpload: Boolean,
+        val staleRecovered: Boolean,
+    )
+
+    internal fun shouldPushWatermarkAck(
+        deviceId: String,
+        remoteData: ShijuanBackup.BackupData,
+    ): Boolean {
+        val cleanId = deviceId.trim()
+        if (cleanId.isBlank()) return false
+        val remoteWm = remoteData.deviceWatermarks[cleanId] ?: 0L
+        if (remoteWm <= 0L) return true
+        val latestTombstoneTs = maxOf(
+            remoteData.tombstoneHorizonMs,
+            remoteData.tombstones.maxOfOrNull { maxOf(it.deletedAt, it.restoredAt) } ?: 0L,
+        )
+        return remoteWm < latestTombstoneTs
+    }
+
+    internal fun buildSmartMergePlan(
+        local: ShijuanBackup.BackupData,
+        remote: ShijuanBackup.BackupData?,
+        syncShelfBooks: Boolean,
+        syncHighlights: Boolean,
+        localLastSyncAt: Long,
+        deviceId: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): SmartMergePlan {
+        if (remote == null) {
+            val cloudWithWm = if (deviceId.isNotBlank()) {
+                local.copy(
+                    deviceWatermarks = TombstoneLogic.mergeDeviceWatermarks(
+                        local = local.deviceWatermarks,
+                        remote = emptyMap(),
+                        currentDeviceId = deviceId,
+                        nowMs = nowMs,
+                    )
+                )
+            } else {
+                local
+            }
+            return SmartMergePlan(
+                localTarget = local,
+                cloudTarget = cloudWithWm,
+                localChanged = false,
+                needUpload = true,
+                staleRecovered = false,
+            )
+        }
+
+        val staleRecovered = TombstoneLogic.isStaleDevice(localLastSyncAt, remote.tombstoneHorizonMs)
+        val initialLocalHash = ShijuanBackup.contentFingerprint(local)
+        val remoteHash = ShijuanBackup.contentFingerprint(remote)
+        val effectiveNow = maxOf(
+            nowMs,
+            local.exportedAt,
+            remote.exportedAt,
+            remote.tombstoneHorizonMs,
+            remote.tombstones.maxOfOrNull { maxOf(it.deletedAt, it.restoredAt) } ?: 0L,
+        )
+
+        var localTarget = local
+        var cloudTarget = local
+        var localChanged = false
+
+        if (remoteHash != initialLocalHash) {
+            val mergedForLocalRaw = ShijuanBackup.mergeBackupData(
+                local = local,
+                remote = remote,
+                includeNewShelfBooks = syncShelfBooks,
+                nowMs = effectiveNow,
+                localLastSyncAt = localLastSyncAt,
+                localDeviceId = deviceId,
+            )
+            // 关闭“同步书签与划线”时，本地不改动笔记/划线，指纹对比也忽略远端笔记差异
+            val mergedForLocal = if (syncHighlights) {
+                mergedForLocalRaw
+            } else {
+                mergedForLocalRaw.copy(notes = emptyList(), highlights = emptyMap())
+            }
+            if (ShijuanBackup.contentFingerprint(mergedForLocal) != initialLocalHash) {
+                localChanged = true
+            }
+            localTarget = mergedForLocal
+
+            // 关闭“同步书签与划线”时，普通智能合并保留云端已有笔记、划线及笔记墓碑，避免抹除其他设备的云端笔记
+            val localForCloud = if (syncHighlights) {
+                local
+            } else {
+                local.copy(
+                    tombstones = local.tombstones.filterNot { it.entityType == DeletedEntry.TYPE_NOTE },
+                )
+            }
+            // 若关闭“同步书架书籍”，上传云端时仍保留远端已有书籍，避免误删其他设备的书架
+            val mergedForCloudRaw = if (syncShelfBooks && syncHighlights) {
+                mergedForLocalRaw
+            } else {
+                ShijuanBackup.mergeBackupData(
+                    local = localForCloud,
+                    remote = remote,
+                    includeNewShelfBooks = true,
+                    nowMs = effectiveNow,
+                    localLastSyncAt = localLastSyncAt,
+                    localDeviceId = deviceId,
+                )
+            }
+            cloudTarget = if (syncHighlights) {
+                mergedForCloudRaw
+            } else {
+                mergedForCloudRaw.copy(
+                    notes = remote.notes,
+                    highlights = remote.highlights,
+                )
+            }
+        }
+
+        val needWatermarkAck = shouldPushWatermarkAck(deviceId, remote)
+        val mergedWatermarks = TombstoneLogic.mergeDeviceWatermarks(
+            local = cloudTarget.deviceWatermarks,
+            remote = remote.deviceWatermarks,
+            currentDeviceId = deviceId,
+            nowMs = effectiveNow,
+        )
+        val cloudFinalHash = ShijuanBackup.contentFingerprint(cloudTarget)
+        val needUpload = cloudFinalHash != remoteHash || needWatermarkAck
+        if (needUpload && deviceId.isNotBlank()) {
+            cloudTarget = cloudTarget.copy(deviceWatermarks = mergedWatermarks)
+        }
+
+        return SmartMergePlan(
+            localTarget = localTarget,
+            cloudTarget = cloudTarget,
+            localChanged = localChanged,
+            needUpload = needUpload,
+            staleRecovered = staleRecovered,
+        )
+    }
+
     private fun executeSmartMerge(
         store: Store,
         cfg: CloudSyncConfig,
@@ -839,99 +981,87 @@ object CloudSyncManager {
 
         val deviceId = store.syncDeviceId()
         val remoteDevice = decodeDeviceName(pull.deviceName)
-        var localWorking = initialLocal
-        var cloudWorking = initialLocal
-        var changedLocal = false
-        var staleRecovered = false
-        var remoteHash = ""
         var remoteEtag = pull.etag
-
-        if (!pull.notFound && pull.payload != null) {
-            val remoteData = ShijuanBackup.parseFromBytes(pull.payload)
-            if (TombstoneLogic.isStaleDevice(cfg.lastSyncAt, remoteData.tombstoneHorizonMs)) {
-                staleRecovered = true
-            }
-            remoteHash = ShijuanBackup.contentFingerprint(remoteData)
-            if (remoteHash != initialLocalHash) {
-                val mergedForLocal = ShijuanBackup.mergeBackupData(
-                    initialLocal,
-                    remoteData,
-                    includeNewShelfBooks = cfg.syncShelfBooks,
-                    localLastSyncAt = cfg.lastSyncAt,
-                    localDeviceId = deviceId,
-                )
-                val mergedLocalHash = ShijuanBackup.contentFingerprint(mergedForLocal)
-                if (mergedLocalHash != initialLocalHash) {
-                    ShijuanBackup.applyBackup(store, mergedForLocal, overwrite = true)
-                    changedLocal = true
-                }
-                localWorking = mergedForLocal
-                // 若关闭“同步书架书籍”，上传云端时仍保留远端已有书籍，避免误删其他设备的书架
-                cloudWorking = if (cfg.syncShelfBooks) {
-                    mergedForLocal
-                } else {
-                    ShijuanBackup.mergeBackupData(
-                        initialLocal,
-                        remoteData,
-                        includeNewShelfBooks = true,
-                        localLastSyncAt = cfg.lastSyncAt,
-                        localDeviceId = deviceId,
-                    )
-                }
-            }
+        val remoteData = if (!pull.notFound && pull.payload != null) {
+            ShijuanBackup.parseFromBytes(pull.payload)
+        } else {
+            null
         }
 
-        val cloudFinalHash = ShijuanBackup.contentFingerprint(cloudWorking)
-        val needUpload = pull.notFound || cloudFinalHash != remoteHash
+        val initialPlan = buildSmartMergePlan(
+            local = initialLocal,
+            remote = remoteData,
+            syncShelfBooks = cfg.syncShelfBooks,
+            syncHighlights = cfg.syncHighlights,
+            localLastSyncAt = cfg.lastSyncAt,
+            deviceId = deviceId,
+        )
+        var localWorking = initialPlan.localTarget
+        var cloudWorking = initialPlan.cloudTarget
+        var changedLocal = false
+        var staleRecovered = initialPlan.staleRecovered
+
+        if (initialPlan.localChanged) {
+            ShijuanBackup.applyBackup(
+                store = store,
+                data = localWorking,
+                overwrite = true,
+                includeHighlights = cfg.syncHighlights,
+            )
+            changedLocal = true
+        }
+
         var uploaded = false
-        if (needUpload) {
-            if (deviceId.isNotBlank() && deviceId !in cloudWorking.deviceWatermarks) {
-                cloudWorking = cloudWorking.copy(
-                    deviceWatermarks = TombstoneLogic.mergeDeviceWatermarks(
-                        local = cloudWorking.deviceWatermarks,
-                        remote = emptyMap(),
-                        currentDeviceId = deviceId,
-                        nowMs = System.currentTimeMillis(),
-                    )
-                )
-            }
+        if (initialPlan.needUpload) {
             val bytes = ShijuanBackup.encode(cloudWorking)
             var push = pushRaw(cfg, bytes, ifMatch = remoteEtag)
+            var didPush = true
             // 遇到并发 409 冲突：再拉一次最新远端合并重传一次
             if (push.conflict) {
                 val retryPull = pullRaw(cfg, ifNoneMatch = "")
                 if (!retryPull.notFound && retryPull.payload != null) {
                     val latestRemote = ShijuanBackup.parseFromBytes(retryPull.payload)
-                    if (TombstoneLogic.isStaleDevice(cfg.lastSyncAt, latestRemote.tombstoneHorizonMs)) {
-                        staleRecovered = true
-                    }
-                    localWorking = ShijuanBackup.mergeBackupData(
-                        localWorking,
-                        latestRemote,
-                        includeNewShelfBooks = cfg.syncShelfBooks,
+                    val retryPlan = buildSmartMergePlan(
+                        local = localWorking,
+                        remote = latestRemote,
+                        syncShelfBooks = cfg.syncShelfBooks,
+                        syncHighlights = cfg.syncHighlights,
                         localLastSyncAt = cfg.lastSyncAt,
-                        localDeviceId = deviceId,
+                        deviceId = deviceId,
                     )
-                    ShijuanBackup.applyBackup(store, localWorking, overwrite = true)
-                    changedLocal = true
-                    cloudWorking = if (cfg.syncShelfBooks) {
-                        localWorking
-                    } else {
-                        ShijuanBackup.mergeBackupData(
-                            cloudWorking,
-                            latestRemote,
-                            includeNewShelfBooks = true,
-                            localLastSyncAt = cfg.lastSyncAt,
-                            localDeviceId = deviceId,
+                    if (retryPlan.staleRecovered) staleRecovered = true
+                    localWorking = retryPlan.localTarget
+                    if (retryPlan.localChanged) {
+                        ShijuanBackup.applyBackup(
+                            store = store,
+                            data = localWorking,
+                            overwrite = true,
+                            includeHighlights = cfg.syncHighlights,
                         )
+                        changedLocal = true
                     }
+                    cloudWorking = retryPlan.cloudTarget
                     remoteEtag = retryPull.etag
+                    if (retryPlan.needUpload) {
+                        push = pushRaw(cfg, ShijuanBackup.encode(cloudWorking), ifMatch = remoteEtag)
+                    } else {
+                        didPush = false
+                        push = RemotePushResult(ok = true, etag = remoteEtag)
+                    }
+                } else {
+                    push = pushRaw(cfg, ShijuanBackup.encode(cloudWorking), ifMatch = remoteEtag)
                 }
-                push = pushRaw(cfg, ShijuanBackup.encode(cloudWorking), ifMatch = remoteEtag)
             }
             if (!push.ok) error(push.error.ifBlank { "上传合并结果失败" })
             remoteEtag = push.etag.ifBlank { remoteEtag }
-            uploaded = true
+            uploaded = didPush
+            if (!changedLocal && uploaded && deviceId.isNotBlank()) {
+                store.tombstoneStore.replaceAll(
+                    newEntries = localWorking.tombstones,
+                    newHorizonMs = maxOf(localWorking.tombstoneHorizonMs, cloudWorking.tombstoneHorizonMs),
+                    newWatermarks = cloudWorking.deviceWatermarks,
+                )
+            }
         }
 
         val actionLabel = when {
@@ -942,11 +1072,7 @@ object CloudSyncManager {
         }
         val staleNote = if (staleRecovered) "（长期离线已按云端水位防复活）" else ""
         val summary = "$actionLabel：${localWorking.novels.size} 本小说，${localWorking.comics.size} 部漫画$staleNote"
-        val persistedLocal = if (changedLocal) {
-            ShijuanBackup.snapshotFromStore(store, includeHighlights = cfg.syncHighlights)
-        } else {
-            localWorking
-        }
+        val persistedLocal = ShijuanBackup.snapshotFromStore(store, includeHighlights = cfg.syncHighlights)
         store.saveCloudSyncConfig(
             cfg.copy(
                 lastSyncAt = System.currentTimeMillis(),
@@ -1006,8 +1132,14 @@ object CloudSyncManager {
             ShijuanBackup.applyBackup(store, data, overwrite = true)
         } else {
             val local = ShijuanBackup.snapshotFromStore(store, includeHighlights = cfg.syncHighlights)
-            val merged = ShijuanBackup.mergeBackupData(local, data, includeNewShelfBooks = cfg.syncShelfBooks)
-            ShijuanBackup.applyBackup(store, merged, overwrite = true)
+            val merged = ShijuanBackup.mergeBackupData(
+                local = local,
+                remote = data,
+                includeNewShelfBooks = cfg.syncShelfBooks,
+                localLastSyncAt = cfg.lastSyncAt,
+                localDeviceId = store.syncDeviceId(),
+            )
+            ShijuanBackup.applyBackup(store, merged, overwrite = true, includeHighlights = cfg.syncHighlights)
         }
         val modeText = if (overwrite) "覆盖恢复" else "合并恢复"
         "已从快照$modeText：${res.totalNovels} 本小说，${res.totalComics} 部漫画"
@@ -1143,8 +1275,14 @@ object CloudSyncManager {
     suspend fun applyRemoteBookProgress(store: Store, hint: RemoteBookProgressHint) = syncMutex.withLock {
         val cfg = store.cloudSyncConfig()
         val local = ShijuanBackup.snapshotFromStore(store, includeHighlights = cfg.syncHighlights)
-        val merged = ShijuanBackup.mergeBackupData(local, hint.remoteData, includeNewShelfBooks = cfg.syncShelfBooks)
-        ShijuanBackup.applyBackup(store, merged, overwrite = true)
+        val merged = ShijuanBackup.mergeBackupData(
+            local = local,
+            remote = hint.remoteData,
+            includeNewShelfBooks = cfg.syncShelfBooks,
+            localLastSyncAt = cfg.lastSyncAt,
+            localDeviceId = store.syncDeviceId(),
+        )
+        ShijuanBackup.applyBackup(store, merged, overwrite = true, includeHighlights = cfg.syncHighlights)
         val updatedLocal = ShijuanBackup.snapshotFromStore(store, includeHighlights = cfg.syncHighlights)
         val summary = "已同步阅读进度：${updatedLocal.novels.size} 本小说，${updatedLocal.comics.size} 部漫画"
         store.saveCloudSyncConfig(

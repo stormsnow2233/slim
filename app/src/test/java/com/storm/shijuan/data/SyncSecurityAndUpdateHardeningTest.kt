@@ -1,5 +1,6 @@
 package com.storm.shijuan.data
 
+import android.content.SharedPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -710,6 +711,462 @@ class SyncSecurityAndUpdateHardeningTest {
         assertFalse(notify)
         assertEquals(existingRecord, unchanged)
     }
+
+    @Test
+    fun syncHighlightsFalsePreservesLocalNotesOnApplyAndRemoteNotesOnSmartMerge() {
+        val dir = Files.createTempDirectory("slim_sync_hl_off").toFile()
+        try {
+            val sp = InMemorySharedPreferences()
+            val store = Store(sp, dir)
+
+            val book1 = Book(name = "诡秘之主", author = "爱潜水的乌贼", url = "https://book.test/lotm", sourceId = "qq")
+            val book2 = Book(name = "道诡异仙", author = "狐尾的笔", url = "https://book.test/dgyx", sourceId = "qq")
+            store.saveShelf(listOf(ShelfItem(book1, chapterIndex = 10, pageIndex = 1, addedAt = 1_000L, lastReadAt = 2_000L)))
+            store.saveBookProgress(book1.url, Store.BookProgress(chapterIndex = 10, page = 1, scrollY = 0))
+
+            val localNote = BookNoteEntry(
+                id = "local-note-1",
+                bookUrl = book1.url,
+                bookTitle = book1.name,
+                chapterIndex = 10,
+                quote = "本机独有批注原文",
+                annotation = "绝不能被 syncHighlights=false 清空",
+                createdAt = 1_500L,
+                updatedAt = 2_000L,
+            )
+            store.notesStore.upsertNote(localNote, notify = false)
+            store.saveBookHighlightsMap(book1.url, mapOf(10 to listOf("本地旧版划线")))
+
+            val remoteNote = BookNoteEntry(
+                id = "cloud-note-1",
+                bookUrl = book1.url,
+                bookTitle = book1.name,
+                chapterIndex = 20,
+                quote = "云端另一台设备的划线",
+                annotation = "云端批注",
+                createdAt = 3_000L,
+                updatedAt = 4_000L,
+            )
+            val remoteBackup = ShijuanBackup.BackupData(
+                exportedAt = 5_000L,
+                novels = listOf(
+                    ShelfItem(book1, chapterIndex = 20, pageIndex = 2, addedAt = 1_000L, lastReadAt = 5_000L),
+                    ShelfItem(book2, chapterIndex = 3, pageIndex = 0, addedAt = 4_000L, lastReadAt = 4_500L),
+                ),
+                comics = emptyList(),
+                progresses = mapOf(
+                    book1.url to Store.BookProgress(chapterIndex = 20, page = 2, scrollY = 0),
+                    book2.url to Store.BookProgress(chapterIndex = 3, page = 0, scrollY = 0),
+                ),
+                notes = listOf(remoteNote),
+                highlights = NoteQueryEngine.toLegacyHighlightsMap(listOf(remoteNote)),
+                deviceWatermarks = mapOf("dev-A" to 8_000L, "dev-B" to 8_000L),
+            )
+
+            // 1. applyBackup(..., includeHighlights = false) 更新书架与进度，但完全不触碰本地 notesStore 与旧版划线映射
+            ShijuanBackup.applyBackup(store, remoteBackup, overwrite = true, includeHighlights = false)
+            assertEquals(2, store.shelf().size)
+            assertEquals(20, store.loadBookProgress(book1.url).chapterIndex)
+            assertEquals(listOf("local-note-1"), store.notesStore.allNotes().map { it.id })
+            assertEquals(listOf("本地旧版划线"), store.loadAllBookHighlights(book1.url)[10])
+
+            // 即使传入空笔记备份 + overwrite=true，只要 includeHighlights=false 就绝不清空本地笔记
+            ShijuanBackup.applyBackup(
+                store = store,
+                data = remoteBackup.copy(notes = emptyList(), highlights = emptyMap()),
+                overwrite = true,
+                includeHighlights = false,
+            )
+            assertEquals(listOf("local-note-1"), store.notesStore.allNotes().map { it.id })
+            assertEquals(listOf("本地旧版划线"), store.loadAllBookHighlights(book1.url)[10])
+
+            // 2. 智能双向合并中关闭 syncHighlights 时，上传 cloudTarget 必须保留云端远端笔记与划线，且不泄漏本机笔记墓碑
+            val localSnapNoHl = ShijuanBackup.snapshotFromStore(store, includeHighlights = false)
+            assertTrue(localSnapNoHl.notes.isEmpty())
+            assertTrue(localSnapNoHl.highlights.isEmpty())
+
+            val localNewer = localSnapNoHl.copy(
+                exportedAt = 9_000L,
+                novels = listOf(
+                    ShelfItem(book1, chapterIndex = 30, pageIndex = 4, addedAt = 1_000L, lastReadAt = 9_000L),
+                    ShelfItem(book2, chapterIndex = 3, pageIndex = 0, addedAt = 4_000L, lastReadAt = 4_500L),
+                ),
+                progresses = mapOf(
+                    book1.url to Store.BookProgress(chapterIndex = 30, page = 4, scrollY = 0),
+                    book2.url to Store.BookProgress(chapterIndex = 3, page = 0, scrollY = 0),
+                ),
+                tombstones = listOf(
+                    DeletedEntry(
+                        entityId = remoteNote.id,
+                        entityType = DeletedEntry.TYPE_NOTE,
+                        deletedAt = 8_500L,
+                        deviceId = "dev-B",
+                        revision = 1L,
+                    )
+                ),
+            )
+            val plan = CloudSyncManager.buildSmartMergePlan(
+                local = localNewer,
+                remote = remoteBackup,
+                syncShelfBooks = true,
+                syncHighlights = false,
+                localLastSyncAt = 6_000L,
+                deviceId = "dev-B",
+                nowMs = 10_000L,
+            )
+            assertTrue(plan.localTarget.notes.isEmpty())
+            assertTrue(plan.localTarget.highlights.isEmpty())
+            assertTrue(plan.needUpload)
+            assertEquals(30, plan.cloudTarget.novels.first { it.book.url == book1.url }.chapterIndex)
+            assertEquals(listOf(remoteNote), plan.cloudTarget.notes)
+            assertEquals(remoteBackup.highlights, plan.cloudTarget.highlights)
+            assertTrue(plan.cloudTarget.tombstones.none { it.entityType == DeletedEntry.TYPE_NOTE && it.entityId == remoteNote.id })
+
+            // 3. 当非笔记数据与云端完全一致且水位已追平时，syncHighlights=false 不得误报本地变更或重复上传
+            val idleLocal = remoteBackup.copy(notes = emptyList(), highlights = emptyMap())
+            val idlePlan = CloudSyncManager.buildSmartMergePlan(
+                local = idleLocal,
+                remote = remoteBackup,
+                syncShelfBooks = true,
+                syncHighlights = false,
+                localLastSyncAt = 8_000L,
+                deviceId = "dev-B",
+                nowMs = 10_000L,
+            )
+            assertFalse(idlePlan.localChanged)
+            assertFalse(idlePlan.needUpload)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deletedLastLegacyHighlightStaysDeletedAcrossSyncsWithoutResurrection() {
+        val dirA = Files.createTempDirectory("slim_legacy_hl_a").toFile()
+        val dirB = Files.createTempDirectory("slim_legacy_hl_b").toFile()
+        try {
+            val storeA = Store(InMemorySharedPreferences(), dirA)
+            val storeB = Store(InMemorySharedPreferences(), dirB)
+            val book = Book(name = "雪中悍刀行", author = "烽火戏诸侯", url = "https://book.test/xz", sourceId = "qq")
+
+            // 模拟旧版本升级前：书架有书，且 SharedPreferences 存有旧版 hl_<md5> 键，尚未迁移
+            storeA.saveShelf(listOf(ShelfItem(book, chapterIndex = 1, addedAt = 1_000L, lastReadAt = 2_000L)))
+            storeA.saveBookHighlightsMap(book.url, mapOf(0 to listOf("天不生我李淳罡，剑道万古如长夜。")))
+            assertFalse(storeA.isLegacyHighlightsMigrated())
+
+            // 设备 A 首次快照触发迁移：旧 hl_<md5> 应迁入 notesStore 并从 SharedPreferences 清理
+            val snapA = ShijuanBackup.snapshotFromStore(storeA, includeHighlights = true)
+            assertTrue(storeA.isLegacyHighlightsMigrated())
+            assertTrue(storeA.loadAllBookHighlights(book.url).isEmpty())
+            assertEquals(1, snapA.notes.size)
+            assertEquals("天不生我李淳罡，剑道万古如长夜。", snapA.notes.single().quote)
+
+            // 同步到设备 B（覆盖应用会写入兼容 highlights 映射，并标记迁移完成）
+            ShijuanBackup.applyBackup(storeB, snapA, overwrite = true, includeHighlights = true)
+            assertEquals(1, storeB.notesStore.allNotes().size)
+            assertTrue(storeB.isLegacyHighlightsMigrated())
+            assertEquals(listOf("天不生我李淳罡，剑道万古如长夜。"), storeB.loadAllBookHighlights(book.url)[0])
+
+            // 用户在设备 B 删除该书最后一条划线：此时旧 hl_<md5> 仍在 SP 中，但快照不得再回退读取它
+            val deletedNote = storeB.notesStore.deleteNote(storeB.notesStore.allNotes().single().id)
+            assertTrue(deletedNote != null)
+            assertTrue(storeB.notesStore.allNotes().isEmpty())
+
+            val snapB = ShijuanBackup.snapshotFromStore(storeB, includeHighlights = true)
+            assertTrue(snapB.notes.isEmpty())
+            assertTrue(snapB.highlights.isEmpty())
+            assertTrue(snapB.tombstones.any { it.entityType == DeletedEntry.TYPE_NOTE && it.entityId == deletedNote!!.id })
+
+            // 设备 B 与云端（仍含旧笔记与旧 highlights）合并并分别应用到 A/B：两台设备均清空且清理残留 hl_ 键
+            val merged = ShijuanBackup.mergeBackupData(
+                local = snapB,
+                remote = snapA,
+                nowMs = System.currentTimeMillis() + 5_000L,
+                localDeviceId = storeB.syncDeviceId(),
+            )
+            assertTrue(merged.notes.isEmpty())
+            assertTrue(merged.highlights.isEmpty())
+
+            ShijuanBackup.applyBackup(storeB, merged, overwrite = true, includeHighlights = true)
+            ShijuanBackup.applyBackup(storeA, merged, overwrite = true, includeHighlights = true)
+            assertTrue(storeB.notesStore.allNotes().isEmpty())
+            assertTrue(storeB.loadAllBookHighlights(book.url).isEmpty())
+            assertTrue(storeA.notesStore.allNotes().isEmpty())
+            assertTrue(storeA.loadAllBookHighlights(book.url).isEmpty())
+
+            // 再次跨设备同步仍保持空，绝不复活
+            val snapA2 = ShijuanBackup.snapshotFromStore(storeA, includeHighlights = true)
+            val snapB2 = ShijuanBackup.snapshotFromStore(storeB, includeHighlights = true)
+            val round2 = ShijuanBackup.mergeBackupData(snapA2, snapB2, nowMs = System.currentTimeMillis() + 10_000L)
+            assertTrue(round2.notes.isEmpty())
+            assertTrue(round2.highlights.isEmpty())
+
+            // 真正的旧版 v2 备份（无 notes 且无笔记墓碑，仅含 highlights）仍可正常导入
+            val legacyV2 = ShijuanBackup.BackupData(
+                exportedAt = 1_000L,
+                novels = listOf(ShelfItem(book, chapterIndex = 2, addedAt = 1_000L, lastReadAt = 2_000L)),
+                comics = emptyList(),
+                progresses = emptyMap(),
+                highlights = mapOf(book.url to mapOf(2 to listOf("旧版 v2 纯文本划线"))),
+            )
+            ShijuanBackup.applyBackup(storeB, legacyV2, overwrite = true, includeHighlights = true)
+            assertEquals(listOf("旧版 v2 纯文本划线"), storeB.notesStore.allNotes().map { it.quote })
+        } finally {
+            dirA.deleteRecursively()
+            dirB.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun shouldPushWatermarkAckReturnsTrueWhenMissingOrBehindAndFalseOnceCaughtUp() {
+        val emptyRemote = ShijuanBackup.BackupData(
+            exportedAt = 10_000L,
+            novels = emptyList(),
+            comics = emptyList(),
+            progresses = emptyMap(),
+            deviceWatermarks = mapOf("dev-A" to 10_000L),
+        )
+
+        // 空设备 ID 不推 ACK
+        assertFalse(CloudSyncManager.shouldPushWatermarkAck("", emptyRemote))
+        assertFalse(CloudSyncManager.shouldPushWatermarkAck("   ", emptyRemote))
+
+        // 远端缺少本机水位或 <= 0 -> 需推一次 ACK 注册设备
+        assertTrue(CloudSyncManager.shouldPushWatermarkAck("dev-B", emptyRemote))
+        assertTrue(
+            CloudSyncManager.shouldPushWatermarkAck(
+                "dev-B",
+                emptyRemote.copy(deviceWatermarks = mapOf("dev-A" to 10_000L, "dev-B" to 0L)),
+            )
+        )
+
+        // 本机水位已存在且无更新墓碑/地平线 -> 不推
+        assertFalse(
+            CloudSyncManager.shouldPushWatermarkAck(
+                "dev-B",
+                emptyRemote.copy(deviceWatermarks = mapOf("dev-A" to 10_000L, "dev-B" to 10_000L)),
+            )
+        )
+
+        // 存在更新的删除墓碑（deletedAt > watermark）-> 需推 ACK；追平后停止
+        val tomb = DeletedEntry("n-1", DeletedEntry.TYPE_NOTE, deletedAt = 15_000L, deviceId = "dev-A", revision = 1L)
+        val remoteWithTomb = emptyRemote.copy(
+            tombstones = listOf(tomb),
+            deviceWatermarks = mapOf("dev-A" to 15_000L, "dev-B" to 10_000L),
+        )
+        assertTrue(CloudSyncManager.shouldPushWatermarkAck("dev-B", remoteWithTomb))
+        assertFalse(
+            CloudSyncManager.shouldPushWatermarkAck(
+                "dev-B",
+                remoteWithTomb.copy(deviceWatermarks = mapOf("dev-A" to 15_000L, "dev-B" to 15_000L)),
+            )
+        )
+
+        // 存在更新的恢复时间戳（restoredAt > watermark）-> 需推 ACK；追平后停止
+        val restoredTomb = tomb.copy(restoredAt = 18_000L)
+        val remoteWithRestored = remoteWithTomb.copy(
+            tombstones = listOf(restoredTomb),
+            deviceWatermarks = mapOf("dev-A" to 18_000L, "dev-B" to 15_000L),
+        )
+        assertTrue(CloudSyncManager.shouldPushWatermarkAck("dev-B", remoteWithRestored))
+        assertFalse(
+            CloudSyncManager.shouldPushWatermarkAck(
+                "dev-B",
+                remoteWithRestored.copy(deviceWatermarks = mapOf("dev-A" to 18_000L, "dev-B" to 18_000L)),
+            )
+        )
+
+        // 墓碑已 GC 但地平线推进（tombstoneHorizonMs > watermark）-> 需推 ACK；追平后停止
+        val remoteWithHorizon = emptyRemote.copy(
+            tombstoneHorizonMs = 20_000L,
+            deviceWatermarks = mapOf("dev-A" to 25_000L, "dev-B" to 18_000L),
+        )
+        assertTrue(CloudSyncManager.shouldPushWatermarkAck("dev-B", remoteWithHorizon))
+        assertFalse(
+            CloudSyncManager.shouldPushWatermarkAck(
+                "dev-B",
+                remoteWithHorizon.copy(deviceWatermarks = mapOf("dev-A" to 25_000L, "dev-B" to 20_000L)),
+            )
+        )
+
+        // 端到端验证只读副设备通过 buildSmartMergePlan 推一次水位 ACK 后下轮收敛停止
+        val readOnlyLocal = ShijuanBackup.BackupData(
+            exportedAt = 16_000L,
+            novels = emptyList(),
+            comics = emptyList(),
+            progresses = emptyMap(),
+            tombstones = listOf(tomb),
+            deviceWatermarks = emptyMap(),
+        )
+        val firstPlan = CloudSyncManager.buildSmartMergePlan(
+            local = readOnlyLocal,
+            remote = remoteWithTomb,
+            syncShelfBooks = true,
+            syncHighlights = true,
+            localLastSyncAt = 10_000L,
+            deviceId = "dev-B",
+            nowMs = 16_000L,
+        )
+        assertTrue("只读副设备落后于云端墓碑时应触发一次轻量水位 ACK 上传", firstPlan.needUpload)
+        assertEquals(15_000L, firstPlan.cloudTarget.deviceWatermarks["dev-A"])
+        assertTrue((firstPlan.cloudTarget.deviceWatermarks["dev-B"] ?: 0L) >= 15_000L)
+
+        val secondPlan = CloudSyncManager.buildSmartMergePlan(
+            local = readOnlyLocal.copy(deviceWatermarks = firstPlan.cloudTarget.deviceWatermarks),
+            remote = firstPlan.cloudTarget,
+            syncShelfBooks = true,
+            syncHighlights = true,
+            localLastSyncAt = 16_000L,
+            deviceId = "dev-B",
+            nowMs = 17_000L,
+        )
+        assertFalse("水位已追平最新墓碑后不应再次空转上传", secondPlan.needUpload)
+    }
+
+    @Test
+    fun diffChangedNoteBooksIdentifiesOnlyAddedEditedAndDeletedBooks() {
+        val unchanged = BookNoteEntry(id = "n1", bookUrl = "https://b/same", quote = "不变", updatedAt = 100L)
+        val toEdit = BookNoteEntry(id = "n2", bookUrl = "https://b/edit", quote = "原文", annotation = "旧", updatedAt = 100L)
+        val toDelete = BookNoteEntry(id = "n3", bookUrl = "https://b/del", quote = "待删", updatedAt = 100L)
+        val added = BookNoteEntry(id = "n4", bookUrl = "https://b/add", quote = "新增", updatedAt = 200L)
+
+        val changed = ShijuanBackup.diffChangedNoteBooks(
+            before = listOf(unchanged, toEdit, toDelete),
+            after = listOf(unchanged, toEdit.copy(annotation = "新批注", updatedAt = 200L), added),
+        )
+        assertEquals(setOf("https://b/edit", "https://b/del", "https://b/add"), changed.toSet())
+        assertFalse("https://b/same" in changed)
+    }
+
+    private class InMemorySharedPreferences : SharedPreferences {
+        private val data = LinkedHashMap<String, Any?>()
+
+        override fun getAll(): MutableMap<String, *> = LinkedHashMap(data)
+
+        override fun getString(key: String?, defValue: String?): String? =
+            if (key != null && data.containsKey(key)) data[key] as? String ?: defValue else defValue
+
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? {
+            if (key == null || !data.containsKey(key)) return defValues
+            val raw = data[key] as? Set<*> ?: return defValues
+            return raw.mapNotNull { it as? String }.toMutableSet()
+        }
+
+        override fun getInt(key: String?, defValue: Int): Int =
+            if (key != null) (data[key] as? Int) ?: defValue else defValue
+
+        override fun getLong(key: String?, defValue: Long): Long =
+            if (key != null) (data[key] as? Long) ?: defValue else defValue
+
+        override fun getFloat(key: String?, defValue: Float): Float =
+            if (key != null) (data[key] as? Float) ?: defValue else defValue
+
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            if (key != null) (data[key] as? Boolean) ?: defValue else defValue
+
+        override fun contains(key: String?): Boolean = key != null && data.containsKey(key)
+
+        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+            private var clearAll = false
+            private val updates = LinkedHashMap<String, Any?>()
+            private val removals = LinkedHashSet<String>()
+
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                if (key != null) {
+                    if (value == null) {
+                        updates.remove(key)
+                        removals.add(key)
+                    } else {
+                        removals.remove(key)
+                        updates[key] = value
+                    }
+                }
+                return this
+            }
+
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor {
+                if (key != null) {
+                    if (values == null) {
+                        updates.remove(key)
+                        removals.add(key)
+                    } else {
+                        removals.remove(key)
+                        updates[key] = LinkedHashSet(values)
+                    }
+                }
+                return this
+            }
+
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor {
+                if (key != null) {
+                    removals.remove(key)
+                    updates[key] = value
+                }
+                return this
+            }
+
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor {
+                if (key != null) {
+                    removals.remove(key)
+                    updates[key] = value
+                }
+                return this
+            }
+
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor {
+                if (key != null) {
+                    removals.remove(key)
+                    updates[key] = value
+                }
+                return this
+            }
+
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor {
+                if (key != null) {
+                    removals.remove(key)
+                    updates[key] = value
+                }
+                return this
+            }
+
+            override fun remove(key: String?): SharedPreferences.Editor {
+                if (key != null) {
+                    updates.remove(key)
+                    removals.add(key)
+                }
+                return this
+            }
+
+            override fun clear(): SharedPreferences.Editor {
+                clearAll = true
+                updates.clear()
+                removals.clear()
+                return this
+            }
+
+            override fun commit(): Boolean {
+                apply()
+                return true
+            }
+
+            override fun apply() {
+                synchronized(data) {
+                    if (clearAll) data.clear()
+                    for (k in removals) data.remove(k)
+                    for ((k, v) in updates) data[k] = v
+                }
+            }
+        }
+
+        override fun registerOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+
+        override fun unregisterOnSharedPreferenceChangeListener(
+            listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+    }
 }
+
 
 

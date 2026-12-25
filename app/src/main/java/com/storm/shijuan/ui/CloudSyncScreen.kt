@@ -339,7 +339,7 @@ fun CloudSyncScreen(
                         if (overLimit) {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "已超出 512 KB 单库上限，请关闭「同步划线与笔记」或改用 WebDAV 网盘。",
+                                text = "已超出 512 KB 单库上限，可关闭「同步书签与划线」后点「强制上传覆盖云端」，或改用 WebDAV 网盘。",
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.error,
                                 lineHeight = 16.sp,

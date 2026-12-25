@@ -33,8 +33,36 @@ class SourceHealthProbeRunner {
 
         assertTrue(SourceHealthReporter.isBuiltinSource("wenku8"))
         assertTrue(SourceHealthReporter.isBuiltinSource("manhuagui"))
+        assertFalse(SourceHealthReporter.isBuiltinSource(ComicRepo.jmSource.id))
         assertFalse(SourceHealthReporter.isBuiltinSource("local"))
         assertFalse(SourceHealthReporter.isBuiltinSource("custom_user_source_xyz"))
+
+        val sanitizedUrl = SourceHealthReporter.sanitizeErrorMessage(
+            "HTTP 404\tGET https://example.com/search?q=secret_title&token=abc123\nSocketTimeoutException: timed out"
+        )
+        assertEquals("HTTP 404 GET <url> SocketTimeoutException: timed out", sanitizedUrl)
+        assertFalse(sanitizedUrl.contains("example.com"))
+        assertFalse(sanitizedUrl.contains("secret_title"))
+        assertFalse(sanitizedUrl.contains("token="))
+        assertTrue(sanitizedUrl.contains("HTTP 404"))
+        assertTrue(sanitizedUrl.contains("SocketTimeoutException"))
+
+        assertEquals("(<url>)", SourceHealthReporter.sanitizeErrorMessage("(http://sub.domain.test/p?k=v)"))
+
+        val sanitizedQuery = SourceHealthReporter.sanitizeErrorMessage(
+            "Failed   /api/chapter?bookId=9981&uid=42）  HTTP 502"
+        )
+        assertEquals("Failed /api/chapter?<redacted>） HTTP 502", sanitizedQuery)
+        assertFalse(sanitizedQuery.contains("bookId"))
+        assertFalse(sanitizedQuery.contains("uid=42"))
+        assertTrue(sanitizedQuery.contains("HTTP 502"))
+
+        assertEquals("", SourceHealthReporter.sanitizeErrorMessage("  \n\t  "))
+        val longSanitized = SourceHealthReporter.sanitizeErrorMessage(
+            "SocketTimeoutException " + "a".repeat(200)
+        )
+        assertEquals(160, longSanitized.length)
+        assertTrue(longSanitized.startsWith("SocketTimeoutException "))
     }
 
     @Test

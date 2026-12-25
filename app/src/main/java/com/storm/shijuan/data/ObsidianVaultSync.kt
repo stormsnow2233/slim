@@ -5,12 +5,15 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Obsidian 本地知识库（Vault）直连增量同步引擎：
@@ -28,6 +31,9 @@ object ObsidianVaultSync {
 
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingJobs = ConcurrentHashMap<String, Job>()
+    private val bookLocks = ConcurrentHashMap<String, ReentrantLock>()
+    private val statusLock = Any()
+    private val dirLock = Any()
 
     data class SyncAllResult(
         val syncedBooks: Int,
@@ -69,13 +75,35 @@ object ObsidianVaultSync {
         val cfg = store.obsidianConfig()
         if (!cfg.isConfigured || !cfg.autoSync) return
         val appCtx = ctx.applicationContext
-        pendingJobs[bookUrl]?.cancel()
-        pendingJobs[bookUrl] = syncScope.launch {
-            delay(AUTO_SYNC_DEBOUNCE_MS)
+        scheduleDebounced(bookUrl, AUTO_SYNC_DEBOUNCE_MS) {
             syncBook(appCtx, store, bookUrl)
-            pendingJobs.remove(bookUrl)
         }
     }
+
+    internal fun scheduleDebounced(
+        bookUrl: String,
+        debounceMs: Long = AUTO_SYNC_DEBOUNCE_MS,
+        jobs: ConcurrentHashMap<String, Job> = pendingJobs,
+        scope: CoroutineScope = syncScope,
+        action: () -> Unit,
+    ): Job {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (debounceMs > 0L) delay(debounceMs)
+                action()
+            } finally {
+                val self = coroutineContext[Job]
+                if (self != null) jobs.remove(bookUrl, self)
+            }
+        }
+        val prev = jobs.put(bookUrl, job)
+        prev?.cancel()
+        job.start()
+        return job
+    }
+
+    internal fun <T> withBookLock(bookUrl: String, block: () -> T): T =
+        bookLocks.computeIfAbsent(bookUrl) { ReentrantLock() }.withLock(block)
 
     /** 将指定书籍的笔记增量同步到已绑定的 Obsidian Vault */
     fun syncBook(ctx: Context, store: Store, bookUrl: String): Result<String> {
@@ -91,49 +119,51 @@ object ObsidianVaultSync {
             return Result.failure(IllegalStateException(msg))
         }
 
-        return runCatching {
-            val notes = store.notesStore.notesForBook(bookUrl)
-            val meta = resolveBookMeta(store, bookUrl, notes)
-            val bookId = NoteQueryEngine.computeBookId(bookUrl)
-            val expectedFileName = NotesExporter.sanitizeBookFileName(meta.title, meta.author, "md")
+        return withBookLock(bookUrl) {
+            runCatching {
+                val notes = store.notesStore.notesForBook(bookUrl)
+                val meta = resolveBookMeta(store, bookUrl, notes)
+                val bookId = NoteQueryEngine.computeBookId(bookUrl)
+                val expectedFileName = NotesExporter.sanitizeBookFileName(meta.title, meta.author, "md")
 
-            val targetDirDocId = ensureTargetDirectory(ctx, treeUri, cfg.subDir)
-                ?: error("无法创建或访问子目录：${cfg.subDir}")
+                val targetDirDocId = ensureTargetDirectory(ctx, treeUri, cfg.subDir)
+                    ?: error("无法创建或访问子目录：${cfg.subDir}")
 
-            val existingDoc = findBookDocument(ctx, treeUri, targetDirDocId, bookId, expectedFileName)
-            val docUri: Uri
-            val existingContent: String?
-            val finalFileName: String
+                val existingDoc = findBookDocument(ctx, treeUri, targetDirDocId, bookId, expectedFileName)
+                val docUri: Uri
+                val existingContent: String?
+                val finalFileName: String
 
-            if (existingDoc != null) {
-                docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existingDoc.docId)
-                existingContent = readTextFromUri(ctx, docUri)
-                finalFileName = existingDoc.name
-            } else {
-                // 如果笔记本身已清空且 Vault 里本来就没有该书文件，无需凭空创建空文件
-                if (notes.isEmpty()) {
-                    val msg = "无需同步空笔记"
-                    updateSyncStatus(store, ok = true, message = msg)
-                    return@runCatching msg
+                if (existingDoc != null) {
+                    docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existingDoc.docId)
+                    existingContent = readTextFromUri(ctx, docUri)
+                    finalFileName = existingDoc.name
+                } else {
+                    // 如果笔记本身已清空且 Vault 里本来就没有该书文件，无需凭空创建空文件
+                    if (notes.isEmpty()) {
+                        val msg = "无需同步空笔记"
+                        updateSyncStatus(store, ok = true, message = msg)
+                        return@runCatching msg
+                    }
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, targetDirDocId)
+                    docUri = DocumentsContract.createDocument(ctx.contentResolver, parentUri, MIME_MD, expectedFileName)
+                        ?: error("无法在 Vault 中创建文件：$expectedFileName")
+                    existingContent = null
+                    finalFileName = expectedFileName
                 }
-                val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, targetDirDocId)
-                docUri = DocumentsContract.createDocument(ctx.contentResolver, parentUri, MIME_MD, expectedFileName)
-                    ?: error("无法在 Vault 中创建文件：$expectedFileName")
-                existingContent = null
-                finalFileName = expectedFileName
-            }
 
-            val mergedMarkdown = NotesExporter.mergeIntoExistingObsidianMarkdown(
-                existingContent = existingContent,
-                meta = meta,
-                notes = notes,
-            )
-            writeTextToUri(ctx, docUri, mergedMarkdown)
-            val summary = "已同步《${meta.title.ifBlank { finalFileName }}》（${notes.size} 条）"
-            updateSyncStatus(store, ok = true, message = summary)
-            summary
-        }.onFailure { err ->
-            updateSyncStatus(store, ok = false, message = err.message ?: "同步失败")
+                val mergedMarkdown = NotesExporter.mergeIntoExistingObsidianMarkdown(
+                    existingContent = existingContent,
+                    meta = meta,
+                    notes = notes,
+                )
+                writeTextToUri(ctx, docUri, mergedMarkdown)
+                val summary = "已同步《${meta.title.ifBlank { finalFileName }}》（${notes.size} 条）"
+                updateSyncStatus(store, ok = true, message = summary)
+                summary
+            }.onFailure { err ->
+                updateSyncStatus(store, ok = false, message = err.message ?: "同步失败")
+            }
         }
     }
 
@@ -171,14 +201,31 @@ object ObsidianVaultSync {
     }
 
     private fun updateSyncStatus(store: Store, ok: Boolean, message: String) {
-        val cur = store.obsidianConfig()
-        store.saveObsidianConfig(
-            cur.copy(
-                lastSyncAt = System.currentTimeMillis(),
-                lastSyncOk = ok,
-                lastSyncMessage = message,
-            )
+        updateStatusLocked(
+            read = { store.obsidianConfig() },
+            write = { store.saveObsidianConfig(it) },
+            ok = ok,
+            message = message,
         )
+    }
+
+    internal fun updateStatusLocked(
+        read: () -> ObsidianSyncConfig,
+        write: (ObsidianSyncConfig) -> Unit,
+        ok: Boolean,
+        message: String,
+        clock: () -> Long = { System.currentTimeMillis() },
+    ) {
+        synchronized(statusLock) {
+            val cur = read()
+            write(
+                cur.copy(
+                    lastSyncAt = clock(),
+                    lastSyncOk = ok,
+                    lastSyncMessage = message,
+                )
+            )
+        }
     }
 
     fun resolveBookMeta(store: Store, bookUrl: String, notes: List<BookNoteEntry>): BookExportMeta {
@@ -208,25 +255,27 @@ object ObsidianVaultSync {
     }
 
     private fun ensureTargetDirectory(ctx: Context, treeUri: Uri, subDirRaw: String): String? {
-        var currentDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val segments = subDirRaw.split('/', '\\')
-            .map { NotesExporter.cleanPathSegment(it) }
-            .filter { it.isNotBlank() }
-        for (seg in segments) {
-            val children = listChildren(ctx, treeUri, currentDocId)
-            val existing = children.firstOrNull {
-                it.mimeType == MIME_DIR && it.name.equals(seg, ignoreCase = true)
+        synchronized(dirLock) {
+            var currentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val segments = subDirRaw.split('/', '\\')
+                .map { NotesExporter.cleanPathSegment(it) }
+                .filter { it.isNotBlank() }
+            for (seg in segments) {
+                val children = listChildren(ctx, treeUri, currentDocId)
+                val existing = children.firstOrNull {
+                    it.mimeType == MIME_DIR && it.name.equals(seg, ignoreCase = true)
+                }
+                currentDocId = if (existing != null) {
+                    existing.docId
+                } else {
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, currentDocId)
+                    val createdUri = DocumentsContract.createDocument(ctx.contentResolver, parentUri, MIME_DIR, seg)
+                        ?: return null
+                    DocumentsContract.getDocumentId(createdUri)
+                }
             }
-            currentDocId = if (existing != null) {
-                existing.docId
-            } else {
-                val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, currentDocId)
-                val createdUri = DocumentsContract.createDocument(ctx.contentResolver, parentUri, MIME_DIR, seg)
-                    ?: return null
-                DocumentsContract.getDocumentId(createdUri)
-            }
+            return currentDocId
         }
-        return currentDocId
     }
 
     private fun findBookDocument(

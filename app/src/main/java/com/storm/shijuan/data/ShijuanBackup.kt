@@ -86,10 +86,11 @@ object ShijuanBackup {
             highlights.putAll(NoteQueryEngine.toLegacyHighlightsMap(notes))
         }
 
+        val legacyMigrated = if (includeHighlights) store.isLegacyHighlightsMigrated() else true
         val progresses = LinkedHashMap<String, Store.BookProgress>()
         for (url in allNovelUrls) {
             progresses[url] = store.loadBookProgress(url)
-            if (includeHighlights && url !in highlights) {
+            if (includeHighlights && !legacyMigrated && url !in highlights) {
                 val hl = store.loadAllBookHighlights(url)
                 if (hl.isNotEmpty()) highlights[url] = hl
             }
@@ -481,8 +482,34 @@ object ShijuanBackup {
         return readBinaryPayload(exportedAt, version, rawPayload)
     }
 
-    fun applyBackup(store: Store, data: BackupData, overwrite: Boolean): ImportResult {
-        val effective = if (overwrite) data else mergeBackupData(snapshotFromStore(store, includeHighlights = true), data)
+    internal fun diffChangedNoteBooks(
+        before: List<BookNoteEntry>,
+        after: List<BookNoteEntry>,
+    ): List<String> {
+        val beforeByBook = before.groupBy { it.bookUrl }
+        val afterByBook = after.groupBy { it.bookUrl }
+        val allUrls = LinkedHashSet<String>().apply {
+            addAll(beforeByBook.keys)
+            addAll(afterByBook.keys)
+        }
+        return allUrls.filter { url ->
+            url.isNotBlank() &&
+                NoteQueryEngine.sortByRecent(beforeByBook[url].orEmpty()) !=
+                NoteQueryEngine.sortByRecent(afterByBook[url].orEmpty())
+        }
+    }
+
+    fun applyBackup(
+        store: Store,
+        data: BackupData,
+        overwrite: Boolean,
+        includeHighlights: Boolean = true,
+    ): ImportResult {
+        val effective = if (overwrite) {
+            data
+        } else {
+            mergeBackupData(snapshotFromStore(store, includeHighlights = includeHighlights), data)
+        }
         val oldNovelKeys = store.shelf().mapTo(HashSet()) { it.book.url to it.book.sourceId }
         val oldComicKeys = store.comicShelf().mapTo(HashSet()) { it.url to it.sourceId }
 
@@ -503,29 +530,49 @@ object ShijuanBackup {
         if (overwrite || effective.finishedBooks.isNotEmpty()) {
             store.saveFinishedBooks(effective.finishedBooks)
         }
-        for ((bookUrl, chMap) in effective.highlights) {
-            store.saveBookHighlightsMap(bookUrl, chMap)
-        }
         store.tombstoneStore.replaceAll(
             newEntries = effective.tombstones,
             newHorizonMs = effective.tombstoneHorizonMs,
             newWatermarks = effective.deviceWatermarks,
         )
-        if (overwrite || effective.notes.isNotEmpty() || effective.tombstones.any { it.entityType == DeletedEntry.TYPE_NOTE }) {
-            store.notesStore.replaceAllNotes(effective.notes, notify = true)
-        }
-        if (effective.highlights.isNotEmpty()) {
-            val bookByUrl = (finalNovels.map { it.book } + effective.readingRecords.map { it.book }).associateBy { it.url }
-            store.notesStore.importLegacyHighlights(
-                legacyByBook = effective.highlights,
-                bookLookup = { url -> bookByUrl[url] ?: store.findBookByUrl(url) },
-                chapterTitleLookup = { url, chIdx -> store.loadToc(url).getOrNull(chIdx)?.name.orEmpty() },
-            )
-            store.notifyNotesChanged()
+
+        val changedNoteBooks = if (includeHighlights) {
+            val beforeNotes = store.notesStore.allNotes()
+            if (overwrite) {
+                store.clearLegacyHighlightKeys(keepUrls = effective.highlights.keys)
+            }
+            for ((bookUrl, chMap) in effective.highlights) {
+                store.saveBookHighlightsMap(bookUrl, chMap)
+            }
+            if (overwrite || effective.notes.isNotEmpty() || effective.tombstones.any { it.entityType == DeletedEntry.TYPE_NOTE }) {
+                store.notesStore.replaceAllNotes(effective.notes, notify = false)
+            }
+            val isLegacyOnlyBackup = effective.notes.isEmpty() &&
+                effective.tombstones.none { it.entityType == DeletedEntry.TYPE_NOTE }
+            if (isLegacyOnlyBackup && effective.highlights.isNotEmpty()) {
+                val bookByUrl = (finalNovels.map { it.book } + effective.readingRecords.map { it.book }).associateBy { it.url }
+                store.notesStore.importLegacyHighlights(
+                    legacyByBook = effective.highlights,
+                    bookLookup = { url -> bookByUrl[url] ?: store.findBookByUrl(url) },
+                    chapterTitleLookup = { url, chIdx -> store.loadToc(url).getOrNull(chIdx)?.name.orEmpty() },
+                )
+            }
+            if (overwrite) {
+                store.markLegacyHighlightsMigrated()
+            }
+            diffChangedNoteBooks(beforeNotes, store.notesStore.allNotes())
+        } else {
+            emptyList()
         }
 
         store.saveShelf(finalNovels)
         store.saveComicShelf(finalComics)
+        if (changedNoteBooks.isNotEmpty()) {
+            store.notifyNotesChanged()
+            for (bookUrl in changedNoteBooks) {
+                runCatching { ObsidianVaultSync.scheduleAutoSync(store.context, store, bookUrl) }
+            }
+        }
         return ImportResult(
             addedNovels = addedNovels,
             addedComics = addedComics,
