@@ -54,6 +54,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -198,11 +199,21 @@ fun ReaderScreen(
     var showBar by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
+    var tocSheetTab by remember { mutableIntStateOf(0) } // 0 = 目录, 1 = 本书笔记
     var showQuoteCard by remember { mutableStateOf(false) }
     var quoteCardInitialText by remember { mutableStateOf<String?>(null) }
+    var quoteCardInitialAnnotation by remember { mutableStateOf<String?>(null) }
     var activeSelection by remember { mutableStateOf<ActiveReaderSelection?>(null) }
-    var chapterHighlights by remember(currentBook.url, index) {
-        mutableStateOf(store.loadChapterHighlights(currentBook.url, index))
+    var inspectedNote by remember { mutableStateOf<BookNoteEntry?>(null) }
+    var noteEditorTarget by remember { mutableStateOf<ReaderNoteEditorTarget?>(null) }
+    val bookNotes = remember(currentBook.url, store.notesTick) {
+        store.notesStore.notesForBook(currentBook.url)
+    }
+    val chapterNotes = remember(bookNotes, index) {
+        bookNotes.filter { it.chapterIndex == index }
+    }
+    val chapterHighlights = remember(chapterNotes) {
+        chapterNotes.map { it.quote }
     }
     // 源站这本看不了时（章节页出错/收费），一键搜同名书换源
     var altLoading by remember { mutableStateOf(false) }
@@ -348,7 +359,6 @@ fun ReaderScreen(
                 runCatching { pagerState?.scrollToPage(targetPage.coerceIn(0, pageCount - 1)) }
             }
         }
-        chapterHighlights = store.loadChapterHighlights(currentBook.url, targetIdx)
         val chTitle = currentChapters.getOrNull(targetIdx)?.name?.ifBlank { null }
             ?: hint.chapterName.ifBlank { "第 ${targetIdx + 1} 章" }
         if (showToast) {
@@ -961,6 +971,7 @@ fun ReaderScreen(
                                 modifier = Modifier.fillMaxSize().padding(horizontal = prefs.marginH.dp, vertical = 4.dp),
                                 hasNextChapter = index < currentChapters.lastIndex,
                                 highlights = chapterHighlights,
+                                chapterNotes = chapterNotes,
                                 activeSelection = activeSelection,
                                 onPagerReady = { p, count ->
                                     pagerState = p
@@ -982,14 +993,29 @@ fun ReaderScreen(
                                 onImageClick = { previewImageUrl = it },
                                 onPagesContent = { pageContents = it },
                                 onCenterTap = {
-                                    if (activeSelection != null) activeSelection = null
-                                    else showBar = !showBar
+                                    when {
+                                        activeSelection != null -> activeSelection = null
+                                        inspectedNote != null -> inspectedNote = null
+                                        else -> showBar = !showBar
+                                    }
                                 },
-                                onTap = { x, w -> handleTap(x, w) },
+                                onTap = { x, w ->
+                                    if (inspectedNote != null) {
+                                        inspectedNote = null
+                                    } else {
+                                        handleTap(x, w)
+                                    }
+                                },
+                                onNoteTap = { note ->
+                                    showBar = false
+                                    activeSelection = null
+                                    inspectedNote = note
+                                },
                                 onTextLongPress = { pageIdx, pageText, charOffset, yFrac ->
                                     val range = ReaderTextSelection.findSentenceRange(pageText, charOffset)
                                     if (range != null) {
                                         showBar = false
+                                        inspectedNote = null
                                         activeSelection = ActiveReaderSelection(
                                             sourceText = pageText,
                                             range = range,
@@ -1034,13 +1060,26 @@ fun ReaderScreen(
                             prefs = prefs,
                             theme = theme,
                             highlights = chapterHighlights,
+                            chapterNotes = chapterNotes,
                             activeSelection = activeSelection,
                             onImageClick = { previewImageUrl = it },
-                            onTap = { x, w -> handleTap(x, w) },
+                            onTap = { x, w ->
+                                if (inspectedNote != null) {
+                                    inspectedNote = null
+                                } else {
+                                    handleTap(x, w)
+                                }
+                            },
+                            onNoteTap = { note ->
+                                showBar = false
+                                activeSelection = null
+                                inspectedNote = note
+                            },
                             onParagraphLongPress = { paraIdx, paraText, charOffset, yFrac ->
                                 val range = ReaderTextSelection.findSentenceRange(paraText, charOffset)
                                 if (range != null) {
                                     showBar = false
+                                    inspectedNote = null
                                     activeSelection = ActiveReaderSelection(
                                         sourceText = paraText,
                                         range = range,
@@ -2115,64 +2154,347 @@ fun ReaderScreen(
         }
     }
 
-    // ── 目录 ──
+    // ── 目录 & 本书笔记 ──
     if (showToc) {
         val isPrismSheet = LocalAppThemeStyle.current == AppThemeStyle.Prism
         val tocSheetContent: @Composable ColumnScope.() -> Unit = {
+            var noteSearchKw by remember { mutableStateOf("") }
+            var noteOnlyAnno by remember { mutableStateOf(false) }
+            var noteSelectedChar by remember { mutableStateOf<String?>(null) }
+            var noteSelectedTag by remember { mutableStateOf<String?>(null) }
+            val bookChars = remember(bookNotes) { bookNotes.flatMap { it.characterNames }.distinct() }
+            val bookGenTags = remember(bookNotes) { bookNotes.flatMap { it.generalTags }.distinct() }
+            val filteredBookNotes = remember(bookNotes, noteSearchKw, noteOnlyAnno, noteSelectedChar, noteSelectedTag) {
+                NoteQueryEngine.filter(
+                    entries = bookNotes,
+                    query = NoteSearchQuery(
+                        keyword = noteSearchKw,
+                        character = noteSelectedChar,
+                        tag = noteSelectedTag,
+                        onlyWithAnnotation = noteOnlyAnno,
+                    ),
+                )
+            }
+            val currentExportMeta = remember(currentBook) {
+                BookExportMeta(
+                    bookUrl = currentBook.url,
+                    title = currentBook.name,
+                    author = currentBook.author,
+                    sourceName = currentBook.sourceName.ifBlank { Sources.byId(currentBook.sourceId)?.name.orEmpty() },
+                    cover = currentBook.cover,
+                )
+            }
+
             Column(
                 Modifier
-                    .fillMaxHeight(if (isPrismSheet) 1f else 0.85f)
+                    .fillMaxHeight(if (isPrismSheet) 1f else 0.86f)
             ) {
-                Text(
-                    "目录 ${currentChapters.size} 章",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
-                )
-                LaunchedEffect(Unit) {
-                    runCatching { tocState.scrollToItem(index) }
-                }
-                LazyColumn(
-                    state = tocState,
-                    userScrollEnabled = LocalFlClashSheetScrollEnabled.current,
-                    modifier = Modifier.weight(1f),
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
                 ) {
-                    items(currentChapters, key = { it.url + it.index }) { ch ->
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showToc = false
-                                    switchChapter(ch.index, store.loadBookPage(currentBook.url, ch.index))
-                                }
-                                .padding(horizontal = 22.dp, vertical = 10.dp)
-                        ) {
-                            if (ch.volume.isNotBlank()) {
-                                Text(
-                                    ch.volume,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(bottom = 2.dp)
-                                )
+                    MiuixSegmentedPicker(
+                        items = listOf(
+                            0 to "目录 (${currentChapters.size})",
+                            1 to "本书笔记 (${bookNotes.size})",
+                        ),
+                        selectedItem = tocSheetTab,
+                        onSelect = { tocSheetTab = it },
+                    )
+                }
+
+                if (tocSheetTab == 0) {
+                    LaunchedEffect(tocSheetTab) {
+                        runCatching { tocState.scrollToItem(index) }
+                    }
+                    LazyColumn(
+                        state = tocState,
+                        userScrollEnabled = LocalFlClashSheetScrollEnabled.current,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        items(currentChapters, key = { it.url + it.index }) { ch ->
+                            val chNoteCount = remember(bookNotes, ch.index) {
+                                bookNotes.count { it.chapterIndex == ch.index }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showToc = false
+                                        switchChapter(ch.index, store.loadBookPage(currentBook.url, ch.index))
+                                    }
+                                    .padding(horizontal = 22.dp, vertical = 10.dp)
                             ) {
-                                Text(
-                                    ch.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (ch.index == index) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onBackground,
-                                    fontWeight = if (ch.index == index) FontWeight.Medium else FontWeight.Normal,
+                                if (ch.volume.isNotBlank()) {
+                                    Text(
+                                        ch.volume,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        ch.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (ch.index == index) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onBackground,
+                                        fontWeight = if (ch.index == index) FontWeight.Medium else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (chNoteCount > 0) {
+                                        Spacer(Modifier.width(6.dp))
+                                        TinyTag("${chNoteCount}笔记", MaterialTheme.colorScheme.primary)
+                                    }
+                                    if (ch.isVip) {
+                                        Spacer(Modifier.width(6.dp))
+                                        TinyTag("VIP", Color(0xFFD97706))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // ── 本书笔记 Tab ──
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = noteSearchKw,
+                            onValueChange = { noteSearchKw = it },
+                            placeholder = { Text("搜原文 / 批注 / 人物 / 章节", fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
+                            trailingIcon = if (noteSearchKw.isNotBlank()) {
+                                {
+                                    IconButton(onClick = { noteSearchKw = "" }) {
+                                        Icon(Icons.Rounded.Close, "清空", Modifier.size(16.dp))
+                                    }
+                                }
+                            } else null,
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    // 筛选与导出快捷栏
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = noteOnlyAnno,
+                            onClick = { noteOnlyAnno = !noteOnlyAnno },
+                            label = { Text("仅看批注", fontSize = 11.5.sp) },
+                        )
+                        bookChars.forEach { chName ->
+                            val sel = noteSelectedChar == chName
+                            FilterChip(
+                                selected = sel,
+                                onClick = { noteSelectedChar = if (sel) null else chName },
+                                label = { Text("人物/$chName", fontSize = 11.5.sp) },
+                            )
+                        }
+                        bookGenTags.forEach { tag ->
+                            val sel = noteSelectedTag == tag
+                            FilterChip(
+                                selected = sel,
+                                onClick = { noteSelectedTag = if (sel) null else tag },
+                                label = { Text("#$tag", fontSize = 11.5.sp) },
+                            )
+                        }
+                    }
+
+                    // 本书一键导出 MD / HTML / 同步 Obsidian
+                    if (bookNotes.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val md = NotesExporter.renderBookMarkdown(currentExportMeta, bookNotes)
+                                    val fileName = NotesExporter.sanitizeBookFileName(currentBook.name, currentBook.author, "md")
+                                    NotesExporter.shareBytes(ctx, fileName, "text/markdown", md.toByteArray(Charsets.UTF_8))
+                                        .onFailure { Toast.makeText(ctx, "导出失败：${it.message}", Toast.LENGTH_SHORT).show() }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("导出 MD", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val html = NotesExporter.renderBookHtml(currentExportMeta, bookNotes)
+                                    val fileName = NotesExporter.sanitizeBookFileName(currentBook.name, currentBook.author, "html")
+                                    NotesExporter.shareBytes(ctx, fileName, "text/html", html.toByteArray(Charsets.UTF_8))
+                                        .onFailure { Toast.makeText(ctx, "导出失败：${it.message}", Toast.LENGTH_SHORT).show() }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("导出 HTML", fontSize = 12.sp)
+                            }
+                            if (store.obsidianConfig().isConfigured) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            val res = ObsidianVaultSync.syncBook(ctx, store, currentBook.url)
+                                            withContext(Dispatchers.Main) {
+                                                Toast.makeText(
+                                                    ctx,
+                                                    res.getOrElse { "同步失败：${it.message}" },
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier.weight(1f),
-                                )
-                                if (ch.isVip) {
-                                    Spacer(Modifier.width(6.dp))
-                                    TinyTag("VIP", Color(0xFFD97706))
+                                ) {
+                                    Text("同步 OB", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredBookNotes.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (bookNotes.isEmpty()) "长按阅读正文即可划线、写批注与打标签" else "没有匹配的笔记",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            userScrollEnabled = LocalFlClashSheetScrollEnabled.current,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            items(filteredBookNotes, key = { it.id }) { note ->
+                                val isEinkCard = LocalEinkMode.current
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isEinkCard) MaterialTheme.colorScheme.surface
+                                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        width = if (isEinkCard) 1.dp else 0.7.dp,
+                                        color = if (isEinkCard) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            showToc = false
+                                            if (note.chapterIndex != index && note.chapterIndex in currentChapters.indices) {
+                                                switchChapter(note.chapterIndex, store.loadBookPage(currentBook.url, note.chapterIndex))
+                                            }
+                                        },
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isEinkCard) MaterialTheme.colorScheme.onSurface
+                                                        else Color(note.color.accentArgb)
+                                                    )
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = note.chapterTitle.ifBlank {
+                                                    currentChapters.getOrNull(note.chapterIndex)?.name
+                                                        ?: "第 ${note.chapterIndex + 1} 章"
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    showToc = false
+                                                    noteEditorTarget = ReaderNoteEditorTarget(
+                                                        quote = note.quote,
+                                                        existingNote = note,
+                                                        paraOffset = note.paraOffset,
+                                                        charOffset = note.charOffset,
+                                                        initialColor = note.color,
+                                                    )
+                                                },
+                                                modifier = Modifier.size(26.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Edit, "编辑批注", Modifier.size(15.dp))
+                                            }
+                                        }
+                                        Text(
+                                            text = note.quote,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (note.hasAnnotation) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                            ) {
+                                                Text(
+                                                    text = note.annotation,
+                                                    fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 4,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                )
+                                            }
+                                        }
+                                        if (note.tags.isNotEmpty()) {
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                note.characterNames.forEach { ch ->
+                                                    TinyTag("人物/$ch", MaterialTheme.colorScheme.primary)
+                                                }
+                                                note.generalTags.forEach { t ->
+                                                    TinyTag("#$t", MaterialTheme.colorScheme.secondary)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2193,21 +2515,59 @@ fun ReaderScreen(
         }
     }
 
-    // ── 长按正文悬浮文本选择菜单（复制 / 分享书摘卡片 / 划线） ──
+    // ── 长按正文悬浮文本选择菜单（复制 / 划线 / 批注 / 5 色 / 书摘卡片） ──
     val currentSel = activeSelection
     val selText = currentSel?.selectedText.orEmpty()
-    val isSelHighlighted = remember(selText, chapterHighlights) {
-        ReaderTextSelection.isAlreadyHighlighted(selText, chapterHighlights)
+    val selMatchedNote = remember(selText, chapterNotes) {
+        ReaderTextSelection.findMatchingNote(selText, chapterNotes)
     }
+    val isSelHighlighted = selMatchedNote != null
     val canExpandPrev = remember(currentSel) {
         currentSel != null && ReaderTextSelection.expandPrevSentence(currentSel.sourceText, currentSel.range) != currentSel.range
     }
     val canExpandNext = remember(currentSel) {
         currentSel != null && ReaderTextSelection.expandNextSentence(currentSel.sourceText, currentSel.range) != currentSel.range
     }
+
+    fun currentChapterTitle(): String =
+        content?.title?.ifBlank { null } ?: chapter?.name?.ifBlank { null } ?: "第 ${index + 1} 章"
+
+    fun upsertSelectionHighlight(color: NoteHighlightColor) {
+        if (selText.isBlank()) return
+        val existing = selMatchedNote
+        val entry = if (existing != null) {
+            existing.copy(
+                color = color,
+                bookTitle = currentBook.name.ifBlank { existing.bookTitle },
+                bookAuthor = currentBook.author.ifBlank { existing.bookAuthor },
+                sourceId = currentBook.sourceId.ifBlank { existing.sourceId },
+                bookCover = currentBook.cover.ifBlank { existing.bookCover },
+                chapterTitle = currentChapterTitle(),
+                updatedAt = System.currentTimeMillis(),
+            )
+        } else {
+            BookNoteEntry(
+                bookUrl = currentBook.url,
+                bookTitle = currentBook.name,
+                bookAuthor = currentBook.author,
+                sourceId = currentBook.sourceId,
+                bookCover = currentBook.cover,
+                chapterIndex = index,
+                chapterTitle = currentChapterTitle(),
+                quote = selText,
+                paraOffset = currentSel?.paragraphIndex ?: -1,
+                charOffset = currentSel?.range?.first ?: -1,
+                color = color,
+            )
+        }
+        store.notesStore.upsertNote(entry)
+    }
+
     ReaderSelectionMenu(
         visible = currentSel != null && selText.isNotBlank(),
         isHighlighted = isSelHighlighted,
+        hasAnnotation = selMatchedNote?.hasAnnotation == true,
+        selectedColor = selMatchedNote?.color ?: NoteHighlightColor.AMBER,
         canExpandPrev = canExpandPrev,
         canExpandNext = canExpandNext,
         anchorYFraction = currentSel?.anchorYFraction ?: 0.5f,
@@ -2222,17 +2582,43 @@ fun ReaderScreen(
         onShare = {
             if (selText.isNotBlank()) {
                 quoteCardInitialText = selText
+                quoteCardInitialAnnotation = selMatchedNote?.annotation?.takeIf { it.isNotBlank() }
                 activeSelection = null
                 showQuoteCard = true
             }
         },
         onToggleHighlight = {
             if (selText.isNotBlank()) {
-                val (added, updated) = store.toggleChapterHighlight(currentBook.url, index, selText)
-                chapterHighlights = updated
-                Toast.makeText(ctx, if (added) "已划线" else "已取消划线", Toast.LENGTH_SHORT).show()
+                val existing = selMatchedNote
+                if (existing != null) {
+                    store.notesStore.deleteNote(existing.id)
+                    Toast.makeText(ctx, "已取消划线", Toast.LENGTH_SHORT).show()
+                } else {
+                    upsertSelectionHighlight(NoteHighlightColor.AMBER)
+                    Toast.makeText(ctx, "已划线", Toast.LENGTH_SHORT).show()
+                }
             }
             activeSelection = null
+        },
+        onPickColor = { pickedColor ->
+            if (selText.isNotBlank()) {
+                upsertSelectionHighlight(pickedColor)
+                Toast.makeText(ctx, "已标记为${pickedColor.label}", Toast.LENGTH_SHORT).show()
+            }
+            activeSelection = null
+        },
+        onAnnotate = {
+            if (selText.isNotBlank()) {
+                val target = ReaderNoteEditorTarget(
+                    quote = selMatchedNote?.quote ?: selText,
+                    existingNote = selMatchedNote,
+                    paraOffset = currentSel?.paragraphIndex ?: -1,
+                    charOffset = currentSel?.range?.first ?: -1,
+                    initialColor = selMatchedNote?.color ?: NoteHighlightColor.AMBER,
+                )
+                activeSelection = null
+                noteEditorTarget = target
+            }
         },
         onExpandPrev = {
             currentSel?.let { sel ->
@@ -2252,17 +2638,127 @@ fun ReaderScreen(
         onDismiss = { activeSelection = null },
     )
 
+    // ── 点击已有划线弹出的轻量操作条（预览批注 / 改色 / 编辑 / 书摘卡片 / 删除） ──
+    HighlightQuickPopover(
+        note = inspectedNote,
+        onChangeColor = { note, newColor ->
+            val updated = store.notesStore.upsertNote(
+                note.copy(color = newColor, updatedAt = System.currentTimeMillis())
+            )
+            inspectedNote = updated
+        },
+        onEdit = { note ->
+            inspectedNote = null
+            noteEditorTarget = ReaderNoteEditorTarget(
+                quote = note.quote,
+                existingNote = note,
+                paraOffset = note.paraOffset,
+                charOffset = note.charOffset,
+                initialColor = note.color,
+            )
+        },
+        onShareCard = { note ->
+            inspectedNote = null
+            quoteCardInitialText = note.quote
+            quoteCardInitialAnnotation = note.annotation.takeIf { it.isNotBlank() }
+            showQuoteCard = true
+        },
+        onCopy = { note ->
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val clipText = if (note.hasAnnotation) "${note.quote}\n\n批注：${note.annotation}" else note.quote
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("shijuan_note", clipText))
+            Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
+            inspectedNote = null
+        },
+        onDelete = { note ->
+            store.notesStore.deleteNote(note.id)
+            inspectedNote = null
+            Toast.makeText(ctx, "已删除划线与批注", Toast.LENGTH_SHORT).show()
+        },
+        onDismiss = { inspectedNote = null },
+    )
+
+    // ── 批注与标签编辑底部弹窗 ──
+    noteEditorTarget?.let { target ->
+        val bookChars = remember(currentBook.url, store.notesTick) {
+            store.notesStore.charactersForBook(currentBook.url)
+        }
+        val genTags = remember(store.notesTick) {
+            store.notesStore.availableGeneralTags()
+        }
+        NoteEditorSheet(
+            quote = target.quote,
+            chapterTitle = target.existingNote?.chapterTitle?.ifBlank { null } ?: currentChapterTitle(),
+            existingNote = target.existingNote,
+            initialColor = target.initialColor,
+            bookCharacters = bookChars,
+            availableGeneralTags = genTags,
+            onAddCustomGeneralTag = { store.notesStore.addCustomGeneralTag(it) },
+            onSave = { annotation, color, tags ->
+                val base = target.existingNote
+                val entry = if (base != null) {
+                    base.copy(
+                        annotation = annotation,
+                        color = color,
+                        tags = tags,
+                        bookTitle = currentBook.name.ifBlank { base.bookTitle },
+                        bookAuthor = currentBook.author.ifBlank { base.bookAuthor },
+                        sourceId = currentBook.sourceId.ifBlank { base.sourceId },
+                        bookCover = currentBook.cover.ifBlank { base.bookCover },
+                        chapterTitle = base.chapterTitle.ifBlank { currentChapterTitle() },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    BookNoteEntry(
+                        bookUrl = currentBook.url,
+                        bookTitle = currentBook.name,
+                        bookAuthor = currentBook.author,
+                        sourceId = currentBook.sourceId,
+                        bookCover = currentBook.cover,
+                        chapterIndex = index,
+                        chapterTitle = currentChapterTitle(),
+                        quote = target.quote,
+                        paraOffset = target.paraOffset,
+                        charOffset = target.charOffset,
+                        annotation = annotation,
+                        color = color,
+                        tags = tags,
+                    )
+                }
+                store.notesStore.upsertNote(entry)
+                noteEditorTarget = null
+                Toast.makeText(ctx, if (annotation.isNotBlank()) "批注已保存" else "划线已保存", Toast.LENGTH_SHORT).show()
+            },
+            onDelete = target.existingNote?.let { existing ->
+                {
+                    store.notesStore.deleteNote(existing.id)
+                    noteEditorTarget = null
+                    Toast.makeText(ctx, "已删除", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onOpenQuoteCard = { q, anno ->
+                noteEditorTarget = null
+                quoteCardInitialText = q
+                quoteCardInitialAnnotation = anno.takeIf { it.isNotBlank() }
+                showQuoteCard = true
+            },
+            onDismiss = { noteEditorTarget = null },
+        )
+    }
+
     val quoteRawText = content?.text
-    if (showQuoteCard && !quoteRawText.isNullOrBlank()) {
+    if (showQuoteCard && (!quoteRawText.isNullOrBlank() || !quoteCardInitialText.isNullOrBlank())) {
         QuoteCardSheet(
-            chapterContent = quoteRawText,
+            chapterContent = quoteRawText.orEmpty(),
             bookName = currentBook.name,
             author = currentBook.author,
             chapterName = content?.title?.ifBlank { null } ?: chapter?.name.orEmpty(),
             initialQuote = quoteCardInitialText,
+            initialAnnotation = quoteCardInitialAnnotation,
             onDismiss = {
                 showQuoteCard = false
                 quoteCardInitialText = null
+                quoteCardInitialAnnotation = null
             },
         )
     }
@@ -2388,18 +2884,29 @@ private fun ChapterTitle(title: String, volume: String = "", prefs: ReaderPrefs,
     }
 }
 
+private data class ReaderNoteEditorTarget(
+    val quote: String,
+    val existingNote: BookNoteEntry?,
+    val paraOffset: Int,
+    val charOffset: Int,
+    val initialColor: NoteHighlightColor,
+)
+
 @Composable
 private fun BodyText(
     text: String,
     prefs: ReaderPrefs,
     theme: ReaderTheme,
     highlights: List<String> = emptyList(),
+    chapterNotes: List<BookNoteEntry> = emptyList(),
     activeSelection: ActiveReaderSelection? = null,
     onImageClick: (String) -> Unit = {},
     onTap: (x: Float, width: Int) -> Unit = { _, _ -> },
+    onNoteTap: (BookNoteEntry) -> Unit = {},
     onParagraphLongPress: (paraIdx: Int, paraText: String, charOffset: Int, anchorYFraction: Float) -> Unit = { _, _, _, _ -> },
 ) {
     val ctx = LocalContext.current
+    val isEink = LocalEinkMode.current
     val readerFontFamily = remember(prefs.fontId) {
         ReaderFontManager.resolveComposeFontFamily(ctx, prefs.fontId)
     }
@@ -2416,6 +2923,9 @@ private fun BodyText(
     val screenWidthPx = with(density) { cfg.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
     val screenHeightPx = with(density) { cfg.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
     val tapState = rememberUpdatedState(onTap)
+    val noteTapState = rememberUpdatedState(onNoteTap)
+    val chapterNotesState = rememberUpdatedState(chapterNotes)
+    val activeSelectionState = rememberUpdatedState(activeSelection)
     val longPressState = rememberUpdatedState(onParagraphLongPress)
 
     Column {
@@ -2467,14 +2977,25 @@ private fun BodyText(
                 } else {
                     null
                 }
-                val annotated = remember(displayText, highlights, selRange, highlightBg, selectionBg) {
-                    ReaderTextSelection.buildAnnotated(
-                        text = displayText,
-                        highlights = highlights,
-                        activeSelection = selRange,
-                        highlightBg = highlightBg,
-                        selectionBg = selectionBg,
-                    )
+                val annotated = remember(displayText, highlights, chapterNotes, selRange, highlightBg, selectionBg, isDarkPaper, isEink) {
+                    if (chapterNotes.isNotEmpty()) {
+                        ReaderTextSelection.buildAnnotatedForNotes(
+                            text = displayText,
+                            notes = chapterNotes,
+                            activeSelection = selRange,
+                            isDarkPaper = isDarkPaper,
+                            isEink = isEink,
+                            selectionBg = selectionBg,
+                        )
+                    } else {
+                        ReaderTextSelection.buildAnnotated(
+                            text = displayText,
+                            highlights = highlights,
+                            activeSelection = selRange,
+                            highlightBg = highlightBg,
+                            selectionBg = selectionBg,
+                        )
+                    }
                 }
                 val layoutResultRef = remember(paraIdx) { mutableStateOf<TextLayoutResult?>(null) }
                 val leftInWindowPx = remember(paraIdx) { mutableFloatStateOf(0f) }
@@ -2489,6 +3010,18 @@ private fun BodyText(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = (prefs.fontSize * 0.45f).dp)
+                        .drawBehind {
+                            val layout = layoutResultRef.value
+                            if (layout != null && chapterNotes.isNotEmpty()) {
+                                ReaderTextSelection.drawAnnotatedNoteMarksOnDrawScope(
+                                    drawScope = this,
+                                    layout = layout,
+                                    text = displayText,
+                                    notes = chapterNotes,
+                                    isEink = isEink,
+                                )
+                            }
+                        }
                         .onGloballyPositioned { coords ->
                             val pos = coords.positionInWindow()
                             leftInWindowPx.floatValue = pos.x
@@ -2497,7 +3030,19 @@ private fun BodyText(
                         .pointerInput(displayText, paraIdx) {
                             detectTapGestures(
                                 onTap = { offset ->
-                                    tapState.value(leftInWindowPx.floatValue + offset.x, screenWidthPx.toInt())
+                                    val notes = chapterNotesState.value
+                                    val hitNote = if (notes.isNotEmpty() && activeSelectionState.value == null) {
+                                        val charIdx = layoutResultRef.value?.getOffsetForPosition(offset)
+                                            ?.coerceIn(0, (displayText.length - 1).coerceAtLeast(0))
+                                        if (charIdx != null) {
+                                            ReaderTextSelection.findNoteAtCharOffset(displayText, notes, charIdx)
+                                        } else null
+                                    } else null
+                                    if (hitNote != null) {
+                                        noteTapState.value(hitNote)
+                                    } else {
+                                        tapState.value(leftInWindowPx.floatValue + offset.x, screenWidthPx.toInt())
+                                    }
                                 },
                                 onLongPress = { offset ->
                                     val charIdx = layoutResultRef.value?.getOffsetForPosition(offset)

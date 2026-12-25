@@ -33,7 +33,8 @@ object ShijuanBackup {
         0x01,
     )
     private const val FORMAT_VERSION_V1 = 1
-    private const val FORMAT_VERSION = 2
+    private const val FORMAT_VERSION_V2 = 2
+    private const val FORMAT_VERSION = 3
     private const val FLAG_GZIP_MASKED = 0x0001
     private const val HEADER_SIZE = 24
     private const val MAX_STR_BYTES = 2 * 1024 * 1024 // 2 MB 防畸形文件保护
@@ -47,6 +48,7 @@ object ShijuanBackup {
         val readingRecords: List<ReadingRecord> = emptyList(),
         val finishedBooks: List<FinishedBookRecord> = emptyList(),
         val highlights: Map<String, Map<Int, List<String>>> = emptyMap(),
+        val notes: List<BookNoteEntry> = emptyList(),
     )
 
     data class ImportResult(
@@ -57,6 +59,9 @@ object ShijuanBackup {
     )
 
     fun snapshotFromStore(store: Store, includeHighlights: Boolean = true): BackupData {
+        if (includeHighlights) {
+            store.migrateLegacyHighlightsIfNeeded()
+        }
         val novels = store.shelf()
         val comics = store.comicShelf()
         val readingRecords = store.records()
@@ -67,11 +72,16 @@ object ShijuanBackup {
         for (item in novels) if (item.book.url.isNotBlank()) allNovelUrls.add(item.book.url)
         for (rec in readingRecords) if (rec.book.url.isNotBlank()) allNovelUrls.add(rec.book.url)
 
-        val progresses = LinkedHashMap<String, Store.BookProgress>()
+        val notes = if (includeHighlights) store.notesStore.allNotes() else emptyList()
         val highlights = LinkedHashMap<String, Map<Int, List<String>>>()
+        if (includeHighlights) {
+            highlights.putAll(NoteQueryEngine.toLegacyHighlightsMap(notes))
+        }
+
+        val progresses = LinkedHashMap<String, Store.BookProgress>()
         for (url in allNovelUrls) {
             progresses[url] = store.loadBookProgress(url)
-            if (includeHighlights) {
+            if (includeHighlights && url !in highlights) {
                 val hl = store.loadAllBookHighlights(url)
                 if (hl.isNotEmpty()) highlights[url] = hl
             }
@@ -85,6 +95,7 @@ object ShijuanBackup {
             readingRecords = readingRecords,
             finishedBooks = finishedBooks,
             highlights = highlights,
+            notes = notes,
         )
     }
 
@@ -104,6 +115,7 @@ object ShijuanBackup {
             highlights = data.highlights.entries
                 .sortedBy { it.key }
                 .associate { (u, chMap) -> u to chMap.toSortedMap() },
+            notes = data.notes.sortedWith(compareBy({ it.bookUrl }, { it.chapterIndex }, { it.id })),
         )
         val raw = buildBinaryPayload(canonical, FORMAT_VERSION)
         return CloudSyncCrypto.sha256Hex(raw)
@@ -224,6 +236,9 @@ object ShijuanBackup {
             if (chMap.isNotEmpty()) mergedHighlights[url] = chMap
         }
 
+        // 8. 结构化阅读笔记按条目标识与更新时间智能合并
+        val mergedNotes = NoteQueryEngine.mergeNotes(local.notes, remote.notes)
+
         return BackupData(
             exportedAt = maxOf(System.currentTimeMillis(), maxOf(local.exportedAt, remote.exportedAt)),
             novels = mergedNovels,
@@ -233,6 +248,7 @@ object ShijuanBackup {
             readingRecords = mergedRecords,
             finishedBooks = mergedFinished,
             highlights = mergedHighlights,
+            notes = mergedNotes,
         )
     }
 
@@ -394,6 +410,18 @@ object ShijuanBackup {
         for ((bookUrl, chMap) in effective.highlights) {
             store.saveBookHighlightsMap(bookUrl, chMap)
         }
+        if (overwrite || effective.notes.isNotEmpty()) {
+            store.notesStore.replaceAllNotes(effective.notes, notify = true)
+        }
+        if (effective.highlights.isNotEmpty()) {
+            val bookByUrl = (finalNovels.map { it.book } + effective.readingRecords.map { it.book }).associateBy { it.url }
+            store.notesStore.importLegacyHighlights(
+                legacyByBook = effective.highlights,
+                bookLookup = { url -> bookByUrl[url] ?: store.findBookByUrl(url) },
+                chapterTitleLookup = { url, chIdx -> store.loadToc(url).getOrNull(chIdx)?.name.orEmpty() },
+            )
+            store.notifyNotesChanged()
+        }
 
         store.saveShelf(finalNovels)
         store.saveComicShelf(finalComics)
@@ -433,7 +461,7 @@ object ShijuanBackup {
                 out.writeInt(p.scrollY)
             }
 
-            if (version >= FORMAT_VERSION) {
+            if (version >= FORMAT_VERSION_V2) {
                 out.writeInt(data.comicRecords.size)
                 for (cr in data.comicRecords) {
                     writeComic(out, cr.comic)
@@ -476,6 +504,29 @@ object ShijuanBackup {
                         out.writeInt(quotes.size)
                         for (q in quotes) writeStr(out, q)
                     }
+                }
+            }
+
+            if (version >= FORMAT_VERSION) {
+                out.writeInt(data.notes.size)
+                for (n in data.notes) {
+                    writeStr(out, n.id)
+                    writeStr(out, n.bookUrl)
+                    writeStr(out, n.bookTitle)
+                    writeStr(out, n.bookAuthor)
+                    writeStr(out, n.sourceId)
+                    writeStr(out, n.bookCover)
+                    out.writeInt(n.chapterIndex)
+                    writeStr(out, n.chapterTitle)
+                    writeStr(out, n.quote)
+                    out.writeInt(n.paraOffset)
+                    out.writeInt(n.charOffset)
+                    writeStr(out, n.annotation)
+                    writeStr(out, n.color.id)
+                    out.writeInt(n.tags.size)
+                    for (t in n.tags) writeStr(out, t)
+                    out.writeLong(n.createdAt)
+                    out.writeLong(n.updatedAt)
                 }
             }
         }
@@ -527,7 +578,7 @@ object ShijuanBackup {
                 }
             }
 
-            if (version < FORMAT_VERSION) {
+            if (version < FORMAT_VERSION_V2) {
                 return BackupData(
                     exportedAt = exportedAt,
                     novels = novels,
@@ -603,6 +654,59 @@ object ShijuanBackup {
                 if (url.isNotBlank() && chMap.isNotEmpty()) highlights[url] = chMap
             }
 
+            val notes = if (version >= FORMAT_VERSION) {
+                val noteCount = inp.readInt().coerceAtLeast(0)
+                val list = ArrayList<BookNoteEntry>(noteCount.coerceAtMost(50000))
+                repeat(noteCount) {
+                    val id = readStr(inp)
+                    val bookUrl = readStr(inp)
+                    val bookTitle = readStr(inp)
+                    val bookAuthor = readStr(inp)
+                    val sourceId = readStr(inp)
+                    val bookCover = readStr(inp)
+                    val chapterIndex = inp.readInt().coerceAtLeast(0)
+                    val chapterTitle = readStr(inp)
+                    val quote = readStr(inp)
+                    val paraOffset = inp.readInt()
+                    val charOffset = inp.readInt()
+                    val annotation = readStr(inp)
+                    val color = NoteHighlightColor.fromId(readStr(inp))
+                    val tagCount = inp.readInt().coerceAtLeast(0)
+                    val tags = ArrayList<String>(tagCount.coerceAtMost(100))
+                    repeat(tagCount) {
+                        val t = readStr(inp)
+                        if (t.isNotBlank()) tags.add(t)
+                    }
+                    val createdAt = inp.readLong()
+                    val updatedAt = inp.readLong()
+                    if (bookUrl.isNotBlank() && quote.isNotBlank()) {
+                        list.add(
+                            BookNoteEntry(
+                                id = id.ifBlank { BookNoteEntry.newId() },
+                                bookUrl = bookUrl,
+                                bookTitle = bookTitle,
+                                bookAuthor = bookAuthor,
+                                sourceId = sourceId,
+                                bookCover = bookCover,
+                                chapterIndex = chapterIndex,
+                                chapterTitle = chapterTitle,
+                                quote = quote,
+                                paraOffset = paraOffset,
+                                charOffset = charOffset,
+                                annotation = annotation,
+                                color = color,
+                                tags = NoteTags.normalizeList(tags),
+                                createdAt = createdAt,
+                                updatedAt = updatedAt,
+                            )
+                        )
+                    }
+                }
+                list
+            } else {
+                emptyList()
+            }
+
             return BackupData(
                 exportedAt = exportedAt,
                 novels = novels,
@@ -612,6 +716,7 @@ object ShijuanBackup {
                 readingRecords = readingRecords,
                 finishedBooks = finishedBooks,
                 highlights = highlights,
+                notes = notes,
             )
         }
     }

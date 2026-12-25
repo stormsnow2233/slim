@@ -203,6 +203,9 @@ class PageView(context: Context) : View(context) {
 
     private var titleLayout: StaticLayout? = null
     private var bodyLayout: StaticLayout? = null
+    private var rawBodyText: String = ""
+    private var annotatedNotes: List<com.storm.shijuan.data.BookNoteEntry> = emptyList()
+    private var isEinkDraw: Boolean = false
     private var titleBlock = 0
     private var lastKey: Any? = null
 
@@ -216,10 +219,13 @@ class PageView(context: Context) : View(context) {
         width: Int,
         spacingMult: Float,
         titleGapPx: Int,
+        rawText: String = body.toString(),
+        notes: List<com.storm.shijuan.data.BookNoteEntry> = emptyList(),
+        isEink: Boolean = false,
     ) {
         if (key == lastKey) return
         lastKey = key
-        render(title, titlePaint, body, bodyPaint, width, spacingMult, titleGapPx)
+        render(title, titlePaint, body, bodyPaint, width, spacingMult, titleGapPx, rawText, notes, isEink)
     }
 
     fun render(
@@ -230,7 +236,13 @@ class PageView(context: Context) : View(context) {
         width: Int,
         spacingMult: Float,
         titleGapPx: Int,
+        rawText: String = body.toString(),
+        notes: List<com.storm.shijuan.data.BookNoteEntry> = emptyList(),
+        isEink: Boolean = false,
     ) {
+        rawBodyText = rawText
+        annotatedNotes = notes
+        isEinkDraw = isEink
         titleLayout = if (title.isBlank()) null else runCatching {
             StaticLayout.Builder.obtain(title, 0, title.length, titlePaint, width)
                 .setIncludePad(false)
@@ -249,7 +261,7 @@ class PageView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** 根据触摸坐标反查命中的正文字符下标（用于长按选句） */
+    /** 根据触摸坐标反查命中的正文字符下标（用于长按选句与点按已有划线） */
     fun getCharOffsetAt(x: Float, y: Float): Int {
         val layout = bodyLayout ?: return 0
         if (layout.text.isEmpty()) return 0
@@ -265,7 +277,19 @@ class PageView(context: Context) : View(context) {
         canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
         titleLayout?.draw(canvas)
         canvas.translate(0f, titleBlock.toFloat())
-        bodyLayout?.draw(canvas)
+        bodyLayout?.let { layout ->
+            layout.draw(canvas)
+            if (annotatedNotes.isNotEmpty()) {
+                ReaderTextSelection.drawAnnotatedNoteMarksOnCanvas(
+                    canvas = canvas,
+                    layout = layout,
+                    text = rawBodyText,
+                    notes = annotatedNotes,
+                    isEink = isEinkDraw,
+                    density = resources.displayMetrics.density,
+                )
+            }
+        }
         canvas.restore()
     }
 }
@@ -284,6 +308,7 @@ fun PagedChapter(
     initialPage: Int = 0,
     hasNextChapter: Boolean,
     highlights: List<String> = emptyList(),
+    chapterNotes: List<com.storm.shijuan.data.BookNoteEntry> = emptyList(),
     activeSelection: ActiveReaderSelection? = null,
     onPagerReady: (ReaderPagerHandle, Int) -> Unit,
     onPageChanged: (Int) -> Unit,
@@ -292,6 +317,7 @@ fun PagedChapter(
     onPagesContent: (List<String>) -> Unit = {},
     onCenterTap: () -> Unit = {},
     onTap: (x: Float, width: Int) -> Unit = { _, _ -> },
+    onNoteTap: (com.storm.shijuan.data.BookNoteEntry) -> Unit = {},
     onTextLongPress: (pageIndex: Int, pageText: String, charOffset: Int, anchorYFraction: Float) -> Unit = { _, _, _, _ -> },
 ) {
     BoxWithConstraints(modifier) {
@@ -357,9 +383,12 @@ fun PagedChapter(
         val selectionBgInt = if (isDarkPaper) 0x667C9BFF else 0x554F6EF7
         val textLongPressState = rememberUpdatedState(onTextLongPress)
         val tapState = rememberUpdatedState(onTap)
+        val noteTapState = rememberUpdatedState(onNoteTap)
         val highlightsState = rememberUpdatedState(highlights)
+        val chapterNotesState = rememberUpdatedState(chapterNotes)
         val activeSelectionState = rememberUpdatedState(activeSelection)
         val haptic = LocalHapticFeedback.current
+        val densityVal = density.density
 
         if (isCurlMode) {
             val reportPage = rememberUpdatedState(onPageChanged)
@@ -377,30 +406,50 @@ fun PagedChapter(
                     onPagerReady(curlView.pagerHandle, pages.size)
                     onPagesContent(pages.map { if (it is PageSlice.Text) it.content else "" })
                 }
-                LaunchedEffect(curlView, highlights, activeSelection) {
+                LaunchedEffect(curlView, highlights, chapterNotes, activeSelection) {
                     curlView.invalidatePageCache()
                     curlView.invalidate()
+                }
+                fun resolveCurlCharOffset(pageIdx: Int, x: Float, y: Float): Int? {
+                    val slice = pages.getOrNull(pageIdx) as? PageSlice.Text ?: return null
+                    if (slice.content.isBlank() || wPx <= 0f) return null
+                    val tBlock = if (!slice.showTitle || title.isBlank()) 0 else titleH
+                    val bodyLayout = runCatching {
+                        StaticLayout.Builder.obtain(slice.content, 0, slice.content.length, bodyPaint, wPx.toInt())
+                            .setLineSpacing(0f, prefs.lineHeight)
+                            .setIncludePad(false)
+                            .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY)
+                            .setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE)
+                            .build()
+                    }.getOrNull() ?: return null
+                    val adjY = (y - tBlock).toInt()
+                    if (adjY < 0 || adjY > bodyLayout.height) return null
+                    val line = bodyLayout.getLineForVertical(adjY.coerceIn(0, (bodyLayout.height - 1).coerceAtLeast(0)))
+                    return bodyLayout.getOffsetForHorizontal(line, x.coerceAtLeast(0f))
+                        .coerceIn(0, slice.content.length - 1)
+                }
+                val handleCurlTapIntercept: (Int, Float, Float) -> Boolean = { pageIdx, x, y ->
+                    val notes = chapterNotesState.value
+                    val slice = pages.getOrNull(pageIdx) as? PageSlice.Text
+                    if (slice != null && notes.isNotEmpty() && activeSelectionState.value == null) {
+                        val charOffset = resolveCurlCharOffset(pageIdx, x, y)
+                        val hit = if (charOffset != null) {
+                            ReaderTextSelection.findNoteAtCharOffset(slice.content, notes, charOffset)
+                        } else null
+                        if (hit != null) {
+                            noteTapState.value(hit)
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
                 }
                 val handleCurlLongPress: (Int, Float, Float) -> Unit = { pageIdx, x, y ->
                     val slice = pages.getOrNull(pageIdx)
                     if (slice is PageSlice.Text && slice.content.isNotBlank() && wPx > 0f) {
-                        val tBlock = if (!slice.showTitle || title.isBlank()) 0 else titleH
-                        val bodyLayout = runCatching {
-                            StaticLayout.Builder.obtain(slice.content, 0, slice.content.length, bodyPaint, wPx.toInt())
-                                .setLineSpacing(0f, prefs.lineHeight)
-                                .setIncludePad(false)
-                                .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY)
-                                .setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE)
-                                .build()
-                        }.getOrNull()
-                        val charOffset = if (bodyLayout != null && slice.content.isNotEmpty()) {
-                            val adjY = (y - tBlock).toInt().coerceIn(0, (bodyLayout.height - 1).coerceAtLeast(0))
-                            val line = bodyLayout.getLineForVertical(adjY)
-                            bodyLayout.getOffsetForHorizontal(line, x.coerceAtLeast(0f))
-                                .coerceIn(0, slice.content.length - 1)
-                        } else {
-                            0
-                        }
+                        val charOffset = resolveCurlCharOffset(pageIdx, x, y) ?: 0
                         val yFrac = (y / hPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                         textLongPressState.value(pageIdx, slice.content, charOffset, yFrac)
                     }
@@ -431,6 +480,10 @@ fun PagedChapter(
                         width = w,
                         height = h,
                         highlights = highlightsState.value,
+                        chapterNotes = chapterNotesState.value,
+                        isDarkPaper = isDarkPaper,
+                        isEink = einkMode,
+                        density = densityVal,
                         activeSelectionRange = selRange,
                         highlightBgInt = highlightBgInt,
                         selectionBgInt = selectionBgInt,
@@ -447,6 +500,7 @@ fun PagedChapter(
                             this.onPageSettled = { page -> reportPage.value(page.coerceIn(0, pages.lastIndex)) }
                             this.onNextChapterRequested = { nextChapter.value() }
                             this.onCenterTap = { centerTap.value() }
+                            this.onSingleTapIntercept = handleCurlTapIntercept
                             this.onLongPress = handleCurlLongPress
                             this.onMiddleTap = { pageIndex, normY ->
                                 val slice = pages.getOrNull(pageIndex)
@@ -477,6 +531,7 @@ fun PagedChapter(
                         v.onPageSettled = { page -> reportPage.value(page.coerceIn(0, pages.lastIndex)) }
                         v.onNextChapterRequested = { nextChapter.value() }
                         v.onCenterTap = { centerTap.value() }
+                        v.onSingleTapIntercept = handleCurlTapIntercept
                         v.onLongPress = handleCurlLongPress
                         v.onMiddleTap = { pageIndex, normY ->
                             val slice = pages.getOrNull(pageIndex)
@@ -549,14 +604,25 @@ fun PagedChapter(
                             } else {
                                 null
                             }
-                            val spannedBody = remember(page.content, highlights, selRange, highlightBgInt, selectionBgInt) {
-                                ReaderTextSelection.buildSpannable(
-                                    text = page.content,
-                                    highlights = highlights,
-                                    activeSelection = selRange,
-                                    highlightBg = highlightBgInt,
-                                    selectionBg = selectionBgInt,
-                                )
+                            val spannedBody = remember(page.content, highlights, chapterNotes, selRange, highlightBgInt, selectionBgInt, isDarkPaper, einkMode) {
+                                if (chapterNotes.isNotEmpty()) {
+                                    ReaderTextSelection.buildSpannableForNotes(
+                                        text = page.content,
+                                        notes = chapterNotes,
+                                        activeSelection = selRange,
+                                        isDarkPaper = isDarkPaper,
+                                        isEink = einkMode,
+                                        selectionBg = selectionBgInt,
+                                    )
+                                } else {
+                                    ReaderTextSelection.buildSpannable(
+                                        text = page.content,
+                                        highlights = highlights,
+                                        activeSelection = selRange,
+                                        highlightBg = highlightBgInt,
+                                        selectionBg = selectionBgInt,
+                                    )
+                                }
                             }
                             Box(
                                 modifier = Modifier
@@ -564,7 +630,18 @@ fun PagedChapter(
                                     .pointerInput(page.content, i) {
                                         detectTapGestures(
                                             onTap = { offset ->
-                                                tapState.value(offset.x, size.width)
+                                                val notes = chapterNotesState.value
+                                                val hitNote = if (notes.isNotEmpty() && activeSelectionState.value == null && page.content.isNotBlank()) {
+                                                    val charIdx = pageViewRef.value?.getCharOffsetAt(offset.x, offset.y)
+                                                    if (charIdx != null) {
+                                                        ReaderTextSelection.findNoteAtCharOffset(page.content, notes, charIdx)
+                                                    } else null
+                                                } else null
+                                                if (hitNote != null) {
+                                                    noteTapState.value(hitNote)
+                                                } else {
+                                                    tapState.value(offset.x, size.width)
+                                                }
                                             },
                                             onLongPress = { offset ->
                                                 if (page.content.isNotBlank()) {
@@ -582,7 +659,7 @@ fun PagedChapter(
                                     update = { v ->
                                         pageViewRef.value = v
                                         v.renderIfChanged(
-                                            key = listOf(page, title, bodyPaint, titlePaint, wPx, prefs.lineHeight, gapPx, highlights, selRange, highlightBgInt, selectionBgInt),
+                                            key = listOf(page, title, bodyPaint, titlePaint, wPx, prefs.lineHeight, gapPx, highlights, chapterNotes, selRange, highlightBgInt, selectionBgInt, einkMode),
                                             title = if (page.showTitle) title else "",
                                             titlePaint = titlePaint,
                                             body = spannedBody,
@@ -590,6 +667,9 @@ fun PagedChapter(
                                             width = wPx.toInt(),
                                             spacingMult = prefs.lineHeight,
                                             titleGapPx = gapPx,
+                                            rawText = page.content,
+                                            notes = chapterNotes,
+                                            isEink = einkMode,
                                         )
                                     },
                                     modifier = Modifier.fillMaxSize(),
@@ -804,6 +884,10 @@ private fun renderPageSliceToBitmap(
     width: Int,
     height: Int,
     highlights: List<String> = emptyList(),
+    chapterNotes: List<com.storm.shijuan.data.BookNoteEntry> = emptyList(),
+    isDarkPaper: Boolean = false,
+    isEink: Boolean = false,
+    density: Float = 2f,
     activeSelectionRange: IntRange? = null,
     highlightBgInt: Int = 0x44E8A838,
     selectionBgInt: Int = 0x554F6EF7,
@@ -840,13 +924,24 @@ private fun renderPageSliceToBitmap(
                     .build()
             }.getOrNull()
             val titleBlock = (titleLayout?.height ?: 0) + if (titleLayout != null) titleGapPx else 0
-            val spannedBody = ReaderTextSelection.buildSpannable(
-                text = slice.content,
-                highlights = highlights,
-                activeSelection = activeSelectionRange,
-                highlightBg = highlightBgInt,
-                selectionBg = selectionBgInt,
-            )
+            val spannedBody = if (chapterNotes.isNotEmpty()) {
+                ReaderTextSelection.buildSpannableForNotes(
+                    text = slice.content,
+                    notes = chapterNotes,
+                    activeSelection = activeSelectionRange,
+                    isDarkPaper = isDarkPaper,
+                    isEink = isEink,
+                    selectionBg = selectionBgInt,
+                )
+            } else {
+                ReaderTextSelection.buildSpannable(
+                    text = slice.content,
+                    highlights = highlights,
+                    activeSelection = activeSelectionRange,
+                    highlightBg = highlightBgInt,
+                    selectionBg = selectionBgInt,
+                )
+            }
             val bodyLayout = runCatching {
                 StaticLayout.Builder.obtain(spannedBody, 0, spannedBody.length, bodyPaint, width)
                     .setLineSpacing(0f, spacingMult)
@@ -858,7 +953,19 @@ private fun renderPageSliceToBitmap(
             canvas.save()
             titleLayout?.draw(canvas)
             canvas.translate(0f, titleBlock.toFloat())
-            bodyLayout?.draw(canvas)
+            bodyLayout?.let { layout ->
+                layout.draw(canvas)
+                if (chapterNotes.isNotEmpty()) {
+                    ReaderTextSelection.drawAnnotatedNoteMarksOnCanvas(
+                        canvas = canvas,
+                        layout = layout,
+                        text = slice.content,
+                        notes = chapterNotes,
+                        isEink = isEink,
+                        density = density,
+                    )
+                }
+            }
             canvas.restore()
         }
         is PageSlice.Image -> {

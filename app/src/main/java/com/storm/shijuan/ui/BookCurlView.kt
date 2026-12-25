@@ -81,6 +81,7 @@ class BookCurlView(context: Context) : View(context) {
     var onPrevChapterRequested: (() -> Unit)? = null
     var onCenterTap: (() -> Unit)? = null
     var onMiddleTap: ((pageIndex: Int, normY: Float) -> Boolean)? = null
+    var onSingleTapIntercept: ((pageIndex: Int, x: Float, y: Float) -> Boolean)? = null
     var onDoubleTap: (() -> Unit)? = null
     var onLongPress: ((pageIndex: Int, x: Float, y: Float) -> Unit)? = null
 
@@ -254,6 +255,7 @@ class BookCurlView(context: Context) : View(context) {
 
     private fun performSingleTap(x: Float, y: Float) {
         if (viewW <= 0 || viewH <= 0) return
+        if (onSingleTapIntercept?.invoke(currentPage, x, y) == true) return
         when {
             x < viewW * 0.30f -> {
                 when {

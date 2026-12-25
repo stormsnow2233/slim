@@ -1,5 +1,9 @@
 package com.storm.shijuan.ui
 
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint as AndroidPaint
+import android.text.Layout as AndroidLayout
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
@@ -10,29 +14,40 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BorderColor
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FormatUnderlined
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.storm.shijuan.data.BookNoteEntry
+import com.storm.shijuan.data.NoteHighlightColor
 
 /** 阅读器长按选中的文本状态 */
 data class ActiveReaderSelection(
@@ -53,6 +68,12 @@ data class ActiveReaderSelection(
             return sourceText.substring(start, end + 1).trim()
         }
 }
+
+/** 笔记在某段正文中的字符区间命中结果 */
+data class NoteVisualMatch(
+    val note: BookNoteEntry,
+    val range: IntRange,
+)
 
 object ReaderTextSelection {
 
@@ -183,6 +204,32 @@ object ReaderTextSelection {
         return ranges
     }
 
+    /** 在一段正文中定位结构化划线/批注的字符区间 */
+    fun findNoteVisualMatches(text: String, notes: List<BookNoteEntry>): List<NoteVisualMatch> {
+        if (text.isEmpty() || notes.isEmpty()) return emptyList()
+        val out = ArrayList<NoteVisualMatch>()
+        for (note in notes) {
+            val h = note.quote.trim()
+            if (h.length < 2) continue
+            var from = 0
+            while (from < text.length) {
+                val found = text.indexOf(h, from)
+                if (found < 0) break
+                out.add(NoteVisualMatch(note, found until (found + h.length)))
+                from = found + h.length
+            }
+        }
+        return out
+    }
+
+    /** 点击正文时判断是否命中已有划线/批注（重叠时优先返回带批注的条目） */
+    fun findNoteAtCharOffset(text: String, notes: List<BookNoteEntry>, charOffset: Int): BookNoteEntry? {
+        if (text.isEmpty() || notes.isEmpty() || charOffset < 0 || charOffset >= text.length) return null
+        val hits = findNoteVisualMatches(text, notes).filter { charOffset in it.range }
+        if (hits.isEmpty()) return null
+        return hits.firstOrNull { it.note.hasAnnotation }?.note ?: hits.first().note
+    }
+
     fun isAlreadyHighlighted(selected: String, highlights: List<String>): Boolean {
         val norm = selected.trim()
         if (norm.isBlank()) return false
@@ -192,7 +239,17 @@ object ReaderTextSelection {
         }
     }
 
-    /** 为 Android Canvas / StaticLayout 构建带划线与选区高亮的 Spannable */
+    fun findMatchingNote(selected: String, notes: List<BookNoteEntry>): BookNoteEntry? {
+        val norm = selected.trim()
+        if (norm.isBlank()) return null
+        return notes.firstOrNull { it.quote.trim() == norm }
+            ?: notes.firstOrNull {
+                val t = it.quote.trim()
+                t.isNotBlank() && (t.contains(norm) || norm.contains(t))
+            }
+    }
+
+    /** 为 Android Canvas / StaticLayout 构建带划线与选区高亮的 Spannable（兼容旧签名） */
     fun buildSpannable(
         text: String,
         highlights: List<String>,
@@ -223,7 +280,104 @@ object ReaderTextSelection {
         return sp
     }
 
-    /** 为 Compose 滚动阅读模式的 Text 构建带划线与选区高亮的 AnnotatedString */
+    /** 为 Android Canvas / StaticLayout 构建多色划线 + 批注 Spannable */
+    fun buildSpannableForNotes(
+        text: String,
+        notes: List<BookNoteEntry>,
+        activeSelection: IntRange?,
+        isDarkPaper: Boolean,
+        isEink: Boolean,
+        selectionBg: Int,
+    ): CharSequence {
+        if (text.isEmpty() || (notes.isEmpty() && activeSelection == null)) return text
+        val matches = findNoteVisualMatches(text, notes)
+        if (matches.isEmpty() && activeSelection == null) return text
+
+        val sp = SpannableString(text)
+        for (m in matches) {
+            val s = m.range.first.coerceIn(0, text.length)
+            val e = (m.range.last + 1).coerceIn(s, text.length)
+            if (e > s) {
+                val bg = m.note.color.bgArgb(isDarkPaper, isEink)
+                sp.setSpan(BackgroundColorSpan(bg), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (!m.note.hasAnnotation) {
+                    sp.setSpan(UnderlineSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+        if (activeSelection != null) {
+            val s = activeSelection.first.coerceIn(0, text.length)
+            val e = (activeSelection.last + 1).coerceIn(s, text.length)
+            if (e > s) {
+                sp.setSpan(BackgroundColorSpan(selectionBg), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return sp
+    }
+
+    /** 在 Android Canvas（分页 / 仿真翻页模式）上为带批注的划线绘制虚线下划线与句末批注角标点 */
+    fun drawAnnotatedNoteMarksOnCanvas(
+        canvas: AndroidCanvas,
+        layout: AndroidLayout,
+        text: String,
+        notes: List<BookNoteEntry>,
+        isEink: Boolean,
+        density: Float,
+    ) {
+        val annotatedNotes = notes.filter { it.hasAnnotation }
+        if (annotatedNotes.isEmpty() || text.isEmpty()) return
+        val matches = findNoteVisualMatches(text, annotatedNotes)
+        if (matches.isEmpty()) return
+
+        val strokePx = (1.75f * density).coerceAtLeast(2f)
+        val dashOn = (4.5f * density).coerceAtLeast(6f)
+        val dashOff = (3.0f * density).coerceAtLeast(4f)
+        val dotRadius = (3.4f * density).coerceAtLeast(4.5f)
+        val dashPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            style = AndroidPaint.Style.STROKE
+            strokeWidth = strokePx
+            pathEffect = DashPathEffect(floatArrayOf(dashOn, dashOff), 0f)
+        }
+        val dotPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            style = AndroidPaint.Style.FILL
+        }
+
+        for (m in matches) {
+            val colorInt = if (isEink) 0xFF111111.toInt() else m.note.color.accentArgb
+            dashPaint.color = colorInt
+            dotPaint.color = colorInt
+
+            val startOffset = m.range.first.coerceIn(0, text.lastIndex)
+            val endExclusive = (m.range.last + 1).coerceIn(startOffset + 1, text.length)
+            val startLine = layout.getLineForOffset(startOffset)
+            val endLine = layout.getLineForOffset((endExclusive - 1).coerceAtLeast(startOffset))
+
+            for (line in startLine..endLine) {
+                val segStart = if (line == startLine) startOffset else layout.getLineStart(line)
+                val segEnd = if (line == endLine) endExclusive else layout.getLineVisibleEnd(line)
+                if (segEnd <= segStart) continue
+                val left = layout.getPrimaryHorizontal(segStart)
+                val right = if (segEnd >= layout.getLineEnd(line) && line < endLine) {
+                    layout.getLineRight(line)
+                } else {
+                    layout.getPrimaryHorizontal(segEnd).coerceAtLeast(left)
+                }
+                val baselineY = layout.getLineBaseline(line) + (3.2f * density)
+                canvas.drawLine(left, baselineY, right, baselineY, dashPaint)
+                if (line == endLine) {
+                    // 句末小圆点角标：清晰提示此处有个人批注
+                    canvas.drawCircle(
+                        (right + dotRadius * 0.9f).coerceAtMost(layout.width.toFloat() - dotRadius),
+                        baselineY - dotRadius * 0.5f,
+                        dotRadius,
+                        dotPaint,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 为 Compose 滚动阅读模式的 Text 构建带划线与选区高亮的 AnnotatedString（兼容旧签名） */
     fun buildAnnotated(
         text: String,
         highlights: List<String>,
@@ -267,17 +421,121 @@ object ReaderTextSelection {
             }
         }
     }
+
+    /** 为 Compose 滚动阅读模式构建多色划线与批注 AnnotatedString */
+    fun buildAnnotatedForNotes(
+        text: String,
+        notes: List<BookNoteEntry>,
+        activeSelection: IntRange?,
+        isDarkPaper: Boolean,
+        isEink: Boolean,
+        selectionBg: Color,
+    ): AnnotatedString {
+        if (text.isEmpty() || (notes.isEmpty() && activeSelection == null)) {
+            return AnnotatedString(text)
+        }
+        val matches = findNoteVisualMatches(text, notes)
+        if (matches.isEmpty() && activeSelection == null) {
+            return AnnotatedString(text)
+        }
+        return buildAnnotatedString {
+            append(text)
+            for (m in matches) {
+                val s = m.range.first.coerceIn(0, text.length)
+                val e = (m.range.last + 1).coerceIn(s, text.length)
+                if (e > s) {
+                    addStyle(
+                        SpanStyle(
+                            background = Color(m.note.color.bgArgb(isDarkPaper, isEink)),
+                            textDecoration = if (m.note.hasAnnotation) TextDecoration.None else TextDecoration.Underline,
+                        ),
+                        start = s,
+                        end = e,
+                    )
+                }
+            }
+            if (activeSelection != null) {
+                val s = activeSelection.first.coerceIn(0, text.length)
+                val e = (activeSelection.last + 1).coerceIn(s, text.length)
+                if (e > s) {
+                    addStyle(
+                        SpanStyle(background = selectionBg),
+                        start = s,
+                        end = e,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 在 Compose 滚动模式的 DrawScope 上为带批注的划线绘制彩色虚线下划线与句末批注角标 */
+    fun drawAnnotatedNoteMarksOnDrawScope(
+        drawScope: DrawScope,
+        layout: TextLayoutResult,
+        text: String,
+        notes: List<BookNoteEntry>,
+        isEink: Boolean,
+    ) {
+        val annotatedNotes = notes.filter { it.hasAnnotation }
+        if (annotatedNotes.isEmpty() || text.isEmpty()) return
+        val matches = findNoteVisualMatches(text, annotatedNotes)
+        if (matches.isEmpty()) return
+
+        val strokePx = with(drawScope) { 1.7.dp.toPx() }
+        val dashEffect = PathEffect.dashPathEffect(
+            floatArrayOf(with(drawScope) { 4.5.dp.toPx() }, with(drawScope) { 3.dp.toPx() }),
+            0f,
+        )
+        val dotRadius = with(drawScope) { 3.2.dp.toPx() }
+
+        for (m in matches) {
+            val accent = if (isEink) Color.Black else Color(m.note.color.accentArgb)
+            val startOffset = m.range.first.coerceIn(0, text.lastIndex)
+            val endOffset = m.range.last.coerceIn(startOffset, text.lastIndex)
+            val startLine = layout.getLineForOffset(startOffset)
+            val endLine = layout.getLineForOffset(endOffset)
+
+            for (line in startLine..endLine) {
+                val lineStart = if (line == startLine) startOffset else layout.getLineStart(line)
+                val lineEnd = if (line == endLine) endOffset else (layout.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(lineStart)
+                if (lineEnd < lineStart || lineEnd >= text.length) continue
+                val startBox = layout.getBoundingBox(lineStart)
+                val endBox = layout.getBoundingBox(lineEnd)
+                val y = layout.getLineBottom(line) - strokePx * 0.5f
+                drawScope.drawLine(
+                    color = accent,
+                    start = Offset(startBox.left, y),
+                    end = Offset(endBox.right, y),
+                    strokeWidth = strokePx,
+                    pathEffect = dashEffect,
+                )
+                if (line == endLine) {
+                    drawScope.drawCircle(
+                        color = accent,
+                        radius = dotRadius,
+                        center = Offset(
+                            (endBox.right + dotRadius * 0.8f).coerceAtMost(drawScope.size.width - dotRadius),
+                            y - dotRadius * 0.4f,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**
  * 长按正文弹出的悬浮文本操作菜单：
- * - 第一行：复制 / 分享（直达书摘卡片） / 划线（或取消划线）
- * - 第二行：← 前扩 / 后扩 → / 整段 / 关闭
+ * - 第一行：复制 / 划线（或取消） / 批注 / 卡片
+ * - 第二行：5 色快速划线圆点
+ * - 第三行：← 前扩 / 后扩 → / 整段 / 关闭
  */
 @Composable
 fun ReaderSelectionMenu(
     visible: Boolean,
     isHighlighted: Boolean,
+    hasAnnotation: Boolean = false,
+    selectedColor: NoteHighlightColor = NoteHighlightColor.AMBER,
     canExpandPrev: Boolean,
     canExpandNext: Boolean,
     anchorYFraction: Float,
@@ -285,22 +543,29 @@ fun ReaderSelectionMenu(
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onToggleHighlight: () -> Unit,
+    onPickColor: (NoteHighlightColor) -> Unit = {},
+    onAnnotate: () -> Unit = {},
     onExpandPrev: () -> Unit,
     onExpandNext: () -> Unit,
     onExpandParagraph: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    val isEink = LocalEinkMode.current
     val shape = if (isPrism) prismShape(20.dp) else RoundedCornerShape(18.dp)
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val borderColor = if (isEink) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    }
 
     // 长按在下半屏则菜单浮在上方，上半屏则浮在下方，尽量不遮挡选中正文
     val verticalAlign = if (anchorYFraction > 0.52f) Alignment.TopCenter else Alignment.BottomCenter
     val outerPad = if (anchorYFraction > 0.52f) {
-        PaddingValues(top = 18.dp, start = 20.dp, end = 20.dp)
+        PaddingValues(top = 18.dp, start = 16.dp, end = 16.dp)
     } else {
-        PaddingValues(bottom = 28.dp, start = 20.dp, end = 20.dp)
+        PaddingValues(bottom = 28.dp, start = 16.dp, end = 16.dp)
     }
 
     Box(
@@ -313,24 +578,24 @@ fun ReaderSelectionMenu(
     ) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn() + scaleIn(initialScale = 0.92f),
-            exit = fadeOut() + scaleOut(targetScale = 0.92f),
+            enter = if (isEink) fadeIn() else fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = if (isEink) fadeOut() else fadeOut() + scaleOut(targetScale = 0.92f),
         ) {
             Surface(
                 shape = shape,
                 color = surfaceColor,
-                tonalElevation = 6.dp,
-                shadowElevation = 10.dp,
-                border = BorderStroke(0.8.dp, borderColor),
+                tonalElevation = if (isEink) 0.dp else 6.dp,
+                shadowElevation = if (isEink) 0.dp else 10.dp,
+                border = BorderStroke(if (isEink) 1.2.dp else 0.8.dp, borderColor),
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // 主操作栏：复制 · 分享 · 划线
+                    // 第一行：复制 · 划线 · 批注 · 卡片
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SelectionActionButton(
@@ -339,26 +604,64 @@ fun ReaderSelectionMenu(
                             onClick = onCopy,
                         )
                         SelectionActionButton(
-                            icon = Icons.Rounded.Share,
-                            label = "分享",
-                            highlighted = true,
-                            onClick = onShare,
-                        )
-                        SelectionActionButton(
                             icon = if (isHighlighted) Icons.Rounded.FormatUnderlined else Icons.Rounded.BorderColor,
                             label = if (isHighlighted) "取消划线" else "划线",
                             highlighted = isHighlighted,
                             onClick = onToggleHighlight,
                         )
+                        SelectionActionButton(
+                            icon = Icons.Rounded.EditNote,
+                            label = if (hasAnnotation) "改批注" else "批注",
+                            highlighted = true,
+                            onClick = onAnnotate,
+                        )
+                        SelectionActionButton(
+                            icon = Icons.Rounded.AutoAwesome,
+                            label = "卡片",
+                            onClick = onShare,
+                        )
+                    }
+
+                    // 第二行：5 色快捷圆点（点击直接以该色划线或改色）
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    ) {
+                        NoteHighlightColor.entries.forEach { c ->
+                            val isCurrent = isHighlighted && selectedColor == c
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(c.accentArgb))
+                                    .border(
+                                        width = if (isCurrent) 2.dp else 0.dp,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { onPickColor(c) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isCurrent) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = c.label,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     HorizontalDivider(
-                        modifier = Modifier.width(220.dp),
+                        modifier = Modifier.width(248.dp),
                         thickness = 0.5.dp,
                         color = borderColor,
                     )
 
-                    // 选区微调栏：单手快速扩选前一句 / 后一句 / 整段
+                    // 第三行：选区微调栏（单手快速扩选前一句 / 后一句 / 整段）
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -415,14 +718,14 @@ private fun SelectionActionButton(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp), tint = contentColor)
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
             color = contentColor,
         )
@@ -456,3 +759,4 @@ private fun SelectionAdjustChip(
         )
     }
 }
+

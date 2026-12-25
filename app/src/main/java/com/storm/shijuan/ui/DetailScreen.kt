@@ -63,6 +63,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onRead: (Book, List<Chapter>, Int, Int) -> Unit,
     onShelfChanged: () -> Unit,
+    onOpenNotes: (Book) -> Unit = {},
 ) {
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
     val scope = rememberCoroutineScope()
@@ -679,6 +680,21 @@ fun DetailScreen(
                                 Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(5.dp))
                                 Text("目录")
+                            }
+                            val bookNoteCount = remember(full.url, store.notesTick) {
+                                store.notesStore.noteCountForBook(full.url)
+                            }
+                            TextButton(
+                                onClick = {
+                                    if (isPrismDetail) HapticUtil.tick(ctx)
+                                    onOpenNotes(full)
+                                },
+                                enabled = !full.external,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            ) {
+                                Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (bookNoteCount > 0) "笔记($bookNoteCount)" else "笔记", fontSize = 13.sp)
                             }
                             TextButton(
                                 onClick = {

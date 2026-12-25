@@ -221,6 +221,7 @@ object QuoteCardRenderer {
         showSourceMeta: Boolean,
         showSeal: Boolean,
         customBgBitmap: Bitmap? = null,
+        annotation: String = "",
     ): Bitmap {
         val width = 1080
         val outerPad = 76f
@@ -231,6 +232,7 @@ object QuoteCardRenderer {
 
         val tf = resolveTypeface(fontStyle)
         val displayQuote = quote.trim().ifBlank { "在这里输入或选择你想分享的句子……" }
+        val displayAnnotation = annotation.trim()
 
         val quotePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (customBgBitmap != null) 0xFF1F1C18.toInt() else theme.textColor
@@ -246,6 +248,24 @@ object QuoteCardRenderer {
             .setIncludePad(false)
             .build()
 
+        val annoPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (customBgBitmap != null) 0xFF3E372F.toInt() else theme.metaColor
+            textSize = (fontSize.px * 0.64f).coerceIn(28f, 36f)
+            typeface = Typeface.SANS_SERIF
+            letterSpacing = 0.02f
+        }
+        val annoLayout = if (displayAnnotation.isNotBlank()) {
+            val annoWidth = (textWidth - 40).coerceAtLeast(280)
+            StaticLayout.Builder
+                .obtain(displayAnnotation, 0, displayAnnotation.length, annoPaint, annoWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(10f, 1.32f)
+                .setIncludePad(false)
+                .build()
+        } else {
+            null
+        }
+
         val metaTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (customBgBitmap != null) 0xFF2B2620.toInt() else theme.textColor
             textSize = 32f
@@ -258,6 +278,7 @@ object QuoteCardRenderer {
         }
 
         val quoteMarkHeight = 76f
+        val annoBlockHeight = if (annoLayout != null) annoLayout.height + 72f else 0f
         val dividerBlock = if (showSourceMeta || showSeal) 74f else 0f
         val metaBlock = if (showSourceMeta) {
             if (author.isNotBlank() || chapterName.isNotBlank()) 92f else 52f
@@ -267,8 +288,8 @@ object QuoteCardRenderer {
             0f
         }
 
-        val cardHeight = innerPadTop + quoteMarkHeight + quoteLayout.height + dividerBlock + metaBlock + innerPadBottom
-        val totalHeight = (cardHeight + outerPad * 2).toInt().coerceIn(820, 3600)
+        val cardHeight = innerPadTop + quoteMarkHeight + quoteLayout.height + annoBlockHeight + dividerBlock + metaBlock + innerPadBottom
+        val totalHeight = (cardHeight + outerPad * 2).toInt().coerceIn(820, 4000)
         val actualCardTop = (totalHeight - cardHeight) / 2f
         val actualCardBottom = actualCardTop + cardHeight
 
@@ -336,9 +357,31 @@ object QuoteCardRenderer {
         quoteLayout.draw(canvas)
         canvas.restore()
 
+        // 4.5 可选个人批注区块
+        if (annoLayout != null) {
+            val annoBoxTop = textTop + quoteLayout.height + 34f
+            val annoLeft = outerPad + innerPadH
+            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = (accent and 0x00FFFFFF) or 0xAA000000.toInt()
+            }
+            val barRect = RectF(annoLeft, annoBoxTop + 4f, annoLeft + 8f, annoBoxTop + annoLayout.height + 24f)
+            canvas.drawRoundRect(barRect, 4f, 4f, barPaint)
+
+            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent
+                textSize = 22f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            canvas.drawText("批注", annoLeft + 28f, annoBoxTop + 20f, labelPaint)
+            canvas.save()
+            canvas.translate(annoLeft + 28f, annoBoxTop + 34f)
+            annoLayout.draw(canvas)
+            canvas.restore()
+        }
+
         // 5. 底部分割线 + 出处 + 拾卷印章
         if (showSourceMeta || showSeal) {
-            val lineY = textTop + quoteLayout.height + 46f
+            val lineY = textTop + quoteLayout.height + annoBlockHeight + 46f
             val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = (accent and 0x00FFFFFF) or 0x33000000
                 strokeWidth = 2.5f
@@ -492,6 +535,7 @@ fun QuoteCardSheet(
     author: String,
     chapterName: String,
     initialQuote: String? = null,
+    initialAnnotation: String? = null,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -503,6 +547,8 @@ fun QuoteCardSheet(
             ?: QuoteCardRenderer.extractCandidateQuotes(chapterContent, maxItems = 1).firstOrNull().orEmpty()
     }
     var quoteText by remember(fallbackQuote) { mutableStateOf(fallbackQuote) }
+    var annotationText by remember(initialAnnotation) { mutableStateOf(initialAnnotation?.trim().orEmpty()) }
+    var includeAnnotation by remember(initialAnnotation) { mutableStateOf(!initialAnnotation.isNullOrBlank()) }
     var selectedTheme by remember { mutableStateOf(QuoteCardThemes.first()) }
     var fontStyle by remember { mutableStateOf(QuoteFontStyle.SERIF) }
     var fontSize by remember { mutableStateOf(QuoteFontSize.MEDIUM) }
@@ -512,6 +558,8 @@ fun QuoteCardSheet(
     var customBgBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var exporting by remember { mutableStateOf(false) }
+
+    val effectiveAnnotation = if (includeAnnotation) annotationText.trim() else ""
 
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -537,7 +585,7 @@ fun QuoteCardSheet(
     }
 
     // 实时后台渲染预览图（与导出 PNG 像素级一致）
-    LaunchedEffect(quoteText, selectedTheme, fontStyle, fontSize, centered, showMeta, showSeal, customBgBitmap) {
+    LaunchedEffect(quoteText, effectiveAnnotation, selectedTheme, fontStyle, fontSize, centered, showMeta, showSeal, customBgBitmap) {
         val bmp = withContext(Dispatchers.Default) {
             QuoteCardRenderer.renderBitmap(
                 quote = quoteText,
@@ -551,6 +599,7 @@ fun QuoteCardSheet(
                 showSourceMeta = showMeta,
                 showSeal = showSeal,
                 customBgBitmap = customBgBitmap,
+                annotation = effectiveAnnotation,
             )
         }
         previewBitmap = bmp.asImageBitmap()
@@ -631,6 +680,19 @@ fun QuoteCardSheet(
                     shape = if (isPrism) prismShape(14.dp) else RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                // 2.5 附带我的批注
+                if (includeAnnotation) {
+                    OutlinedTextField(
+                        value = annotationText,
+                        onValueChange = { annotationText = it },
+                        label = { Text("附带批注（显示在书摘下方）", fontSize = 12.sp) },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = if (isPrism) prismShape(14.dp) else RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
                 // 4. 背景风格 + 自定义相册背景
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -763,9 +825,17 @@ fun QuoteCardSheet(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    FilterChip(
+                        selected = includeAnnotation,
+                        onClick = { includeAnnotation = !includeAnnotation },
+                        label = { Text("附带批注", fontSize = 12.sp) },
+                        shape = if (isPrism) prismShape(12.dp) else RoundedCornerShape(10.dp),
+                    )
                     FilterChip(
                         selected = showMeta,
                         onClick = { showMeta = !showMeta },
@@ -808,6 +878,7 @@ fun QuoteCardSheet(
                                     showSourceMeta = showMeta,
                                     showSeal = showSeal,
                                     customBgBitmap = customBgBitmap,
+                                    annotation = effectiveAnnotation,
                                 )
                                 QuoteCardRenderer.saveToGallery(ctx, bmp)
                             }
@@ -845,6 +916,7 @@ fun QuoteCardSheet(
                                     showSourceMeta = showMeta,
                                     showSeal = showSeal,
                                     customBgBitmap = customBgBitmap,
+                                    annotation = effectiveAnnotation,
                                 )
                                 QuoteCardRenderer.shareBitmap(ctx, bmp)
                             }

@@ -213,6 +213,17 @@ sealed class Route {
     data class Network(val fromSettings: Boolean = true) : Route()
     /** 自定义书源编辑；id 为 null 表示新建 */
     data class CustomSourceEdit(val id: String? = null, val fromSettings: Boolean = false) : Route()
+    data object Notes : Route()
+    data class BookNotes(
+        val bookUrl: String,
+        val bookTitle: String = "",
+        val bookAuthor: String = "",
+        val sourceId: String = "",
+        val bookCover: String = "",
+        val fromDetail: Boolean = false,
+        val detailBook: Book? = null,
+        val detailFromSearch: Boolean = false,
+    ) : Route()
     data class Detail(val book: Book, val fromSearch: Boolean = false) : Route()
     data class Reader(val book: Book, val chapters: List<Chapter>, val index: Int, val initialPage: Int = 0, val fromSearch: Boolean = false) : Route()
     data class ComicDetail(val comic: Comic, val fromCache: Boolean = false) : Route()
@@ -230,6 +241,8 @@ private fun routeDepth(r: Route): Int = when (r) {
     is Route.Search -> 1
     is Route.Settings -> 1
     is Route.Stats -> 1
+    is Route.Notes -> 1
+    is Route.BookNotes -> 2
     is Route.Theme -> 2
     is Route.About -> 2
     is Route.ExperimentalSettings -> 2
@@ -392,6 +405,12 @@ fun ShijuanApp(
                 is Route.CloudSync -> Route.Settings
                 is Route.Settings -> Route.Main
                 is Route.Stats -> Route.Main
+                is Route.Notes -> Route.Main
+                is Route.BookNotes -> if (r.fromDetail && r.detailBook != null) {
+                    Route.Detail(r.detailBook, fromSearch = r.detailFromSearch)
+                } else {
+                    Route.Notes
+                }
                 else -> Route.Main
             }
         } else if (section != Section.Shelf) {
@@ -458,6 +477,10 @@ fun ShijuanApp(
                 },
                 onOpenCache = {
                     route = Route.Cache()
+                    uiScope.launch { drawerState.close() }
+                },
+                onOpenNotes = {
+                    route = Route.Notes
                     uiScope.launch { drawerState.close() }
                 },
                 onOpenStats = {
@@ -725,6 +748,73 @@ fun ShijuanApp(
                             onOpenComic = { c -> route = Route.ComicDetail(c, fromCache = false) },
                         )
 
+                        is Route.Notes -> NotesCenterScreen(
+                            store = store,
+                            onBack = { route = Route.Main },
+                            onOpenBookNotes = { summary ->
+                                route = Route.BookNotes(
+                                    bookUrl = summary.bookUrl,
+                                    bookTitle = summary.bookTitle,
+                                    bookAuthor = summary.bookAuthor,
+                                    sourceId = summary.sourceId,
+                                    bookCover = summary.bookCover,
+                                    fromDetail = false,
+                                )
+                            },
+                            onJumpToReader = { bookUrl, chIdx, fallbackTitle, fallbackAuthor, fallbackSourceId, fallbackCover ->
+                                val book = store.findBookByUrl(bookUrl) ?: Book(
+                                    name = fallbackTitle.ifBlank { "未命名书籍" },
+                                    author = fallbackAuthor,
+                                    cover = fallbackCover,
+                                    url = bookUrl,
+                                    sourceId = fallbackSourceId,
+                                )
+                                val cachedToc = store.loadToc(book.url)
+                                if (cachedToc.isNotEmpty()) {
+                                    val safeIdx = chIdx.coerceIn(0, cachedToc.lastIndex)
+                                    val page = store.loadBookPage(book.url, safeIdx)
+                                    route = Route.Reader(book, cachedToc, safeIdx, page, fromSearch = false)
+                                } else {
+                                    route = Route.Detail(book, fromSearch = false)
+                                }
+                            },
+                        )
+
+                        is Route.BookNotes -> BookNotesScreen(
+                            store = store,
+                            bookUrl = r.bookUrl,
+                            fallbackTitle = r.bookTitle,
+                            fallbackAuthor = r.bookAuthor,
+                            fallbackSourceId = r.sourceId,
+                            fallbackCover = r.bookCover,
+                            onBack = {
+                                route = if (r.fromDetail && r.detailBook != null) {
+                                    Route.Detail(r.detailBook, fromSearch = r.detailFromSearch)
+                                } else {
+                                    Route.Notes
+                                }
+                            },
+                            onJumpToReader = { bookUrl, chIdx, fallbackTitle, fallbackAuthor, fallbackSourceId, fallbackCover ->
+                                val book = r.detailBook?.takeIf { it.url == bookUrl }
+                                    ?: store.findBookByUrl(bookUrl)
+                                    ?: Book(
+                                        name = fallbackTitle.ifBlank { "未命名书籍" },
+                                        author = fallbackAuthor,
+                                        cover = fallbackCover,
+                                        url = bookUrl,
+                                        sourceId = fallbackSourceId,
+                                    )
+                                val cachedToc = store.loadToc(book.url)
+                                if (cachedToc.isNotEmpty()) {
+                                    val safeIdx = chIdx.coerceIn(0, cachedToc.lastIndex)
+                                    val page = store.loadBookPage(book.url, safeIdx)
+                                    route = Route.Reader(book, cachedToc, safeIdx, page, fromSearch = r.detailFromSearch)
+                                } else {
+                                    route = Route.Detail(book, fromSearch = r.detailFromSearch)
+                                }
+                            },
+                        )
+
                         is Route.Cache -> CacheScreen(
                             store = store,
                             onBack = { route = if (r.fromSettings) Route.Settings else Route.Main },
@@ -758,6 +848,18 @@ fun ShijuanApp(
                                 route = Route.Reader(book, chapters, idx, initPage, fromSearch = r.fromSearch)
                             },
                             onShelfChanged = { refreshShelf() },
+                            onOpenNotes = { book ->
+                                route = Route.BookNotes(
+                                    bookUrl = book.url,
+                                    bookTitle = book.name,
+                                    bookAuthor = book.author,
+                                    sourceId = book.sourceId,
+                                    bookCover = book.cover,
+                                    fromDetail = true,
+                                    detailBook = book,
+                                    detailFromSearch = r.fromSearch,
+                                )
+                            },
                         )
 
                         is Route.Reader -> ReaderScreen(
@@ -767,7 +869,12 @@ fun ShijuanApp(
                             initialPage = r.initialPage,
                             store = store,
                             onBack = { route = Route.Detail(r.book, fromSearch = r.fromSearch) },
-                            onSwitchBook = { other -> route = Route.Detail(other, fromSearch = r.fromSearch) },
+                            onSwitchBook = { other ->
+                                if (other.url.isNotBlank() && other.url != r.book.url && other.name == r.book.name) {
+                                    store.notesStore.migrateBookUrl(r.book.url, other)
+                                }
+                                route = Route.Detail(other, fromSearch = r.fromSearch)
+                            },
                             onProgress = { ci, cn, p, page, total ->
                                 store.updateProgress(r.book, ci, cn, p, page, total)
                                 refreshShelf()
@@ -848,6 +955,7 @@ private fun SectionDrawer(
     openProgress: Float = 1f,
     onPick: (Section) -> Unit,
     onOpenCache: () -> Unit = {},
+    onOpenNotes: () -> Unit = {},
     onOpenStats: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
 ) {
@@ -944,6 +1052,20 @@ private fun SectionDrawer(
 
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                 Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onOpenNotes() }
+                        .padding(horizontal = 16.dp, vertical = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.EditNote, "笔记", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("笔记", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                }
 
                 Row(
                     modifier = Modifier
@@ -1343,6 +1465,34 @@ private fun SectionDrawer(
                         Spacer(Modifier.width(14.dp))
                         Text(
                             text = "下载",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .clip(pillShape)
+                            .prismPressable(onClick = onOpenNotes, pressScale = 0.965f)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = "笔记",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            text = "笔记",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,

@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -20,17 +21,11 @@ class Store(val context: Context) {
     private val sp: SharedPreferences =
         context.getSharedPreferences("shijuan", Context.MODE_PRIVATE)
 
-    init {
-        NovelContentCache.init(context)
-        Wenku8LocalIndex.init(context)
-        Wenku8Direct.init(context, this)
-        Fanqie.init(context)
-        ComicRepo.jmSource.init(this)
-        applyEffectiveProxy()
-        CoroutineScope(Dispatchers.IO).launch {
-            cleanupLegacyProgressKeys()
-        }
-    }
+    /** 结构化阅读笔记库（划线、批注、标签、人物，独立原子 JSON 落盘） */
+    val notesStore: ReadingNotesStore = ReadingNotesStore(
+        notesFile = File(context.filesDir, "reading_notes_v1.json"),
+        tagsFile = File(context.filesDir, "reading_note_tags_v1.json"),
+    )
 
     /** 全局书架/阅读记忆版本号：任何变更自动自增，驱动 UI 毫秒级响应 */
     var shelfTick by mutableIntStateOf(0)
@@ -41,10 +36,37 @@ class Store(val context: Context) {
     /** 书架追更状态版本号：检测更新或阅读新章后驱动封面绿边与徽章即时刷新 */
     var shelfUpdateTick by mutableIntStateOf(0)
         private set
+    /** 阅读笔记版本号：新增/编辑/删除批注与标签时自动刷新界面 */
+    var notesTick by mutableIntStateOf(0)
+        private set
+    /** Obsidian 同步配置与状态版本号 */
+    var obsidianTick by mutableIntStateOf(0)
+        private set
+
+    init {
+        NovelContentCache.init(context)
+        Wenku8LocalIndex.init(context)
+        Wenku8Direct.init(context, this)
+        Fanqie.init(context)
+        ComicRepo.jmSource.init(this)
+        applyEffectiveProxy()
+        notesStore.onBookNotesChanged = { bookUrl ->
+            notifyNotesChanged()
+            ObsidianVaultSync.scheduleAutoSync(context, this, bookUrl)
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            cleanupLegacyProgressKeys()
+            migrateLegacyHighlightsIfNeeded()
+        }
+    }
 
     fun notifyShelfChanged() {
         shelfTick++
         comicTick++
+    }
+
+    fun notifyNotesChanged() {
+        notesTick++
     }
 
     // ── 书架 ──
@@ -382,6 +404,68 @@ class Store(val context: Context) {
         }
         saveChapterHighlights(bookUrl, chapterIndex, current)
         return added to current
+    }
+
+    /** 一次性无损迁移旧版 SharedPreferences 划线到结构化 ReadingNotesStore */
+    @Synchronized
+    fun migrateLegacyHighlightsIfNeeded() {
+        if (sp.getBoolean("notes_legacy_migrated_v1", false)) return
+        runCatching {
+            val knownBooks = LinkedHashMap<String, Book>()
+            for (b in cachedNovelBooks()) {
+                if (b.url.isNotBlank()) knownBooks[b.url] = b
+            }
+            for (f in finishedBooks()) {
+                if (!f.isComic && f.url.isNotBlank() && f.url !in knownBooks) {
+                    knownBooks[f.url] = Book(
+                        name = f.name,
+                        author = f.author,
+                        cover = f.cover,
+                        url = f.url,
+                        sourceId = f.sourceId,
+                    )
+                }
+            }
+            val legacy = LinkedHashMap<String, Map<Int, List<String>>>()
+            for (url in knownBooks.keys) {
+                val m = loadAllBookHighlights(url)
+                if (m.isNotEmpty()) legacy[url] = m
+            }
+            if (legacy.isNotEmpty()) {
+                val imported = notesStore.importLegacyHighlights(
+                    legacyByBook = legacy,
+                    bookLookup = { url -> knownBooks[url] },
+                    chapterTitleLookup = { url, chIdx ->
+                        loadToc(url).getOrNull(chIdx)?.name.orEmpty()
+                    },
+                )
+                if (imported > 0) notifyNotesChanged()
+            }
+            sp.edit().putBoolean("notes_legacy_migrated_v1", true).apply()
+        }
+    }
+
+    /** 按 bookUrl 快速反查本地已知的书籍元数据 */
+    fun findBookByUrl(bookUrl: String): Book? {
+        if (bookUrl.isBlank()) return null
+        sp.getString("bm_${bookUrl.hashCode()}", null)?.let { raw ->
+            runCatching { Book.from(JSONObject(raw)) }.getOrNull()
+                ?.takeIf { it.url == bookUrl }
+                ?.let { return it }
+        }
+        shelf().firstOrNull { it.book.url == bookUrl }?.book?.let { return it }
+        records().firstOrNull { it.book.url == bookUrl }?.book?.let { return it }
+        return null
+    }
+
+    // ── Obsidian 知识库本地同步配置 ──
+
+    fun obsidianConfig(): ObsidianSyncConfig =
+        ObsidianSyncConfig.fromJson(sp.getString("obsidian_sync_config_v1", null))
+
+    fun saveObsidianConfig(cfg: ObsidianSyncConfig) {
+        sp.edit().putString("obsidian_sync_config_v1", cfg.toJson().toString()).apply()
+        obsidianTick++
     }
 
     /** 清理旧版本遗留的每章一个键的 p_*_* 与 s_*_* 孤儿键，给 SharedPreferences 彻底瘦身 */
