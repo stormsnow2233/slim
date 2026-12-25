@@ -1,7 +1,0 @@
-name = "shijuan-notice"
-main = "_worker.js"
-compatibility_date = "2026-01-01"
-
-[[kv_namespaces]]
-binding = "NOTICES_KV"
-id = "bc531d0678ff499eac44974abc9e1221"
