@@ -35,7 +35,7 @@ internal object Fanqie {
         name = "番茄小说",
         group = "正版",
         base = BASE,
-        note = "免费网文书源；目录与正文免签直连并内置字体解密表，搜索通过端内后台 WebView 获取书目。",
+        note = "免费网文书源；搜索与正文优先通过移动端签名网关直连，目录免签直连并内置字体解密表。",
         status = "verified",
         enabledByDefault = true,
         probeKeyword = "十日终焉",
@@ -776,12 +776,38 @@ internal object Fanqie {
         tag: Any? = null,
     ): SourceResult {
         val t0 = System.currentTimeMillis()
+        // 1) 移动端签名网关优先（纯 HTTP，无需 Android WebView，不受网页端反爬影响）
+        var mobileFailed = false
+        val mobileBooks = try {
+            FanqieMobile.search(key, limit = 15, tag = tag)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return SourceResult(
+                ID, source.name, false, emptyList(),
+                error = "搜索已取消",
+                ms = System.currentTimeMillis() - t0,
+                status = SourceStatus.UNVERIFIED,
+                httpCode = 0,
+            )
+        } catch (e: Exception) {
+            mobileFailed = true
+            DevLog.d("Fanqie", "移动端网关搜索异常 ${e.javaClass.simpleName}: ${e.message}，回退 WebView")
+            emptyList()
+        }
+        if (mobileBooks.isNotEmpty()) {
+            val elapsed = System.currentTimeMillis() - t0
+            DevLog.d("Fanqie", "移动端网关搜索 '$key' 命中 ${mobileBooks.size} 本 (${elapsed}ms)")
+            return SourceResult(ID, source.name, true, mobileBooks, "", elapsed, SourceStatus.NORMAL, 200)
+        }
+
+        // 2) WebView 兜底（仅 Android 环境可用；JVM 测试无 Context 时干净返回）
         val ctx = store?.context?.applicationContext
             ?: return SourceResult(
-                ID, source.name, false,
-                error = "番茄搜索需要 Android WebView 环境",
+                ID, source.name, false, emptyList(),
+                error = if (mobileFailed) "番茄移动端搜索失败，且当前无 Android WebView 环境" else "没搜到这本书",
                 ms = System.currentTimeMillis() - t0,
-                status = SourceStatus.RULE_INVALID,
+                status = if (mobileFailed) SourceStatus.SITE_ERROR else SourceStatus.NORMAL,
+                httpCode = if (mobileFailed) 0 else 200,
             )
 
         val budget = if (deadlineMs > 0L) (deadlineMs - System.currentTimeMillis()).coerceAtLeast(8_000L) else 20_000L

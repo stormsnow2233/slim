@@ -33,4 +33,27 @@ class FanqieMobileLiveTest {
         assertTrue("正文长度异常: ${c.text.length}", c.text.length > 800)
         assertTrue("正文未包含预期片段", c.text.contains("宋七") && c.text.contains("李警官"))
     }
+
+    @Test
+    fun searchBooksFromMobileGateway() {
+        assumeTrue("未设置 FANQIE_LIVE=1，跳过联网实测", System.getenv("FANQIE_LIVE") == "1")
+        System.clearProperty("http.proxyHost")
+        System.clearProperty("http.proxyPort")
+        System.clearProperty("https.proxyHost")
+        System.clearProperty("https.proxyPort")
+        System.clearProperty("java.net.useSystemProxies")
+        Net.setProxy(Net.ProxyCfg())
+        Net.setOfficialProxyActive(false)
+        FanqieMobile.resetForTest()
+
+        val shiri = FanqieMobile.search("十日终焉", limit = 15)
+        println("FANQIE_SEARCH[十日终焉] count=${shiri.size} top=${shiri.take(3).map { "${it.name}|${it.author}|${it.url}|cover=${it.cover.isNotBlank()}|intro=${it.intro.length}" }}")
+        assertTrue("搜索十日终焉应返回结果", shiri.isNotEmpty())
+        assertTrue("应命中《十日终焉》", shiri.any { it.name.contains("十日终焉") && it.url.startsWith("https://fanqienovel.com/page/") })
+
+        val mowang = FanqieMobile.search("魔王", limit = 15)
+        println("FANQIE_SEARCH[魔王] count=${mowang.size} top=${mowang.take(3).map { "${it.name}|${it.author}|${it.url}|cover=${it.cover.isNotBlank()}|intro=${it.intro.length}" }}")
+        assertTrue("搜索魔王应返回结果", mowang.isNotEmpty())
+        assertTrue("应包含有效书名与作者", mowang.all { it.name.isNotBlank() && it.url.startsWith("https://fanqienovel.com/page/") })
+    }
 }

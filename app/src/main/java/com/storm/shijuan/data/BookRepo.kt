@@ -230,6 +230,30 @@ object BookRepo {
         SourceHealthReporter.record(sourceId, "search", true, res.ms, res.httpCode)
     }
 
+    internal fun shouldCooldownFailure(status: SourceStatus, httpCode: Int, msg: String): Boolean {
+        if (status == SourceStatus.NEEDS_LOGIN || status == SourceStatus.RULE_INVALID || status == SourceStatus.NORMAL) {
+            return false
+        }
+        if (httpCode == 401 || httpCode == 403 || httpCode == 404) {
+            return false
+        }
+        if (msg.contains("没搜到这本书") || msg.contains("没有这本书")) {
+            return false
+        }
+        if (httpCode in 500..599) return true
+        val lower = msg.lowercase()
+        return msg.contains("502") ||
+            msg.contains("503") ||
+            msg.contains("504") ||
+            msg.contains("拒绝连接") ||
+            msg.contains("连接被拒绝") ||
+            msg.contains("超时") ||
+            msg.contains("连接失败") ||
+            lower.contains("dns") ||
+            lower.contains("sockettimeout") ||
+            lower.contains("connectexception")
+    }
+
     fun recordFailure(sourceId: String, status: SourceStatus, httpCode: Int, msg: String) {
         val m = sourceMetrics.compute(sourceId) { _, old ->
             val prev = old ?: SourceHealthMetrics(sourceId)
@@ -245,9 +269,9 @@ object BookRepo {
                 consecutiveFailures = newFailures,
             )
         }
-        // 统一熔断与指数退避：502、504、拒绝连接或连续报错触发退避降权
-        if (m != null && (httpCode in 500..599 || httpCode == 404 || msg.contains("502") || msg.contains("504") || msg.contains("拒绝") || m.consecutiveFailures >= 2)) {
-            val backoff = calculateBackoffMs(m.consecutiveFailures)
+        // 仅对真正的服务端 5xx / 传输层故障触发短期冷却（20s–60s），绝不因空结果/404/需登录拉黑书源
+        if (m != null && shouldCooldownFailure(status, httpCode, msg)) {
+            val backoff = calculateBackoffMs(m.consecutiveFailures).coerceIn(20_000L, 60_000L)
             markFailed(sourceId, backoff)
         }
         persistMetrics()
@@ -380,9 +404,24 @@ object BookRepo {
         return true
     }
 
+    fun remainingCooldownSec(sourceId: String): Long {
+        val until = failedUntil[sourceId] ?: return 0L
+        val leftMs = until - System.currentTimeMillis()
+        if (leftMs <= 0L) {
+            failedUntil.remove(sourceId)
+            return 0L
+        }
+        return (leftMs + 999L) / 1000L
+    }
+
     fun markFailed(sourceId: String, durationMs: Long) {
         val until = System.currentTimeMillis() + durationMs
         failedUntil[sourceId] = until
+    }
+
+    internal fun clearFailureStateForTest(sourceId: String) {
+        failedUntil.remove(sourceId)
+        sourceMetrics.remove(sourceId)
     }
 
     /** 搜索单个书源 —— 依次尝试镜像与备用路径，共享单源 Deadline 预算 */
@@ -488,6 +527,14 @@ object BookRepo {
                             SourceStatus.NORMAL, 200,
                         )
                         return res
+                    }
+                    if ((src.id == "lnovel" || base.contains("lnovel.")) && resp.code == 404) {
+                        recordActiveBase(src.id, base)
+                        return SourceResult(
+                            src.id, src.name, false, emptyList(),
+                            "没搜到这本书", System.currentTimeMillis() - t0,
+                            SourceStatus.NORMAL, 404,
+                        )
                     }
                     lastErr = resp.error
                     lastHttpCode = resp.code
@@ -1794,14 +1841,15 @@ object BookRepo {
         val reported = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         val active = mutableListOf<Source>()
         for (src in sources) {
-            if (isBlacklisted(src.id)) {
+            val cooldownSec = if (src.id == "wenku8") 0L else remainingCooldownSec(src.id)
+            if (cooldownSec > 0L) {
                 reported.add(src.id)
                 val skipRes = SourceResult(
                     src.id, src.name, false,
-                    error = "冷却中（刚才连接失败，20秒内跳过）",
+                    error = "冷却中（刚才连接失败，${cooldownSec}秒内跳过）",
                     status = SourceStatus.SITE_ERROR,
                 )
-                DevLog.d("Search", "[${src.id}/${src.name}] skipped: 20s冷却中")
+                DevLog.d("Search", "[${src.id}/${src.name}] skipped: ${cooldownSec}s冷却中")
                 onUpdate(skipRes)
             } else {
                 active.add(src)
@@ -1829,7 +1877,7 @@ object BookRepo {
                     val st = classifyStatus(false, 0, err, 0)
                     SourceResult(src.id, src.name, false, error = err, ms = System.currentTimeMillis() - t0, status = st)
                 }
-                if (!r.ok && (r.error.contains("502") || r.error.contains("504") || r.error.contains("拒绝连接"))) {
+                if (!r.ok && !isBlacklisted(src.id) && shouldCooldownFailure(r.status, r.httpCode, r.error)) {
                     markFailed(src.id, 20_000L)
                 }
                 DevLog.d(

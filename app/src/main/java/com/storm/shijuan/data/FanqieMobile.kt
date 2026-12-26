@@ -38,6 +38,7 @@ internal object FanqieMobile {
     private const val READING_HOST = "reading.snssdk.com"
     private const val REGISTER_PATH = "/reading/crypt/registerkey"
     private const val FULL_PATH = "/reading/reader/full/v"
+    private const val SEARCH_TAB_PATH = "/reading/bookapi/search/tab/v"
     private const val REGISTER_HOST = "https://log5-applog-lq.fqnovel.com"
     private const val REGISTER_URL_PATH = "/service/2/device_register/"
 
@@ -689,6 +690,159 @@ internal object FanqieMobile {
             }
         }
         throw lastErr ?: ApiException("exhausted", "番茄移动端取正文失败")
+    }
+
+    private fun requestSearch(dev: Device, query: String, limit: Int, tag: Any?): String {
+        val pairs = devicePairs(dev) + listOf(
+            "query" to query,
+            "tab_type" to "3",
+            "passback" to "0",
+            "offset" to "0",
+            "count" to limit.coerceIn(1, 30).toString(),
+            "query_type" to "0",
+        )
+        val (status, raw) = send(SEARCH_TAB_PATH, pairs, dev, null, "https://$API_HOST", tag)
+        val j = runCatching { JSONObject(raw) }.getOrNull()
+            ?: throw ApiException("empty", "搜索返回空包/非 JSON (status=$status)")
+        val code = j.opt("code")
+        if (code != null && code != JSONObject.NULL && code.toString() != "0") {
+            throw ApiException(
+                code.toString(),
+                "搜索请求失败：${j.str("message").ifBlank { j.str("msg") }} (code=$code)",
+            )
+        }
+        return raw
+    }
+
+    private fun toBook(o: JSONObject): Book? {
+        val bookId = o.str("book_id").ifBlank { o.str("bookId") }.trim()
+        val name = o.str("book_name").ifBlank { o.str("bookName") }.trim()
+        if (bookId.isBlank() || name.isBlank() || !bookId.all { it.isDigit() }) return null
+        val author = o.str("author").ifBlank { o.str("author_name") }.trim()
+        val intro = o.str("abstract").ifBlank { o.str("book_abstract").ifBlank { o.str("bookAbstract") } }.trim()
+        val kind = o.str("category").ifBlank { o.str("sub_info") }.trim()
+        val latest = o.str("last_chapter_title").ifBlank { o.str("lastChapterTitle") }.trim()
+        val words = o.str("word_number").toLongOrNull() ?: o.optLong("word_number", 0L)
+        val wordCount = when {
+            words >= 10_000L -> "${words / 10_000L}万字"
+            words > 0L -> "${words}字"
+            else -> ""
+        }
+        var cover = o.str("thumb_url")
+            .ifBlank { o.str("thumbUrl") }
+            .ifBlank { o.str("expand_thumb_url") }
+            .ifBlank { o.str("audio_thumb_uri") }
+            .trim()
+        if (cover.startsWith("http://")) cover = "https://" + cover.removePrefix("http://")
+        return Book(
+            name = name,
+            author = author,
+            cover = cover,
+            intro = intro,
+            latest = latest,
+            url = "https://fanqienovel.com/page/$bookId",
+            sourceId = Fanqie.ID,
+            sourceName = Fanqie.source.name,
+            kind = kind,
+            wordCount = wordCount,
+        )
+    }
+
+    private fun collectBooksFromNode(node: Any?, out: MutableList<Book>, seen: MutableSet<String>, limit: Int) {
+        if (out.size >= limit || node == null || node == JSONObject.NULL) return
+        when (node) {
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    if (out.size >= limit) return
+                    collectBooksFromNode(node.opt(i), out, seen, limit)
+                }
+            }
+            is JSONObject -> {
+                val bid = node.str("book_id").ifBlank { node.str("bookId") }.trim()
+                val bname = node.str("book_name").ifBlank { node.str("bookName") }.trim()
+                if (bid.isNotBlank() && bname.isNotBlank() && bid.all { it.isDigit() }) {
+                    if (seen.add(bid)) {
+                        toBook(node)?.let { out.add(it) }
+                    }
+                    return
+                }
+                val preferredKeys = listOf("book_data", "search_book_data_list", "book_data_list", "cell_data", "data", "books", "list")
+                for (k in preferredKeys) {
+                    if (out.size >= limit) return
+                    if (node.has(k)) {
+                        collectBooksFromNode(node.opt(k), out, seen, limit)
+                    }
+                }
+            }
+        }
+    }
+
+    /** 解析番茄移动端搜索接口 JSON 响应 */
+    internal fun parseSearchResponse(raw: String, limit: Int = 15): List<Book> {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<Book>(limit.coerceAtLeast(1))
+        val seen = HashSet<String>()
+        val tabs = root.optJSONArray("search_tabs")
+            ?: root.optJSONObject("data")?.optJSONArray("search_tabs")
+        if (tabs != null && tabs.length() > 0) {
+            // 优先从 tab_type == 3（书城/小说）中提取
+            var foundNovelTab = false
+            for (i in 0 until tabs.length()) {
+                val tab = tabs.optJSONObject(i) ?: continue
+                if (tab.optInt("tab_type", -1) == 3) {
+                    foundNovelTab = true
+                    collectBooksFromNode(tab.opt("data"), out, seen, limit)
+                }
+            }
+            if (!foundNovelTab && out.isEmpty()) {
+                collectBooksFromNode(tabs, out, seen, limit)
+            }
+        }
+        if (out.isEmpty()) {
+            collectBooksFromNode(root, out, seen, limit)
+        }
+        return out
+    }
+
+    /**
+     * 通过番茄移动端签名接口搜索书籍（纯 HTTP，不依赖 Android WebView）。
+     */
+    fun search(query: String, limit: Int = 15, tag: Any? = null): List<Book> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val tried = HashSet<String>()
+        var lastErr: Exception? = null
+        val maxSearchAttempts = 3
+        var attempts = 0
+        while (attempts < maxSearchAttempts) {
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedException("FanqieMobile search cancelled")
+            }
+            attempts++
+            val dev = acquireOrRegister(tried, tag)
+                ?: throw lastErr ?: ApiException("no_device", "番茄移动端设备注册失败（可能被限流）")
+            tried.add(dev.deviceId)
+            try {
+                val raw = requestSearch(dev, q, limit, tag)
+                val books = parseSearchResponse(raw, limit)
+                markOk(dev)
+                return books
+            } catch (e: ApiException) {
+                lastErr = e
+                if (e.apiCode == "empty") {
+                    markFail(dev, "搜索空包/限流", soft = true)
+                } else {
+                    markFail(dev, "搜索失败 code=${e.apiCode} ${e.message.orEmpty().take(30)}", soft = false)
+                }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
+            } catch (e: Exception) {
+                lastErr = e
+                markFail(dev, "搜索异常 ${e.javaClass.simpleName}: ${e.message.orEmpty().take(30)}", soft = true)
+            }
+        }
+        throw lastErr ?: ApiException("exhausted", "番茄移动端搜索失败")
     }
 }
 
