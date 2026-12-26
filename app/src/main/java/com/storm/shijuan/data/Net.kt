@@ -105,6 +105,19 @@ object Net {
         }
     }
 
+    /** 按 tag 取消所有活跃与排队中的请求（包含 activeCalls 注册项与 OkHttp Request.tag） */
+    fun cancelByTag(tag: Any) {
+        cancelCalls(tag)
+        for (d in arrayOf(dispatcher, slowDispatcher)) {
+            for (call in d.queuedCalls()) {
+                if (call.request().tag() == tag) runCatching { call.cancel() }
+            }
+            for (call in d.runningCalls()) {
+                if (call.request().tag() == tag) runCatching { call.cancel() }
+            }
+        }
+    }
+
     /** 将外部（如 WebView 拦截或登录）提取的 Cookie 串注入全局 CookieJar 并持久化 */
     fun syncCookies(host: String, cookieHeader: String) {
         if (cookieHeader.isBlank()) return
@@ -673,11 +686,20 @@ object Net {
         return exec(builder.build(), charset, fast = fast, slow = isSlow, tag = tag, timeoutMs = timeoutMs)
     }
 
-    fun getBytes(url: String, referer: String = "", timeoutSec: Long = 0L): ByteArray? = runCatching {
-        val b = Request.Builder().url(safeUrl(url)).header("User-Agent", UA)
+    fun getBytes(
+        url: String,
+        referer: String = "",
+        timeoutSec: Long = 0L,
+        tag: Any? = null,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ): ByteArray? {
+        val t0 = System.currentTimeMillis()
+        val safe = safeUrl(url)
+        val b = Request.Builder().url(safe).header("User-Agent", UA)
+        if (tag != null) b.tag(tag)
         if (referer.isNotBlank()) b.header("Referer", referer)
         if (url.contains("wenku8")) {
-            val host = runCatching { safeUrl(url).toHttpUrlOrNull()?.host }.getOrNull() ?: "wenku8.cc"
+            val host = runCatching { safe.toHttpUrlOrNull()?.host }.getOrNull() ?: "wenku8.cc"
             val ck = getCookiesHeader(host)
             if (ck.isNotBlank()) {
                 b.header("Cookie", ck)
@@ -685,16 +707,70 @@ object Net {
         }
         val httpClient = if (timeoutSec > 0L) {
             client.newBuilder()
+                .connectTimeout(minOf(10L, timeoutSec), TimeUnit.SECONDS)
                 .readTimeout(timeoutSec, TimeUnit.SECONDS)
-                .callTimeout(timeoutSec + 10L, TimeUnit.SECONDS)
+                .callTimeout(timeoutSec + 5L, TimeUnit.SECONDS)
                 .build()
         } else {
             client
         }
-        httpClient.newCall(b.build()).execute().use { r ->
-            if (!r.isSuccessful) null else r.body?.bytes()
+        val call = httpClient.newCall(b.build())
+        if (tag != null) registerCall(tag, call)
+        return try {
+            call.execute().use { r ->
+                val elapsed = System.currentTimeMillis() - t0
+                if (!r.isSuccessful) {
+                    DevLog.e("Net", "GET_BYTES $safe -> HTTP ${r.code} (${elapsed}ms)")
+                    null
+                } else {
+                    val body = r.body
+                    val bytes = if (body == null) {
+                        null
+                    } else if (onProgress == null) {
+                        body.bytes()
+                    } else {
+                        val totalBytes = body.contentLength()
+                        val initialCap = if (totalBytes in 1L..(16L * 1024 * 1024)) totalBytes.toInt() else 64 * 1024
+                        val out = ByteArrayOutputStream(initialCap)
+                        val buf = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastReportedBytes = 0L
+                        var lastReportMs = 0L
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                downloaded += n
+                                val now = System.currentTimeMillis()
+                                if (downloaded - lastReportedBytes >= 128 * 1024L || now - lastReportMs >= 200L) {
+                                    lastReportedBytes = downloaded
+                                    lastReportMs = now
+                                    runCatching { onProgress(downloaded, totalBytes) }
+                                }
+                            }
+                        }
+                        if (downloaded > lastReportedBytes) {
+                            runCatching { onProgress(downloaded, totalBytes) }
+                        }
+                        out.toByteArray()
+                    }
+                    DevLog.d("Net", "GET_BYTES $safe -> HTTP ${r.code} bytes=${bytes?.size ?: 0} (${System.currentTimeMillis() - t0}ms)")
+                    bytes
+                }
+            }
+        } catch (e: Exception) {
+            val elapsed = System.currentTimeMillis() - t0
+            if (call.isCanceled() || (e is java.io.InterruptedIOException && e.message?.contains("cancel", true) == true)) {
+                DevLog.d("Net", "GET_BYTES $safe -> 已取消 (${elapsed}ms)")
+            } else {
+                DevLog.e("Net", "GET_BYTES $safe -> 异常 (${elapsed}ms) ${friendlyError(e)}", e)
+            }
+            null
+        } finally {
+            if (tag != null) unregisterCall(tag, call)
         }
-    }.getOrNull()
+    }
 
     /**
      * 只取 1 字节探资源在不在：返回（状态码，总大小）。

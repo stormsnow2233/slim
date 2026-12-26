@@ -82,6 +82,7 @@ fun DetailScreen(
     var importing by remember { mutableStateOf(false) }
     var verifyTarget by remember { mutableStateOf<Source?>(null) }
     val export by Exporter.state.collectAsState()
+    val wenku8Progress by Wenku8Direct.downloadProgress.collectAsState()
     var orderAscending by remember(book.url) { mutableStateOf(true) }
     var requestId by remember(book.url) { mutableIntStateOf(0) }
     var loadJob by remember(book.url) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -127,12 +128,15 @@ fun DetailScreen(
                 var success = false
                 var lastError = ""
                 var timedOut = false
+                var lastTimeoutSec = 30L
 
                 while (!success) {
                     val src = Sources.byId(currentBook.sourceId)
                     if (src != null) {
-                        // 30s 内必须获取到有效目录，否则自动换源
-                        val timedResult = withTimeoutOrNull(30_000L) {
+                        val tocTimeoutMs = if (currentBook.sourceId == "wenku8") 65_000L else 30_000L
+                        lastTimeoutSec = tocTimeoutMs / 1000L
+                        // 普通书源 30s 超时自动换源；轻小说文库需下载全本数据包，放宽至 65s
+                        val timedResult = withTimeoutOrNull(tocTimeoutMs) {
                             runCatching { BookRepo.getDetailAndToc(src, currentBook) }
                         }
                         if (timedResult == null) {
@@ -222,7 +226,7 @@ fun DetailScreen(
                     error = if (!timedOut && lastError.isNotBlank()) {
                         lastError
                     } else {
-                        "30s内未能获取到目录，已自动重试全部备选源。可点击右上角「换源」手动挑选"
+                        "${lastTimeoutSec}s内未能获取到目录，已自动重试全部备选源。可点击右上角「换源」手动挑选"
                     }
                 }
                 loading = false
@@ -923,8 +927,33 @@ fun DetailScreen(
 
                 // 目录预览
                 if (loading) {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    val wenku8Aid = remember(full.url, full.sourceId) {
+                        if (full.sourceId == "wenku8") Wenku8Direct.extractAid(full.url) else null
+                    }
+                    val activeWenku8Progress =
+                        if (wenku8Aid != null && wenku8Progress?.aid == wenku8Aid) wenku8Progress else null
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         SlimLoadingIndicator(message = "正在加载目录…", size = 84.dp)
+                        if (full.sourceId == "wenku8") {
+                            Spacer(Modifier.height(10.dp))
+                            val progressText = if (activeWenku8Progress != null && activeWenku8Progress.downloadedBytes > 0L) {
+                                val mb = activeWenku8Progress.downloadedBytes / (1024.0 * 1024.0)
+                                val mbText = String.format(java.util.Locale.US, "%.1f", mb)
+                                "轻小说文库正在拉取全本数据包（已下载 $mbText MB），首次完成后全本离线秒开"
+                            } else {
+                                "轻小说文库正在拉取全本数据包，大部头首次加载稍候片刻…"
+                            }
+                            Text(
+                                text = progressText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            )
+                        }
                     }
                 } else if (full.external) {
                     EmptyState(title = "请前往外部网页观看", subtitle = "点击上方按钮前往下载页")
