@@ -166,9 +166,7 @@ object Net {
     @Volatile private var proxyCfg = ProxyCfg()
 
     // ── Cloudflare 优选 IP（针对 *.us.ci / *.pages.dev / *.workers.dev 反代域名）──
-    private val cfCandidateIps = listOf(
-        "104.16.132.229",
-        "104.16.133.229",
+    internal val cfCandidateIps = listOf(
         "162.159.135.42",
         "162.159.136.42",
         "104.26.10.228",
@@ -183,16 +181,15 @@ object Net {
     private const val CF_DNS_TTL_MS = 10 * 60 * 1000L
     private val cfProbeExecutor = Executors.newCachedThreadPool()
     private val cfProbeLock = Any()
-    @Volatile private var cfPreferredEnabled: Boolean = true
+    @Volatile private var cfPreferredEnabled: Boolean = false
     @Volatile private var cfCachedIps: List<InetAddress> = emptyList()
     @Volatile private var cfCachedAtMs: Long = 0L
 
     fun isCloudflarePreferredEnabled(): Boolean = cfPreferredEnabled
 
     fun setCloudflarePreferredEnabled(enabled: Boolean) {
-        if (cfPreferredEnabled == enabled) return
         cfPreferredEnabled = enabled
-        if (!enabled) clearCloudflareDnsCache()
+        clearCloudflareDnsCache()
         pageCache.clear()
     }
 

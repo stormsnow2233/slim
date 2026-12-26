@@ -922,16 +922,22 @@ class Store private constructor(
     }
 
     fun loadToc(bookUrl: String): List<Chapter> {
-        decodeToc(sp.getString(tocKey(bookUrl), null))?.let {
+        val v2Key = tocKey(bookUrl)
+        decodeToc(sp.getString(v2Key, null))?.let {
             if (tocSane(bookUrl, it)) return it
+            sp.edit().remove(v2Key).apply()
         }
         // 老版本的缓存：内容靠谱就顺手迁移过来，省得升级后离线书架被清空；
         // 不靠谱（推荐书单当章节那种）就丢掉，让它重新抓。
-        val legacy = decodeToc(sp.getString("toc_${bookUrl.hashCode()}", null)) ?: return emptyList()
+        val legacyKey = "toc_${bookUrl.hashCode()}"
+        val legacy = decodeToc(sp.getString(legacyKey, null)) ?: return emptyList()
         return if (tocSane(bookUrl, legacy)) {
             saveToc(bookUrl, legacy)
             legacy
-        } else emptyList()
+        } else {
+            sp.edit().remove(legacyKey).apply()
+            emptyList()
+        }
     }
 
     private fun decodeToc(s: String?): List<Chapter>? {
@@ -952,12 +958,13 @@ class Store private constructor(
     }
 
     /**
-     * 目录是否像话：章节地址不能跟书籍页长一个样。
+     * 目录是否像话：章节地址不能跟书籍页长一个样，也不能是站内投票/书架/登录等动作链接。
      * 「书页 -> /b/123/，章节 -> /b/456/」这种就是把推荐书单当章节了，
      * 打开当然看到的是别的书的简介。数字统一抹成 N 再比形态。
      */
-    private fun tocSane(bookUrl: String, chapters: List<Chapter>): Boolean {
+    internal fun tocSane(bookUrl: String, chapters: List<Chapter>): Boolean {
         if (chapters.isEmpty()) return false
+        if (BookRepo.hasPoisonedTocEntries(chapters)) return false
         val bookShape = shapeOf(bookUrl)
         if (bookShape.isBlank()) return true
         val same = chapters.count { shapeOf(it.url) == bookShape }
@@ -1479,7 +1486,7 @@ class Store private constructor(
     }
 
     // ── Cloudflare 优选 IP（默认开启，改善国内直连 CF 托管书源与反代节点的连通率） ──
-    fun cfPreferredIpEnabled(): Boolean = sp.getBoolean("cf_preferred_ip_enabled", true)
+    fun cfPreferredIpEnabled(): Boolean = sp.getBoolean("cf_preferred_ip_enabled", false)
 
     fun setCfPreferredIpEnabled(enabled: Boolean) {
         sp.edit().putBoolean("cf_preferred_ip_enabled", enabled).apply()

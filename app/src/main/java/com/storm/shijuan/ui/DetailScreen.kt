@@ -125,16 +125,26 @@ fun DetailScreen(
                 val prevLocalCount = store.loadToc(full.url).size
                 var currentBook = full
                 var success = false
+                var lastError = ""
+                var timedOut = false
 
                 while (!success) {
                     val src = Sources.byId(currentBook.sourceId)
                     if (src != null) {
                         // 30s 内必须获取到有效目录，否则自动换源
-                        val result = withTimeoutOrNull(30_000L) {
-                            runCatching { BookRepo.getDetailAndToc(src, currentBook) }.getOrNull()
+                        val timedResult = withTimeoutOrNull(30_000L) {
+                            runCatching { BookRepo.getDetailAndToc(src, currentBook) }
                         }
-                        if (result != null) {
-                            val (det, tocRes) = result
+                        if (timedResult == null) {
+                            timedOut = true
+                            lastError = ""
+                        } else if (timedResult.isFailure) {
+                            timedOut = false
+                            val msg = timedResult.exceptionOrNull()?.message.orEmpty().trim()
+                            if (msg.isNotBlank()) lastError = msg
+                        } else {
+                            timedOut = false
+                            val (det, tocRes) = timedResult.getOrThrow()
                             currentBook = currentBook.copy(
                                 name = det.name.ifBlank { currentBook.name },
                                 author = det.author.ifBlank { currentBook.author },
@@ -177,6 +187,9 @@ fun DetailScreen(
                                 full = currentBook
                                 success = true
                                 break
+                            } else {
+                                val msg = tocRes.exceptionOrNull()?.message.orEmpty().trim()
+                                if (msg.isNotBlank()) lastError = msg
                             }
                         }
                     }
@@ -185,10 +198,11 @@ fun DetailScreen(
                     val nextSource = currentBook.altSources.firstOrNull { it.sourceId !in triedSources && it.url.isNotBlank() }
                     if (nextSource != null) {
                         triedSources.add(nextSource.sourceId)
+                        val switchReason = if (timedOut) "目录获取超时" else "目录获取失败"
                         withContext(Dispatchers.Main) {
                             Toast.makeText(
                                 ctx,
-                                "「${src?.name ?: "当前书源"}」目录获取超时，已自动切换至「${nextSource.sourceName}」",
+                                "「${src?.name ?: "当前书源"}」${switchReason}，已自动切换至「${nextSource.sourceName}」",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
@@ -205,7 +219,11 @@ fun DetailScreen(
                 }
 
                 if (!success && toc.isEmpty()) {
-                    error = "30s内未能获取到目录，已自动重试全部备选源。可点击右上角「换源」手动挑选"
+                    error = if (!timedOut && lastError.isNotBlank()) {
+                        lastError
+                    } else {
+                        "30s内未能获取到目录，已自动重试全部备选源。可点击右上角「换源」手动挑选"
+                    }
                 }
                 loading = false
             }

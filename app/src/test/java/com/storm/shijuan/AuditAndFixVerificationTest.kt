@@ -724,7 +724,9 @@ class AuditAndFixVerificationTest {
 
     @Test
     fun testCloudflarePreferredDefaultAndCoverSanitization() {
-        assertTrue("Cloudflare 优选 IP 应默认开启", Net.isCloudflarePreferredEnabled())
+        assertFalse("Cloudflare 优选 IP 应默认关闭", Net.isCloudflarePreferredEnabled())
+        assertFalse("403 污染 IP 104.16.132.229 不应存在于候选列表", "104.16.132.229" in Net.cfCandidateIps)
+        assertFalse("403 污染 IP 104.16.133.229 不应存在于候选列表", "104.16.133.229" in Net.cfCandidateIps)
         assertTrue(Net.isCloudflareProxyHost("www.biqugese.com"))
         assertTrue(Net.isCloudflareProxyHost("www.deqixs.org"))
         assertTrue(Net.isCloudflareProxyHost("www.sudugu.cc"))

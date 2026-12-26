@@ -908,24 +908,13 @@ fun ReaderScreen(
                                 val found = withContext(Dispatchers.IO) {
                                     val on = store.enabledSources()
                                     val srcs = Sources.all.filter { it.id in on && it.id != currentBook.sourceId }
-                                    val prepared = NovelAliasHelper.prepareQuery(key)
-                                    val got = java.util.Collections.synchronizedList(mutableListOf<Pair<Book, Double>>())
+                                    val got = mutableListOf<Book>()
                                     BookRepo.searchAll(srcs, key) { r ->
-                                        if (r.ok) {
-                                            val matched = r.books
-                                                .map { it to NovelAliasHelper.matchScore(it.name, it.author, prepared) }
-                                                .filter { it.second >= 1.0 }
-                                                .sortedByDescending { it.second }
-                                                .take(2)
-                                            if (matched.isNotEmpty()) got.addAll(matched)
-                                        }
+                                        if (r.ok) r.books
+                                            .filter { it.name.replace(Regex("\\s"), "").contains(key.take(6).replace(Regex("\\s"), ""), true) }
+                                            .take(2).let { got.addAll(it) }
                                     }
-                                    synchronized(got) {
-                                        got.sortedByDescending { it.second }
-                                            .map { it.first }
-                                            .distinctBy { it.sourceId + it.url }
-                                            .take(5)
-                                    }
+                                    got.distinctBy { it.sourceId + it.url }.take(5)
                                 }
                                 altBooks = found
                                 altLoading = false

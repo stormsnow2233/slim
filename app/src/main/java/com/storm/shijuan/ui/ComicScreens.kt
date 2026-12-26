@@ -201,9 +201,6 @@ fun ComicScreen(
         val kw = query.trim()
         if (searchToken == 0) return@LaunchedEffect
         if (kw.isEmpty()) return@LaunchedEffect
-        val myToken = searchToken
-        val myTag = "comic_search_$myToken"
-        if (myToken > 1) ComicRepo.cancelSearch("comic_search_${myToken - 1}")
         loading = true
         error = ""
         gridState.scrollToItem(0)
@@ -211,34 +208,26 @@ fun ComicScreen(
         list = emptyList()
         fromRank = false
         val allSources = ComicRepo.sources.map { it.id }
-        try {
-            withContext(Dispatchers.IO) {
-                ComicRepo.searchAll(kw, allSources, tag = myTag) { hit ->
-                    // 增量流式渲染：任一源出结果立刻呈现在屏幕上，且防旧搜索覆盖新结果
-                    scope.launch(Dispatchers.Main) {
-                        if (searchToken != myToken) return@launch
-                        val updatedHits = hits.filterNot { it.sourceId == hit.sourceId } + hit
-                        hits = updatedHits
-                        val merged = ComicRepo.merge(updatedHits, kw)
-                        list = merged
-                        if (merged.isNotEmpty()) {
-                            loading = false
-                            coverToken++
-                        }
+        withContext(Dispatchers.IO) {
+            ComicRepo.searchAll(kw, allSources) { hit ->
+                // 增量流式渲染：任一源出结果立刻呈现在屏幕上，无需等待其它慢源
+                scope.launch(Dispatchers.Main) {
+                    val updatedHits = hits.filterNot { it.sourceId == hit.sourceId } + hit
+                    hits = updatedHits
+                    val merged = ComicRepo.merge(updatedHits, kw)
+                    list = merged
+                    if (merged.isNotEmpty()) {
+                        loading = false
+                        coverToken++
                     }
                 }
             }
-            if (searchToken == myToken) {
-                loading = false
-                if (list.isEmpty()) {
-                    error = if (hits.all { !it.ok }) "几个源都连不上，检查一下网络" else "没搜到「$kw」，换个关键词"
-                }
-                coverToken++
-            }
-        } finally {
-            ComicRepo.cancelSearch(myTag)
-            if (searchToken == myToken) loading = false
         }
+        loading = false
+        if (list.isEmpty()) {
+            error = if (hits.all { !it.ok }) "几个源都连不上，检查一下网络" else "没搜到「$kw」，换个关键词"
+        }
+        coverToken++
     }
 
     // 封面按源并发补，补好一个就地刷新，不影响已经显示出来的列表

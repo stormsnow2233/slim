@@ -1,23 +1,21 @@
 package com.storm.shijuan.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -35,8 +32,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.storm.shijuan.data.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,7 +40,6 @@ data class MergedBook(
     val name: String,
     val authors: Set<String>,
     val sources: List<Book>,
-    val groupKey: String = name,
 ) {
     val primary: Book
         get() {
@@ -96,40 +90,20 @@ fun SearchScreen(
     var filterSource by searchState::filterSource
     var searchSeq by searchState::searchSeq
     var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var retryingSources by remember { mutableStateOf<Set<String>>(emptySet()) }
     var verifyTarget by remember { mutableStateOf<Source?>(null) }
 
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
-    val isEink = LocalEinkMode.current
     val focus = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
         onDispose {
-            // 页面离开时若有进行中的搜索，同步取消底层网络并重置 running，防止详情页返回后永久转圈
-            if (searchState.running) {
-                BookRepo.cancelSearch("search_${searchState.searchSeq}")
-                searchState.running = false
-            }
             searchJob?.cancel()
-            searchJob = null
         }
     }
 
     val activeSources = remember(enabled, Sources.customVersion) { Sources.all.filter { it.id in enabled } }
-    val sourceOrderMap = remember(Sources.customVersion) {
-        Sources.all.mapIndexed { idx, s -> s.id to idx }.toMap()
-    }
-
-    fun stopSearch() {
-        val prevSeq = searchSeq
-        BookRepo.cancelSearch("search_$prevSeq")
-        searchJob?.cancel()
-        searchJob = null
-        searchSeq++
-        running = false
-    }
 
     fun doSearch(k: String) {
         val key = k.trim()
@@ -141,8 +115,6 @@ fun SearchScreen(
         history = store.history()
         results = emptyMap()
         filterSource = null
-        showStates = false
-        retryingSources = emptySet()
         running = true
         val prevSeq = searchSeq
         BookRepo.cancelSearch("search_$prevSeq")
@@ -150,113 +122,76 @@ fun SearchScreen(
         val currentSeq = ++searchSeq
         val searchTag = "search_$currentSeq"
         searchJob = scope.launch {
-            val accLock = Any()
             val acc = HashMap<String, SourceResult>()
-            var dirty = false
-            var firstHitEmitted = false
-
-            fun publishSnapshot() {
-                val snap = synchronized(accLock) {
-                    if (!dirty) null else {
-                        dirty = false
-                        acc.toMap()
-                    }
-                } ?: return
-                if (searchSeq == currentSeq) {
-                    results = snap
-                }
-            }
-
-            // 80ms 合并刷帧：防止多源并发回调乱序覆盖与列表高频重排抖动；首批出书立即上屏
-            val flusher = launch(Dispatchers.Main) {
-                while (isActive) {
-                    delay(80L)
-                    publishSnapshot()
-                }
-            }
-
-            try {
-                withContext(Dispatchers.IO) {
-                    BookRepo.searchAll(activeSources, key, tag = searchTag) { r ->
-                        if (searchSeq == currentSeq) {
-                            var triggerImmediate = false
-                            synchronized(accLock) {
-                                acc[r.sourceId] = r
-                                dirty = true
-                                if (!firstHitEmitted && r.ok && r.books.isNotEmpty()) {
-                                    firstHitEmitted = true
-                                    triggerImmediate = true
-                                }
-                            }
-                            if (triggerImmediate) {
-                                scope.launch(Dispatchers.Main) { publishSnapshot() }
+            withContext(Dispatchers.IO) {
+                BookRepo.searchAll(activeSources, key, tag = searchTag) { r ->
+                    if (searchSeq == currentSeq) {
+                        val snapshot = synchronized(acc) {
+                            acc[r.sourceId] = r
+                            acc.toMap()
+                        }
+                        scope.launch(Dispatchers.Main) {
+                            if (searchSeq == currentSeq) {
+                                results = snapshot
                             }
                         }
                     }
                 }
-            } finally {
-                flusher.cancel()
-                withContext(Dispatchers.Main) {
-                    val finalSnap = synchronized(accLock) {
-                        dirty = false
-                        acc.toMap()
-                    }
-                    if (searchSeq == currentSeq) {
-                        results = finalSnap
-                        running = false
-                    }
+            }
+            withContext(Dispatchers.Main) {
+                if (searchSeq == currentSeq) {
+                    running = false
                 }
             }
         }
     }
 
-    /** 单个源单独重搜：自动清除该源旧缓存，不影响整页已搜出的结果 */
+    /** 单个源单独重搜：哪个不通点哪个，不用整轮重来 */
     fun retrySource(src: Source) {
-        if (searched.isBlank() || src.id in retryingSources) return
+        if (searched.isBlank()) return
+        running = true
         val currentSeq = searchSeq
-        val key = searched
-        retryingSources = retryingSources + src.id
         scope.launch {
             val r = withContext(Dispatchers.IO) {
-                SearchCache.invalidate(src.id, key)
-                runCatching { BookRepo.searchSource(src, key) }
+                runCatching { BookRepo.searchSource(src, searched) }
                     .getOrElse { SourceResult(src.id, src.name, false, error = Net.friendlyError(it)) }
             }
             if (searchSeq == currentSeq) {
                 results = results + (src.id to r)
-                retryingSources = retryingSources - src.id
+                running = false
             }
         }
     }
 
-    // 聚合与预打分排序（全量 + 过滤视图分离，筛选芯片统计更准确）
-    val mergedAll = remember(results, searched, sourceOrderMap) {
-        aggregateAndRankSearchResults(results, filterSource = null, searched = searched, sourceOrderMap = sourceOrderMap)
-    }
-    val merged = remember(results, filterSource, searched, sourceOrderMap, mergedAll) {
-        if (filterSource == null) mergedAll
-        else aggregateAndRankSearchResults(results, filterSource = filterSource, searched = searched, sourceOrderMap = sourceOrderMap)
+    // 聚合
+    val merged = remember(results, filterSource, searched) {
+        val pool = results.values
+            .filter { it.ok }
+            .filter { filterSource == null || it.sourceId == filterSource }
+            .flatMap { it.books }
+        pool.groupBy { normName(it.name) }
+            .map { (_, list) ->
+                MergedBook(
+                    name = list.first().name,
+                    authors = list.map { it.author }.filter { it.isNotBlank() }.toSet(),
+                    sources = list.sortedBy { srcOrder(it.sourceId) },
+                )
+            }
+            .sortedWith(
+                compareByDescending<MergedBook> { mb ->
+                    if (searched.isNotBlank()) {
+                        NovelAliasHelper.matchScore(mb.name, mb.authors.firstOrNull().orEmpty(), searched)
+                    } else 0.0
+                }.thenByDescending { it.sources.size }
+                .thenBy { it.name }
+            )
     }
 
-    val hitSources = remember(results, sourceOrderMap) {
-        results.values
-            .filter { it.ok && it.books.isNotEmpty() }
-            .sortedBy { sourceOrderMap[it.sourceId] ?: 99 }
-    }
-    val failedResults = remember(results, sourceOrderMap) {
-        results.values
-            .filter { !it.ok && !isNoHit(it.error) }
-            .sortedBy { sourceOrderMap[it.sourceId] ?: 99 }
-    }
+    val okCount = results.values.count { it.ok }
     val failCount = results.values.count { !it.ok }
-    val errCount = failedResults.size
-
-    // 当选中的过滤源被清空时自动回到「全部」
-    LaunchedEffect(filterSource, results) {
-        if (filterSource != null && results[filterSource]?.books.isNullOrEmpty()) {
-            filterSource = null
-        }
-    }
+    val noHitCount = results.values.count { !it.ok && isNoHit(it.error) }
+    val errCount = failCount - noHitCount
+    val totalBooks = results.values.filter { it.ok }.sumOf { it.books.size }
 
     if (verifyTarget != null) {
         CloudflareVerifyDialog(
@@ -272,7 +207,7 @@ fun SearchScreen(
         )
     }
 
-    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !isEink
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
     Column(
         Modifier
             .fillMaxSize()
@@ -280,17 +215,18 @@ fun SearchScreen(
     ) {
 
         val clearSearch = {
-            stopSearch()
+            val prevSeq = searchSeq
+            BookRepo.cancelSearch("search_$prevSeq")
+            searchJob?.cancel()
+            searchSeq++
             keyword = ""
             searched = ""
             results = emptyMap()
             filterSource = null
-            showStates = false
-            retryingSources = emptySet()
+            running = false
         }
 
         // ── 搜索框 ──
-        val isStopMode = running && keyword.trim() == searched && searched.isNotBlank()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -359,8 +295,8 @@ fun SearchScreen(
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = if (isPrism) prismCardColor() else MaterialTheme.colorScheme.surfaceVariant,
                     unfocusedContainerColor = if (isPrism) prismCardColor() else MaterialTheme.colorScheme.surfaceVariant,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
                 ),
                 leadingIcon = {
                     Icon(Icons.Rounded.Search, null, Modifier.size(20.dp),
@@ -378,38 +314,27 @@ fun SearchScreen(
             )
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
-                onClick = { if (isStopMode) stopSearch() else doSearch(keyword) },
-                enabled = isStopMode || keyword.isNotBlank(),
+                onClick = { doSearch(keyword) },
+                enabled = !running && keyword.isNotBlank(),
                 modifier = Modifier.size(52.dp),
                 shape = if (isPrism) prismShape(16.dp) else RoundedCornerShape(14.dp),
-                colors = if (isStopMode) {
-                    IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                if (running) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                 } else {
-                    IconButtonDefaults.filledIconButtonColors()
-                },
-            ) {
-                if (isStopMode) {
-                    Icon(Icons.Rounded.Stop, contentDescription = "停止搜索", modifier = Modifier.size(22.dp))
-                } else {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "搜索")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, "搜索")
                 }
             }
         }
 
-        // 真实完成度进度条（已返回源 / 已启用源）
+        // 搜索进度轻量指示（纯净无多余面板）
         if (running) {
-            val rawProgress = if (activeSources.isEmpty()) 0f
-            else (results.size.toFloat() / activeSources.size.toFloat()).coerceIn(0.08f, 1f)
-            val smoothProgress by animateFloatAsState(
-                targetValue = rawProgress,
-                animationSpec = tween(220),
-                label = "search-real-progress",
-            )
             AdaptiveLinearProgressIndicator(
-                progress = { if (isEink) rawProgress else smoothProgress },
+                progress = { 0.75f },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -417,110 +342,6 @@ fun SearchScreen(
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
-        }
-
-        // ── 轻巧书源筛选条 & 异常源一键重试/验证入口 ──
-        if (searched.isNotBlank() && (hitSources.isNotEmpty() || errCount > 0)) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (hitSources.isNotEmpty()) {
-                    item(key = "__all__") {
-                        SearchFilterChip(
-                            label = "全部 ${mergedAll.size}",
-                            selected = filterSource == null,
-                            isPrism = isPrism,
-                            onClick = { filterSource = null },
-                        )
-                    }
-                    items(hitSources, key = { it.sourceId }) { sr ->
-                        val active = filterSource == sr.sourceId
-                        SearchFilterChip(
-                            label = "${sr.sourceName} ${sr.books.size}",
-                            selected = active,
-                            isPrism = isPrism,
-                            onClick = { filterSource = if (active) null else sr.sourceId },
-                        )
-                    }
-                }
-                if (errCount > 0) {
-                    item(key = "__err__") {
-                        SearchFilterChip(
-                            label = "异常源 $errCount",
-                            selected = showStates,
-                            isPrism = isPrism,
-                            isWarning = true,
-                            onClick = { showStates = !showStates },
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = showStates && failedResults.isNotEmpty()) {
-                Surface(
-                    shape = if (isPrism) prismShape(14.dp) else RoundedCornerShape(12.dp),
-                    color = if (isPrism) prismCardColor() else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        failedResults.forEach { sr ->
-                            val srcObj = Sources.byId(sr.sourceId)
-                            val needsCf = sr.status == SourceStatus.ACCESS_RESTRICTED &&
-                                (sr.error.contains("Cloudflare", true) || sr.error.contains("验证") || sr.httpCode == 403)
-                            val isRetrying = sr.sourceId in retryingSources
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        sr.sourceName,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        sr.error.ifBlank { sr.status.label },
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (srcObj != null) {
-                                    if (needsCf) {
-                                        TextButton(
-                                            onClick = { verifyTarget = srcObj },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        ) {
-                                            Text("验证", fontSize = 12.sp)
-                                        }
-                                    }
-                                    TextButton(
-                                        onClick = { retrySource(srcObj) },
-                                        enabled = !isRetrying,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(if (isRetrying) "重试中…" else "重试", fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         // ── 开发者模式：搜索框下方展示所有源的详细诊断 + 完整日志入口 ──
@@ -571,7 +392,7 @@ fun SearchScreen(
                                 }
                                 val color = when {
                                     h == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    h.ok -> Color_OK
+                                    h.ok -> androidx.compose.ui.graphics.Color(0xFF4C7A54)
                                     else -> MaterialTheme.colorScheme.error
                                 }
                                 Text(
@@ -593,8 +414,8 @@ fun SearchScreen(
                 }
             }
             if (showDevLogDialog) {
-                val rev = DevLog.revision
-                val logLines = remember(rev) { DevLog.entries() }
+                val rev = com.storm.shijuan.data.DevLog.revision
+                val logLines = remember(rev) { com.storm.shijuan.data.DevLog.entries() }
                 AdaptiveDialog(
                     onDismissRequest = { showDevLogDialog = false },
                     title = { Text("完整运行日志 (${logLines.size} 条)", fontSize = 16.sp) },
@@ -619,9 +440,9 @@ fun SearchScreen(
                     },
                     dismissButton = {
                         Row {
-                            TextButton(onClick = { DevLog.clear() }) { Text("清空") }
+                            TextButton(onClick = { com.storm.shijuan.data.DevLog.clear() }) { Text("清空") }
                             TextButton(onClick = {
-                                copyTextToClipboard(devLogCtx, DevLog.dumpText(), "拾卷日志")
+                                copyTextToClipboard(devLogCtx, com.storm.shijuan.data.DevLog.dumpText(), "拾卷日志")
                             }) { Text("复制") }
                         }
                     },
@@ -632,7 +453,7 @@ fun SearchScreen(
         // ── 内容区 ──
         if (searched.isBlank()) {
             // 初始状态：历史 + 推荐词
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Column(Modifier.padding(horizontal = 18.dp)) {
                 if (history.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isMiuix) {
@@ -685,28 +506,28 @@ fun SearchScreen(
             }
         } else if (merged.isEmpty() && running) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                SlimLoadingIndicator(message = "正在全网搜书 (${results.size}/${activeSources.size})…")
+                SlimLoadingIndicator(message = "正在全网搜书…")
             }
         } else if (merged.isEmpty() && !running) {
             EmptyState(
                 title = "没找到「$searched」",
-                subtitle = if (failCount == activeSources.size && activeSources.isNotEmpty())
-                    "所有源都没响应，检查下网络，或点击上方「异常源」单独重试"
+                subtitle = if (failCount == activeSources.size)
+                    "所有源都没响应，检查下网络，或者到「书源」页做一次体检"
                 else "换个书名或作者试试，也可以到书源页多开几个源",
             )
         } else {
             val resultListState = rememberPersistedLazyListState("search_results")
-            var userScrolled by remember(searched, filterSource) { mutableStateOf(false) }
+            var userScrolled by remember(searched) { mutableStateOf(false) }
             LaunchedEffect(resultListState.isScrollInProgress) {
                 if (resultListState.isScrollInProgress) {
                     userScrolled = true
                 }
             }
-            LaunchedEffect(searched, filterSource) {
+            LaunchedEffect(searched) {
                 userScrolled = false
                 resultListState.scrollToItem(0)
             }
-            val topKey = merged.firstOrNull()?.groupKey
+            val topKey = merged.firstOrNull()?.let { it.name + it.primary.sourceId }
             LaunchedEffect(topKey, merged.size) {
                 if (!userScrolled && merged.isNotEmpty()) {
                     resultListState.scrollToItem(0)
@@ -721,7 +542,8 @@ fun SearchScreen(
                     .adaptiveOverScroll()
                     .navigationBarsPadding(),
             ) {
-                itemsIndexed(merged, key = { _, m -> m.groupKey }) { idx, m ->
+                items(merged.size, key = { merged[it].name + merged[it].primary.sourceId }) { idx ->
+                    val m = merged[idx]
                     Box(Modifier.animateItem().prismStaggeredEnter(index = idx, maxAnimatedIndex = 8)) {
                         if (isMiuix) {
                             top.yukonga.miuix.kmp.basic.Card(
@@ -737,47 +559,6 @@ fun SearchScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SearchFilterChip(
-    label: String,
-    selected: Boolean,
-    isPrism: Boolean,
-    isWarning: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val container = when {
-        selected && isWarning -> MaterialTheme.colorScheme.errorContainer
-        selected -> MaterialTheme.colorScheme.primaryContainer
-        isPrism -> prismCardColor()
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-    }
-    val content = when {
-        selected && isWarning -> MaterialTheme.colorScheme.onErrorContainer
-        selected -> MaterialTheme.colorScheme.onPrimaryContainer
-        isWarning -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val border = when {
-        selected -> BorderStroke(1.dp, content.copy(alpha = 0.35f))
-        isWarning -> BorderStroke(0.8.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
-        else -> null
-    }
-    Surface(
-        shape = if (isPrism) prismShape(10.dp) else RoundedCornerShape(999.dp),
-        color = container,
-        border = border,
-        onClick = onClick,
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = content,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-        )
     }
 }
 
@@ -905,110 +686,15 @@ private val popularNovelPool = listOf(
     "青春猪头少年不会梦到兔女郎学姐", "龙族", "全职法师",
 ).distinct()
 
-private val Color_OK = Color(0xFF4C7A54)
-private val NORM_SPACE_REGEX = Regex("[\\s　]+")
-private val NORM_PUNCT_REGEX = Regex("[《》\"'·]")
-private val AUTHOR_PREFIX_REGEX = Regex("^(作者[:：\\s]*|著[:：\\s]*)")
+private val Color_OK = androidx.compose.ui.graphics.Color(0xFF4C7A54)
 
-internal fun normSearchBookName(s: String): String =
-    ChineseConverter.toSimplified(s)
-        .replace(NORM_SPACE_REGEX, "")
+private fun normName(s: String): String =
+    s.replace(Regex("[\\s　]+"), "")
         .replace("（", "(").replace("）", ")")
-        .replace(NORM_PUNCT_REGEX, "")
+        .replace(Regex("[《》\"'·]"), "")
         .lowercase()
 
-internal fun normSearchAuthor(s: String): String {
-    val cleaned = ChineseConverter.toSimplified(s)
-        .trim()
-        .replace(AUTHOR_PREFIX_REGEX, "")
-        .replace(NORM_SPACE_REGEX, "")
-        .lowercase()
-    return if (cleaned in setOf("", "佚名", "未知", "unknown", "无")) "" else cleaned
-}
-
-internal fun areSearchAuthorsCompatible(a: String, b: String): Boolean {
-    if (a.isEmpty() || b.isEmpty()) return true
-    if (a == b) return true
-    val minLen = minOf(a.length, b.length)
-    return minLen >= 2 && (a.contains(b) || b.contains(a))
-}
-
-/**
- * 搜索结果聚合与相关度排序（纯函数，便于单测验证）：
- *  1. 繁简归一书名聚合；
- *  2. 同名但明确不同作者的书自动拆分为独立条目，避免换源跳错书；
- *  3. 使用预编译 [NovelAliasHelper.PreparedQuery] 一次预打分并覆盖全部合并作者，避免比较器内重复算分。
- */
-internal fun aggregateAndRankSearchResults(
-    results: Map<String, SourceResult>,
-    filterSource: String?,
-    searched: String,
-    sourceOrderMap: Map<String, Int>,
-): List<MergedBook> {
-    val pool = results.values
-        .filter { it.ok }
-        .filter { filterSource == null || it.sourceId == filterSource }
-        .flatMap { it.books }
-    if (pool.isEmpty()) return emptyList()
-
-    data class Bucket(
-        val normName: String,
-        val normAuthors: MutableList<String>,
-        val books: MutableList<Book>,
-    )
-
-    val byName = LinkedHashMap<String, MutableList<Bucket>>()
-    for (book in pool) {
-        val nn = normSearchBookName(book.name)
-        if (nn.isEmpty()) continue
-        val na = normSearchAuthor(book.author)
-        val buckets = byName.getOrPut(nn) { ArrayList(2) }
-        val target = buckets.firstOrNull { b ->
-            b.normAuthors.isEmpty() || na.isEmpty() || b.normAuthors.any { areSearchAuthorsCompatible(it, na) }
-        }
-        if (target != null) {
-            target.books.add(book)
-            if (na.isNotEmpty() && na !in target.normAuthors) target.normAuthors.add(na)
-        } else {
-            val initAuthors = if (na.isNotEmpty()) mutableListOf(na) else mutableListOf()
-            buckets.add(Bucket(nn, initAuthors, mutableListOf(book)))
-        }
-    }
-
-    val prepared = if (searched.isNotBlank()) NovelAliasHelper.prepareQuery(searched) else null
-    val scored = ArrayList<Pair<MergedBook, Double>>(byName.size)
-    for ((nn, buckets) in byName) {
-        buckets.forEachIndexed { bucketIdx, bucket ->
-            val sortedSources = bucket.books
-                .distinctBy { "${it.sourceId}|${it.url}" }
-                .sortedBy { sourceOrderMap[it.sourceId] ?: 99 }
-            val authors = sortedSources.map { it.author.trim() }.filter { it.isNotBlank() }.toSet()
-            // 优先展示简体书名（短书名可能仅含 1~2 个繁体字，直接比对繁转简结果最准确）
-            val displayName = sortedSources.firstOrNull { ChineseConverter.toSimplified(it.name) == it.name }?.name
-                ?: sortedSources.first().name
-            val mb = MergedBook(
-                name = displayName,
-                authors = authors,
-                sources = sortedSources,
-                groupKey = "$nn#$bucketIdx",
-            )
-            val score = if (prepared != null && !prepared.isEmpty) {
-                NovelAliasHelper.matchScore(mb.name, mb.authors, prepared)
-            } else {
-                0.0
-            }
-            scored.add(mb to score)
-        }
-    }
-
-    scored.sortWith(
-        compareByDescending<Pair<MergedBook, Double>> { it.second }
-            .thenByDescending { it.first.sources.size }
-            .thenBy { sourceOrderMap[it.first.sources.first().sourceId] ?: 99 }
-            .thenBy { it.first.name }
-    )
-    return scored.map { it.first }
-}
+private fun srcOrder(id: String): Int = Sources.all.indexOfFirst { it.id == id }.let { if (it < 0) 99 else it }
 
 /** 「这个站没这本书」不算故障，别跟连不上混成一个红叉 */
 private fun isNoHit(err: String): Boolean =

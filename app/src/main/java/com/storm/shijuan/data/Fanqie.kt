@@ -12,11 +12,9 @@ import org.json.JSONObject
 import org.jsoup.parser.Parser
 import java.net.URLEncoder
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 internal object Fanqie {
@@ -73,27 +71,6 @@ internal object Fanqie {
     }
     private val bookPageRegex = Regex("""(?:https?://[^/]+)?/page/(\d+)""")
     private val itemUrlRegex = Regex("""/reader/(\d+)""")
-    private val HTML_XML_REGEX = Regex("(?is)<\\?xml.*?\\?>")
-    private val HTML_DOCTYPE_REGEX = Regex("(?is)<!DOCTYPE.*?>")
-    private val HTML_HEAD_REGEX = Regex("(?is)<head[^>]*>.*?</head>")
-    private val HTML_SCRIPT_STYLE_REGEX = Regex("(?is)<(script|style)[^>]*>.*?</\\1>")
-    private val HTML_BR_REGEX = Regex("(?is)<br\\s*/?>")
-    private val HTML_P_END_REGEX = Regex("(?is)</p\\s*>")
-    private val HTML_P_START_REGEX = Regex("(?is)<p[^>]*>")
-    private val HTML_IMG_REGEX = Regex("(?is)<img[^>]*src=\"([^\"]*)\"[^>]*>")
-    private val HTML_TAG_REGEX = Regex("(?s)<[^>]+>")
-    private val HTML_SPACE_REGEX = Regex("[ \\t\\u3000]+")
-    private val DETAIL_TITLE_REGEX = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
-
-    private val detailThreadIdx = AtomicInteger(1)
-    private val detailPool: ThreadPoolExecutor by lazy {
-        ThreadPoolExecutor(
-            4, 4, 30L, TimeUnit.SECONDS,
-            LinkedBlockingQueue(64),
-            { r -> Thread(r, "fanqie-detail-${detailThreadIdx.getAndIncrement()}").apply { isDaemon = true } },
-            ThreadPoolExecutor.CallerRunsPolicy(),
-        ).apply { allowCoreThreadTimeOut(true) }
-    }
 
     private val FONT_MAP: Map<Int, Char> = hashMapOf(
         0xe3e8 to 'D',
@@ -526,22 +503,22 @@ internal object Fanqie {
     internal fun htmlToText(raw: String): String {
         if (raw.isBlank()) return ""
         var s = raw
-        s = s.replace(HTML_XML_REGEX, "")
-        s = s.replace(HTML_DOCTYPE_REGEX, "")
-        s = s.replace(HTML_HEAD_REGEX, "")
-        s = s.replace(HTML_SCRIPT_STYLE_REGEX, "")
-        s = s.replace(HTML_BR_REGEX, "\n")
-        s = s.replace(HTML_P_END_REGEX, "\n")
-        s = s.replace(HTML_P_START_REGEX, "\n")
-        s = s.replace(HTML_IMG_REGEX) { m ->
+        s = s.replace(Regex("(?is)<\\?xml.*?\\?>"), "")
+        s = s.replace(Regex("(?is)<!DOCTYPE.*?>"), "")
+        s = s.replace(Regex("(?is)<head[^>]*>.*?</head>"), "")
+        s = s.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), "")
+        s = s.replace(Regex("(?is)<br\\s*/?>"), "\n")
+        s = s.replace(Regex("(?is)</p\\s*>"), "\n")
+        s = s.replace(Regex("(?is)<p[^>]*>"), "\n")
+        s = s.replace(Regex("(?is)<img[^>]*src=\"([^\"]*)\"[^>]*>")) { m ->
             val src = m.groupValues.getOrNull(1).orEmpty()
             if (src.contains("{{") || !src.startsWith("http")) "\n[插图]\n"
             else "\n<!--image-->" + src.replace("&amp;", "&") + "<!--image-->\n"
         }
-        s = s.replace(HTML_TAG_REGEX, "")
+        s = s.replace(Regex("(?s)<[^>]+>"), "")
         s = Parser.unescapeEntities(s, false)
         s = s.replace('\r', '\n')
-        s = s.replace(HTML_SPACE_REGEX, " ")
+        s = s.replace(Regex("[ \\t\\u3000]+"), " ")
         val out = ArrayList<String>()
         var blank = 0
         for (rawLine in s.split('\n')) {
@@ -580,7 +557,7 @@ internal object Fanqie {
         }
         var name = decode(info.optString("bookName").ifBlank { info.optString("book_name") })
         if (name.isBlank()) {
-            name = DETAIL_TITLE_REGEX
+            name = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
                 .find(html)?.groupValues?.getOrNull(1)?.substringBefore('_')?.trim().orEmpty()
                 .let { decode(it) }
         }
@@ -792,17 +769,6 @@ internal object Fanqie {
         Content(title = title, text = decoded, html = raw)
     }
 
-    private data class SearchHitItem(
-        val id: String,
-        val name: String = "",
-        val author: String = "",
-        val cover: String = "",
-        val intro: String = "",
-        val kind: String = "",
-        val latest: String = "",
-        val wordCount: String = "",
-    )
-
     fun search(
         key: String,
         store: Store?,
@@ -819,92 +785,51 @@ internal object Fanqie {
             )
 
         val budget = if (deadlineMs > 0L) (deadlineMs - System.currentTimeMillis()).coerceAtLeast(8_000L) else 20_000L
-        val hits = synchronized(searchLock) {
-            if (Thread.currentThread().isInterrupted) return SourceResult(
-                ID, source.name, false, error = "搜索已取消", ms = System.currentTimeMillis() - t0, status = SourceStatus.SITE_ERROR,
-            )
-            runCatching { searchHitsWithWebView(ctx, key, budget.coerceAtMost(15_000L)) }
+        val bookIds = synchronized(searchLock) {
+            runCatching { searchBookIdsWithWebView(ctx, key, budget.coerceAtMost(15_000L)) }
                 .onFailure { DevLog.e("Fanqie", "WebView 搜索异常: ${it.message}", it) }
                 .getOrDefault(emptyList())
         }
 
-        if (hits.isEmpty()) {
+        if (bookIds.isEmpty()) {
             val elapsed = System.currentTimeMillis() - t0
             val msg = "番茄搜索未返回书目（可能风控限流或超时）"
             DevLog.d("Fanqie", "搜索 '$key' 无结果 (${elapsed}ms)")
             return SourceResult(ID, source.name, false, emptyList(), msg, elapsed, SourceStatus.RULE_INVALID, 200)
         }
 
-        val limited = hits.take(10)
+        val limited = bookIds.take(10)
+        val pool = Executors.newFixedThreadPool(4)
         val books = Array<Book?>(limited.size) { null }
-        val pendingIndices = ArrayList<Int>(limited.size)
+        val latch = CountDownLatch(limited.size)
         for (i in limited.indices) {
-            val h = limited[i]
-            val stub = Book(
-                name = h.name,
-                author = h.author,
-                cover = h.cover,
-                intro = h.intro,
-                latest = h.latest,
-                url = "$BASE/page/${h.id}",
-                sourceId = ID,
-                sourceName = source.name,
-                kind = h.kind,
-                wordCount = h.wordCount,
-            )
-            if (stub.name.isNotBlank() && stub.author.isNotBlank()) {
-                books[i] = stub
-            } else {
-                books[i] = stub.takeIf { it.name.isNotBlank() }
-                pendingIndices.add(i)
-            }
-        }
-
-        if (pendingIndices.isNotEmpty() && !Thread.currentThread().isInterrupted) {
-            val latch = CountDownLatch(pendingIndices.size)
-            val futures = ArrayList<java.util.concurrent.Future<*>>(pendingIndices.size)
-            for (idx in pendingIndices) {
-                val h = limited[idx]
-                futures.add(
-                    detailPool.submit {
-                        try {
-                            if (Thread.currentThread().isInterrupted) return@submit
-                            val stub = Book(
-                                name = h.name,
-                                author = h.author,
-                                cover = h.cover,
-                                intro = h.intro,
-                                latest = h.latest,
-                                url = "$BASE/page/${h.id}",
-                                sourceId = ID,
-                                sourceName = source.name,
-                                kind = h.kind,
-                                wordCount = h.wordCount,
-                            )
-                            val filled = detail(stub, tag = tag)
-                            if (filled.name.isNotBlank()) {
-                                books[idx] = filled
-                            }
-                        } catch (_: Throwable) {
-                        } finally {
-                            latch.countDown()
-                        }
+            val bid = limited[i]
+            pool.execute {
+                try {
+                    val stub = Book(
+                        name = "",
+                        author = "",
+                        url = "$BASE/page/$bid",
+                        sourceId = ID,
+                        sourceName = source.name,
+                    )
+                    val filled = detail(stub, tag = tag)
+                    if (filled.name.isNotBlank()) {
+                        books[i] = filled
                     }
-                )
-            }
-            val waitLeft = if (deadlineMs > 0L) (deadlineMs - System.currentTimeMillis()).coerceIn(2_000L, 10_000L) else 8_000L
-            try {
-                latch.await(waitLeft, TimeUnit.MILLISECONDS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            } finally {
-                futures.forEach { if (!it.isDone) runCatching { it.cancel(true) } }
+                } catch (_: Throwable) {
+                } finally {
+                    latch.countDown()
+                }
             }
         }
+        val waitLeft = if (deadlineMs > 0L) (deadlineMs - System.currentTimeMillis()).coerceIn(2_000L, 10_000L) else 8_000L
+        latch.await(waitLeft, TimeUnit.MILLISECONDS)
+        pool.shutdownNow()
 
         val resultList = books.filterNotNull()
         val elapsed = System.currentTimeMillis() - t0
-        DevLog.d("Fanqie", "搜索 '$key' 命中 ${resultList.size}/${limited.size} 本 (${elapsed}ms, 补拉详情 ${pendingIndices.size} 本)")
+        DevLog.d("Fanqie", "搜索 '$key' 命中 ${resultList.size}/${limited.size} 本 (${elapsed}ms)")
         return if (resultList.isNotEmpty()) {
             SourceResult(ID, source.name, true, resultList, "", elapsed, SourceStatus.NORMAL, 200)
         } else {
@@ -913,13 +838,13 @@ internal object Fanqie {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun searchHitsWithWebView(
+    private fun searchBookIdsWithWebView(
         context: android.content.Context,
         key: String,
         timeoutMs: Long,
-    ): List<SearchHitItem> {
+    ): List<String> {
         val mainHandler = Handler(Looper.getMainLooper())
-        val resultRef = AtomicReference<List<SearchHitItem>>(emptyList())
+        val resultRef = AtomicReference<List<String>>(emptyList())
         val doneLatch = CountDownLatch(1)
         val webViewRef = AtomicReference<WebView?>(null)
         val finished = AtomicBoolean(false)
@@ -928,15 +853,12 @@ internal object Fanqie {
         val searchUrl = "$BASE/search/${URLEncoder.encode(key, "UTF-8")}"
 
         mainHandler.post {
-            if (finished.get()) return@post
             val wv = WebView(context)
             webViewRef.set(wv)
             val s = wv.settings
             s.javaScriptEnabled = true
             s.domStorageEnabled = true
-            // 仅抽取书目 JSON/DOM，禁图提速并省流量
-            s.loadsImagesAutomatically = false
-            s.blockNetworkImage = true
+            s.loadsImagesAutomatically = true
             s.userAgentString = DESKTOP_UA
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
@@ -952,23 +874,19 @@ internal object Fanqie {
                         (function() {
                             var out = [];
                             var seen = {};
-                            if (window.__fqBooks && window.__fqBooks.length) {
-                                for (var j = 0; j < window.__fqBooks.length; j++) {
-                                    var b = window.__fqBooks[j];
-                                    var id = String(b && b.id || '');
-                                    if (id && !seen[id]) {
-                                        seen[id] = true;
-                                        out.push(b);
-                                    }
-                                }
-                            }
                             var links = document.querySelectorAll('a[href*="/page/"]');
                             for (var i = 0; i < links.length; i++) {
                                 var href = links[i].getAttribute('href') || '';
                                 var m = href.match(/\/page\/(\d+)/);
                                 if (m && !seen[m[1]]) {
                                     seen[m[1]] = true;
-                                    out.push({ id: m[1] });
+                                    out.push(m[1]);
+                                }
+                            }
+                            if (window.__fqIds && window.__fqIds.length) {
+                                for (var j = 0; j < window.__fqIds.length; j++) {
+                                    var id = String(window.__fqIds[j]);
+                                    if (id && !seen[id]) { seen[id] = true; out.push(id); }
                                 }
                             }
                             return JSON.stringify(out);
@@ -976,7 +894,7 @@ internal object Fanqie {
                         """.trimIndent()
                     ) { raw ->
                         if (finished.get()) return@evaluateJavascript
-                        val parsed = parseJsSearchItems(raw)
+                        val parsed = parseJsStringArray(raw)
                         if (parsed.isNotEmpty()) {
                             resultRef.set(parsed)
                             if (finished.compareAndSet(false, true)) {
@@ -998,32 +916,21 @@ internal object Fanqie {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                    // 注入 XHR/fetch 拦截，直接捕获 search_book 接口返回的完整书目元数据，减少二次 detail() 请求
+                    // 注入 XHR/fetch 拦截，捕获 search_book 接口返回的 book_id 作为 DOM 提取的双保险
                     view?.evaluateJavascript(
                         """
                         (function() {
                             if (window.__fqHooked) return;
                             window.__fqHooked = true;
-                            window.__fqBooks = [];
+                            window.__fqIds = [];
                             function collectJson(txt) {
                                 try {
                                     var j = JSON.parse(txt);
                                     var d = j && j.data || {};
                                     var list = d.search_book_data_list || d.book_data_list || [];
                                     for (var i = 0; i < list.length; i++) {
-                                        var it = list[i] || {};
-                                        var id = String(it.book_id || it.bookId || '');
-                                        if (!id) continue;
-                                        window.__fqBooks.push({
-                                            id: id,
-                                            name: String(it.book_name || it.bookName || ''),
-                                            author: String(it.author || it.author_name || it.authorName || ''),
-                                            cover: String(it.thumb_url || it.thumbUrl || it.audio_thumb_uri || ''),
-                                            intro: String(it.book_abstract_v2 || it.abstract || it.bookAbstract || ''),
-                                            kind: String(it.category || it.sub_info || ''),
-                                            latest: String(it.last_chapter_title || it.lastChapterTitle || ''),
-                                            words: Number(it.word_count || it.word_number || it.wordNumber || 0)
-                                        });
+                                        var id = String(list[i].book_id || list[i].bookId || '');
+                                        if (id) window.__fqIds.push(id);
                                     }
                                 } catch (e) {}
                             }
@@ -1083,56 +990,29 @@ internal object Fanqie {
             }
         }
 
-        try {
-            doneLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        } finally {
-            finished.set(true)
-            mainHandler.post {
-                runCatching {
-                    webViewRef.getAndSet(null)?.apply {
-                        stopLoading()
-                        destroy()
-                    }
+        doneLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        finished.set(true)
+        mainHandler.post {
+            runCatching {
+                webViewRef.get()?.apply {
+                    stopLoading()
+                    destroy()
                 }
             }
         }
         return resultRef.get()
     }
 
-    private fun parseJsSearchItems(raw: String?): List<SearchHitItem> {
+    private fun parseJsStringArray(raw: String?): List<String> {
         if (raw.isNullOrBlank() || raw == "null") return emptyList()
         val unquoted = if (raw.startsWith("\"") && raw.endsWith("\"")) {
             runCatching { JSONObject("{\"a\":$raw}").optString("a") }.getOrDefault(raw)
         } else raw
         val arr = runCatching { JSONArray(unquoted) }.getOrNull() ?: return emptyList()
-        val out = ArrayList<SearchHitItem>(arr.length())
+        val out = ArrayList<String>(arr.length())
         for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i)
-            if (o != null) {
-                val id = o.optString("id").trim()
-                if (id.isBlank()) continue
-                val words = o.optLong("words", 0L)
-                val wordCount = if (words >= 10_000L) "${words / 10_000L}万字" else if (words > 0L) "${words}字" else ""
-                var cover = o.optString("cover").trim()
-                if (cover.startsWith("http://")) cover = "https://" + cover.removePrefix("http://")
-                out.add(
-                    SearchHitItem(
-                        id = id,
-                        name = decode(o.optString("name")),
-                        author = decode(o.optString("author")),
-                        cover = cover,
-                        intro = decode(o.optString("intro")),
-                        kind = decode(o.optString("kind")),
-                        latest = decode(o.optString("latest")),
-                        wordCount = wordCount,
-                    )
-                )
-            } else {
-                val id = arr.optString(i).trim()
-                if (id.isNotBlank()) out.add(SearchHitItem(id = id))
-            }
+            val v = arr.optString(i).trim()
+            if (v.isNotBlank()) out.add(v)
         }
         return out
     }

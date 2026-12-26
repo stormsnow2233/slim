@@ -446,25 +446,18 @@ object BookRepo {
         } else src.bases
 
         for (base in ordered) {
-            if (Thread.currentThread().isInterrupted) {
-                lastErr = "搜索已取消"
-                break
-            }
             val now = System.currentTimeMillis()
             if (now >= effectiveDeadline - 800L) {
                 lastErr = "搜索超时（已达到单源时间预算）"
                 break
             }
+            val remainingBudget = effectiveDeadline - now
 
             val urls = buildList {
                 add(fill(rule.url, key, keyCharset))
                 rule.extraUrls.forEach { add(fill(it, key, keyCharset)) }
             }
             for (path in urls) {
-                if (Thread.currentThread().isInterrupted) {
-                    lastErr = "搜索已取消"
-                    break
-                }
                 val loopNow = System.currentTimeMillis()
                 if (loopNow >= effectiveDeadline - 500L) {
                     lastErr = "搜索超时（已达到单源时间预算）"
@@ -494,7 +487,6 @@ object BookRepo {
                             "这个站没有这本书", System.currentTimeMillis() - t0,
                             SourceStatus.NORMAL, 200,
                         )
-                        SearchCache.putNoHit(src.id, key, res)
                         return res
                     }
                     lastErr = resp.error
@@ -517,7 +509,6 @@ object BookRepo {
                     }
                     continue
                 }
-                lastHttpCode = if (resp.code > 0) resp.code else 200
 
                 val lowerBody = resp.body.lowercase()
                 val lowerVia = resp.via.lowercase()
@@ -614,7 +605,6 @@ object BookRepo {
         val st = classifyStatus(false, lastHttpCode, lastErr, 0)
         val res = SourceResult(src.id, src.name, false, emptyList(), lastErr, System.currentTimeMillis() - t0, st, lastHttpCode)
         recordFailure(src.id, st, lastHttpCode, lastErr)
-        SearchCache.putNoHit(src.id, key, res)
         return res
     }
 
@@ -891,7 +881,25 @@ object BookRepo {
     }
 
     /** 从一张页面上按规则 / 兜底认出章节列表 */
-    internal fun parseTocList(doc: org.jsoup.nodes.Document, pageUrl: String, t: TocRule?): List<Chapter> {
+    internal fun resolveTocLink(doc: org.jsoup.nodes.Document, pageUrl: String, t: TocRule?): String? {
+        val linkSel = t?.link?.ifBlank { "a:contains(小说目录), a:contains(完整目录), a:contains(章节目录)" }
+            ?: "a:contains(小说目录), a:contains(完整目录), a:contains(章节目录)"
+        val linkTarget = if (linkSel.contains("@")) {
+            Rules.extract(doc, linkSel, pageUrl).ifBlank { null }
+        } else {
+            doc.selectFirst(linkSel)?.let { it.attr("href").ifBlank { it.attr("data-href") } }
+        }
+        if (linkTarget.isNullOrBlank()) return null
+        val absLink = Rules.absUrl(pageUrl, linkTarget)
+        return absLink.takeIf { it.isNotBlank() && it != pageUrl }
+    }
+
+    internal fun parseTocList(
+        doc: org.jsoup.nodes.Document,
+        pageUrl: String,
+        t: TocRule?,
+        allowFallback: Boolean = true,
+    ): List<Chapter> {
         var list: List<Chapter> = emptyList()
         val skipVol = t?.skipVolume?.takeIf { it.isNotBlank() }?.let { runCatching { Regex(it) }.getOrNull() }
 
@@ -954,13 +962,15 @@ object BookRepo {
                 }
             }
         }
-        if (list.size < 2) {
-            val guess = guessToc(doc, pageUrl)
-            if (guess.size >= 2) list = guess
-        }
-        if (list.size < 2) {
-            val auto = Rules.autoList(doc, pageUrl, chapterMode = true)
-            if (auto.size >= 2) list = auto.mapIndexed { i, b -> Chapter(b.name, b.url, i) }
+        if (allowFallback) {
+            if (list.size < 2) {
+                val guess = guessToc(doc, pageUrl)
+                if (guess.size >= 2) list = guess
+            }
+            if (list.size < 2) {
+                val auto = Rules.autoList(doc, pageUrl, chapterMode = true)
+                if (auto.size >= 2) list = auto.mapIndexed { i, b -> Chapter(b.name, b.url, i) }
+            }
         }
         // 去重 + 去导航 + 去读不了的章节（插图页/人设页这类只有图片的章节，规则里用 skip 指定）
         val nav = setOf("上一页", "下一页", "首页", "尾页", "目录", "返回", "加入书签", "上一章", "下一章")
@@ -1050,30 +1060,34 @@ object BookRepo {
         }
         var doc = Rules.parse(resp.body)
         var pageUrl = resp.via.ifBlank { tocUrl }
-        var list = parseTocList(doc, pageUrl, t)
-        DevLog.d("Toc", "[${src.id}] parseTocList size=${list.size} via=$pageUrl")
+        // 先只用显式 toc.list 规则解析；若显式规则不足 2 章且页面存在「小说目录」等跳转链接，
+        // 优先跟随目录链接再兜底，避免 guessToc 在详情页把「推一下! / 加入书架」等按钮误抓成章节。
+        var list = parseTocList(doc, pageUrl, t, allowFallback = false)
+        DevLog.d("Toc", "[${src.id}] explicit parseTocList size=${list.size} via=$pageUrl")
 
         // 若当前页尚未解析出目录（如搜索结果直接落到详情页），尝试按 link 规则或「小说目录」链接跳转真实章节页
-        if (list.size < 2) {
-            val linkSel = t?.link?.ifBlank { "a:contains(小说目录), a:contains(完整目录), a:contains(章节目录)" }
-                ?: "a:contains(小说目录), a:contains(完整目录), a:contains(章节目录)"
-            val linkTarget = if (linkSel.contains("@")) Rules.extract(doc, linkSel, pageUrl).ifBlank { null }
-            else doc.selectFirst(linkSel)?.let { it.attr("href").ifBlank { it.attr("data-href") } }
-            if (!linkTarget.isNullOrBlank()) {
-                val absLink = Rules.absUrl(pageUrl, linkTarget)
-                if (absLink != pageUrl) {
-                    val rLink = Net.get(absLink, src.charset, base + "/", useCache = true)
-                    if (rLink.ok) {
-                        val dLink = Rules.parse(rLink.body)
-                        val pLink = rLink.via.ifBlank { absLink }
-                        val lLink = parseTocList(dLink, pLink, t)
-                        if (lLink.size >= 2) {
-                            doc = dLink; pageUrl = pLink; list = lLink
-                        }
+        if (list.size < 2 || !tocLooksReal(book.url, list)) {
+            val absLink = resolveTocLink(doc, pageUrl, t)
+            if (absLink != null) {
+                val rLink = Net.get(absLink, src.charset, base + "/", useCache = true)
+                if (rLink.ok) {
+                    val dLink = Rules.parse(rLink.body)
+                    val pLink = rLink.via.ifBlank { absLink }
+                    val lLink = parseTocList(dLink, pLink, t, allowFallback = true)
+                    if (lLink.size >= 2 && tocLooksReal(book.url, lLink)) {
+                        doc = dLink; pageUrl = pLink; list = lLink
                     }
                 }
             }
         }
+
+        if (list.size < 2 || !tocLooksReal(book.url, list)) {
+            val fallbackList = parseTocList(doc, pageUrl, t, allowFallback = true)
+            if (fallbackList.size > list.size) {
+                list = fallbackList
+            }
+        }
+        DevLog.d("Toc", "[${src.id}] parseTocList size=${list.size} via=$pageUrl")
 
         // 目录页认不出来（页面换版 / 认成推荐书单），换书页再认一遍
         if ((list.size < 2 || !tocLooksReal(book.url, list)) && pageUrl != book.url) {
@@ -1554,13 +1568,56 @@ object BookRepo {
         java.net.URI(url).path.orEmpty().replace(DIGITS_RUN_REGEX, "N").lowercase()
     }.getOrDefault("")
 
+    private val POISON_TOC_URL_TOKENS = listOf(
+        "uservote.php",
+        "addbookcase.php",
+        "bookcase.php",
+        "login.php",
+        "register.php",
+        "reviews.php",
+        "search.php",
+        "modules/article/",
+        "javascript:",
+    )
+
+    private val POISON_TOC_LABEL_TOKENS = listOf(
+        "推一下",
+        "加入书架",
+        "投票",
+        "收藏",
+        "书评",
+        "报错",
+        "登录",
+        "注册",
+    )
+
+    private val POISON_LABEL_STRIP_REGEX = Regex("[\\s!！?？\\[\\]【】()（）·:：]+")
+
+    internal fun isPoisonedTocChapter(chapter: Chapter): Boolean {
+        val u = chapter.url.trim().lowercase()
+        if (u.isEmpty() || POISON_TOC_URL_TOKENS.any { u.contains(it) }) return true
+        val cleanedName = chapter.name.replace(POISON_LABEL_STRIP_REGEX, "")
+        if (cleanedName.isNotEmpty() && cleanedName.length <= 10 && !cleanedName.startsWith("第")) {
+            if (POISON_TOC_LABEL_TOKENS.any { cleanedName.contains(it) }) return true
+        }
+        return false
+    }
+
+    internal fun hasPoisonedTocEntries(chapters: List<Chapter>): Boolean {
+        if (chapters.isEmpty()) return true
+        val poisoned = chapters.count { isPoisonedTocChapter(it) }
+        if (poisoned == 0) return false
+        return chapters.size < 15 || poisoned * 4 >= chapters.size
+    }
+
     /**
-     * 目录真不真：章节地址不能和书籍页同形。
-     * 兜底识别在书页上跑时，最容易把「猜你喜欢」那几个推荐书链接当章节，
-     * 结果目录只有 3、4 条，点进去看到的是别人的简介。
+     * 目录真不真：章节地址不能和书籍页同形，也不能包含站内投票/书架/登录等非章节操作链接。
+     * 兜底识别在书页上跑时，最容易把「猜你喜欢」或「推一下! / 加入书架」按钮当章节，
+     * 结果目录只有几条，点进去看到的是别人的简介或报错页。
      */
     fun tocLooksReal(bookUrl: String, chapters: List<Chapter>): Boolean {
         if (chapters.isEmpty()) return false
+        if (hasPoisonedTocEntries(chapters)) return false
         // 章节名大量重复 = 抓到的是站点导航/栏目菜单（「手机小说」「全部小说」这类），不是章节
         val distinct = chapters.map { it.name }.distinct().size
         if (chapters.size >= 8 && distinct * 3 < chapters.size) return false
@@ -1727,18 +1784,7 @@ object BookRepo {
         return lastFailure ?: DeepHealthResult(false, "目录获取失败", SourceStatus.RULE_INVALID)
     }
 
-    /** 计算书源搜索调度优先级（越小越早派发，避免慢源占满线程池阻塞本地索引与缓存命中） */
-    internal fun sourceDispatchPriority(src: Source, key: String): Int {
-        if (SearchCache.hasFresh(src.id, key)) return 0
-        if (src.id == "wenku8") return 1
-        val m = sourceMetrics[src.id]
-        if (m != null && m.consecutiveFailures >= 2) return 4
-        if (src.id == Fanqie.ID) return 3 // WebView 搜书相对耗时，优先让轻量 HTTP 源先出首屏
-        if (m != null && m.searchTotal >= 2 && m.searchSuccessRate >= 0.7f && m.consecutiveFailures == 0) return 2
-        return if (src.status == "verified") 2 else 3
-    }
-
-    /** 并发多源搜索，边出结果边回调，支持智能快源优先、底层任务取消与统一 Deadline */
+    /** 并发多源搜索，边出结果边回调，支持底层任务取消与统一 Deadline */
     fun searchAll(
         sources: List<Source>,
         key: String,
@@ -1762,10 +1808,9 @@ object BookRepo {
             }
         }
         if (active.isEmpty()) return
-        val prioritized = active.sortedBy { sourceDispatchPriority(it, key) }
-        val latch = java.util.concurrent.CountDownLatch(prioritized.size)
+        val latch = java.util.concurrent.CountDownLatch(active.size)
         val nowStart = System.currentTimeMillis()
-        val hasFanqie = prioritized.any { it.id == Fanqie.ID }
+        val hasFanqie = active.any { it.id == Fanqie.ID }
         val defaultDeadlineMs = nowStart + 16_000L
         val fanqieDeadlineMs = nowStart + 22_000L
         val globalWaitSec = if (hasFanqie) 22L else 14L
@@ -1773,7 +1818,7 @@ object BookRepo {
         val futures = java.util.Collections.synchronizedList(ArrayList<java.util.concurrent.Future<*>>())
         activeSearchFutures[searchTag] = futures
 
-        for (src in prioritized) {
+        for (src in active) {
             val srcDeadline = if (src.id == Fanqie.ID) fanqieDeadlineMs else defaultDeadlineMs
             val future = searchPool.submit {
                 val t0 = System.currentTimeMillis()
@@ -1804,14 +1849,13 @@ object BookRepo {
         } catch (_: InterruptedException) {
             // interrupted
         } finally {
-            // 超时或中断后立即取消未完成的 Future 与底层 OkHttp 连接，防止慢连接继续占槽
+            // 超时后尚未完成的任务调用 cancel，并为未回报的源补发超时结果，避免 UI 显示「未触发」
             for (f in futures) {
                 if (!f.isDone) {
                     runCatching { f.cancel(true) }
                 }
             }
-            runCatching { Net.cancelCalls(searchTag) }
-            for (src in prioritized) {
+            for (src in active) {
                 if (reported.add(src.id)) {
                     val timeoutRes = SourceResult(
                         src.id, src.name, false,
