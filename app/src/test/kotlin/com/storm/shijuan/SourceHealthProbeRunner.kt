@@ -131,54 +131,78 @@ class SourceHealthProbeRunner {
 
         events.put(eventJson(src.id, "search", true, searchMs, searchRes.httpCode, "", ""))
 
-        val book = searchRes.books.first()
-        val tToc = System.currentTimeMillis()
-        val tocRes = runCatching { BookRepo.getToc(src, book) }
-        val tocMs = System.currentTimeMillis() - tToc
-        val toc = tocRes.getOrNull()?.getOrNull()
+        val candidates = searchRes.books.take(5)
+        var lastStage = "toc"
+        var lastMs = 0L
+        var lastErr = "目录为空"
+        var tocSucceededOnce = false
+        var bestTocMs = 0L
 
-        if (toc == null || toc.chapters.isEmpty()) {
-            val err = tocRes.exceptionOrNull()?.message ?: tocRes.getOrNull()?.exceptionOrNull()?.message ?: "目录为空"
-            val failType = SourceHealthReporter.classifyFailType(false, 0, err)
-            events.put(eventJson(src.id, "toc", false, tocMs, 0, failType, err))
-            benchmarks.put(benchJson(src.id, workTitle, workCategory, false, "toc", tocMs, failType, err))
-            summaries.put(summaryJson(src.id, false, "目录失败($failType): $err"))
-            return
+        for (book in candidates) {
+            val tToc = System.currentTimeMillis()
+            val tocRes = runCatching { BookRepo.getToc(src, book) }
+            val tocMs = System.currentTimeMillis() - tToc
+            val toc = tocRes.getOrNull()?.getOrNull()
+
+            if (toc == null || toc.chapters.size < 2) {
+                lastStage = "toc"
+                lastMs = tocMs
+                lastErr = tocRes.exceptionOrNull()?.message
+                    ?: tocRes.getOrNull()?.exceptionOrNull()?.message
+                    ?: "目录章节过少(${toc?.chapters?.size ?: 0}章)"
+                continue
+            }
+
+            if (!tocSucceededOnce) {
+                tocSucceededOnce = true
+                bestTocMs = tocMs
+            }
+
+            val sampleChapters = listOfNotNull(
+                toc.chapters.firstOrNull(),
+                toc.chapters.getOrNull(toc.chapters.size / 2),
+                toc.chapters.getOrNull(toc.chapters.size / 4),
+            ).distinctBy { it.url }
+
+            for (ch in sampleChapters) {
+                val tContent = System.currentTimeMillis()
+                val chRes = runCatching { BookRepo.getChapter(src, ch, totalTimeoutMs = 20_000L) }
+                val contentMs = System.currentTimeMillis() - tContent
+                val textLen = chRes.getOrNull()?.getOrNull()?.text?.count { !it.isWhitespace() } ?: 0
+                if (textLen >= 80) {
+                    events.put(eventJson(src.id, "toc", true, tocMs, 200, "", ""))
+                    events.put(eventJson(src.id, "content", true, contentMs, 200, "", ""))
+                    benchmarks.put(
+                        benchJson(
+                            src.id,
+                            workTitle,
+                            workCategory,
+                            true,
+                            "content",
+                            searchMs + tocMs + contentMs,
+                            "",
+                            "目录 ${toc.chapters.size} 章 / 正文 $textLen 字",
+                        )
+                    )
+                    summaries.put(summaryJson(src.id, true, ""))
+                    return
+                }
+                lastStage = "content"
+                lastMs = contentMs
+                lastErr = chRes.exceptionOrNull()?.message
+                    ?: chRes.getOrNull()?.exceptionOrNull()?.message
+                    ?: "正文内容过短($textLen 字)"
+            }
         }
 
-        events.put(eventJson(src.id, "toc", true, tocMs, 200, "", ""))
-
-        val ch = toc.chapters.first()
-        val tContent = System.currentTimeMillis()
-        val chRes = runCatching { BookRepo.getChapter(src, ch, totalTimeoutMs = 20_000L) }
-        val contentMs = System.currentTimeMillis() - tContent
-        val textLen = chRes.getOrNull()?.getOrNull()?.text?.count { !it.isWhitespace() } ?: 0
-
-        if (textLen < 80) {
-            val err = chRes.exceptionOrNull()?.message
-                ?: chRes.getOrNull()?.exceptionOrNull()?.message
-                ?: "正文内容过短($textLen 字)"
-            val failType = SourceHealthReporter.classifyFailType(false, 0, err)
-            events.put(eventJson(src.id, "content", false, contentMs, 0, failType, err))
-            benchmarks.put(benchJson(src.id, workTitle, workCategory, false, "content", contentMs, failType, err))
-            summaries.put(summaryJson(src.id, false, "正文失败($failType): $err"))
-            return
+        if (tocSucceededOnce) {
+            events.put(eventJson(src.id, "toc", true, bestTocMs, 200, "", ""))
         }
-
-        events.put(eventJson(src.id, "content", true, contentMs, 200, "", ""))
-        benchmarks.put(
-            benchJson(
-                src.id,
-                workTitle,
-                workCategory,
-                true,
-                "content",
-                searchMs + tocMs + contentMs,
-                "",
-                "目录 ${toc.chapters.size} 章 / 正文 $textLen 字",
-            )
-        )
-        summaries.put(summaryJson(src.id, true, ""))
+        val failType = SourceHealthReporter.classifyFailType(false, 0, lastErr)
+        events.put(eventJson(src.id, lastStage, false, lastMs, 0, failType, lastErr))
+        benchmarks.put(benchJson(src.id, workTitle, workCategory, false, lastStage, lastMs, failType, lastErr))
+        val stageLabel = if (lastStage == "toc") "目录" else "正文"
+        summaries.put(summaryJson(src.id, false, "${stageLabel}失败($failType): $lastErr"))
     }
 
     private fun probeComicSource(
@@ -189,7 +213,7 @@ class SourceHealthProbeRunner {
         summaries: JSONArray,
     ) {
         val (workTitle, workCategory) = when (sourceId) {
-            "baozimh" -> "斗破苍穹" to "国漫"
+            "baozimh" -> "斗罗大陆" to "国漫"
             "jm" -> "原神" to "同人"
             else -> "海贼王" to "日漫"
         }
@@ -211,52 +235,73 @@ class SourceHealthProbeRunner {
 
         events.put(eventJson(sourceId, "search", true, searchMs, 200, "", ""))
 
-        val comic = list.first()
-        val tToc = System.currentTimeMillis()
-        val tocRes = runCatching { csrc.chapters(comic) }
-        val tocMs = System.currentTimeMillis() - tToc
-        val chapters = tocRes.getOrNull().orEmpty()
+        val candidates = list.take(5)
+        var lastStage = "toc"
+        var lastMs = 0L
+        var lastErr = "漫画目录为空"
+        var tocSucceededOnce = false
+        var bestTocMs = 0L
 
-        if (tocRes.isFailure || chapters.isEmpty()) {
-            val err = tocRes.exceptionOrNull()?.message ?: "漫画目录为空"
-            val failType = SourceHealthReporter.classifyFailType(false, 0, err)
-            events.put(eventJson(sourceId, "toc", false, tocMs, 0, failType, err))
-            benchmarks.put(benchJson(sourceId, workTitle, workCategory, false, "toc", tocMs, failType, err))
-            summaries.put(summaryJson(sourceId, false, "漫画目录失败($failType): $err"))
-            return
+        for (comic in candidates) {
+            val tToc = System.currentTimeMillis()
+            val tocRes = runCatching { csrc.chapters(comic) }
+            val tocMs = System.currentTimeMillis() - tToc
+            val chapters = tocRes.getOrNull().orEmpty()
+
+            if (tocRes.isFailure || chapters.isEmpty()) {
+                lastStage = "toc"
+                lastMs = tocMs
+                lastErr = tocRes.exceptionOrNull()?.message ?: "漫画目录为空"
+                continue
+            }
+
+            if (!tocSucceededOnce) {
+                tocSucceededOnce = true
+                bestTocMs = tocMs
+            }
+
+            val sampleChapters = listOfNotNull(
+                chapters.firstOrNull(),
+                chapters.getOrNull(chapters.size / 2),
+            ).distinctBy { it.url }
+
+            for (ch in sampleChapters) {
+                val tPages = System.currentTimeMillis()
+                val pagesRes = runCatching { csrc.pages(comic, ch) }
+                val pagesMs = System.currentTimeMillis() - tPages
+                val imgs = pagesRes.getOrNull()?.images.orEmpty()
+                if (pagesRes.isSuccess && imgs.isNotEmpty()) {
+                    events.put(eventJson(sourceId, "toc", true, tocMs, 200, "", ""))
+                    events.put(eventJson(sourceId, "content", true, pagesMs, 200, "", ""))
+                    benchmarks.put(
+                        benchJson(
+                            sourceId,
+                            workTitle,
+                            workCategory,
+                            true,
+                            "content",
+                            searchMs + tocMs + pagesMs,
+                            "",
+                            "目录 ${chapters.size} 话 / 图源 ${imgs.size} 张",
+                        )
+                    )
+                    summaries.put(summaryJson(sourceId, true, ""))
+                    return
+                }
+                lastStage = "content"
+                lastMs = pagesMs
+                lastErr = pagesRes.exceptionOrNull()?.message ?: "漫画图源解析为空"
+            }
         }
 
-        events.put(eventJson(sourceId, "toc", true, tocMs, 200, "", ""))
-
-        val ch = chapters.first()
-        val tPages = System.currentTimeMillis()
-        val pagesRes = runCatching { csrc.pages(comic, ch) }
-        val pagesMs = System.currentTimeMillis() - tPages
-        val imgs = pagesRes.getOrNull()?.images.orEmpty()
-
-        if (pagesRes.isFailure || imgs.isEmpty()) {
-            val err = pagesRes.exceptionOrNull()?.message ?: "漫画图源解析为空"
-            val failType = SourceHealthReporter.classifyFailType(false, 0, err)
-            events.put(eventJson(sourceId, "content", false, pagesMs, 0, failType, err))
-            benchmarks.put(benchJson(sourceId, workTitle, workCategory, false, "content", pagesMs, failType, err))
-            summaries.put(summaryJson(sourceId, false, "漫画图源失败($failType): $err"))
-            return
+        if (tocSucceededOnce) {
+            events.put(eventJson(sourceId, "toc", true, bestTocMs, 200, "", ""))
         }
-
-        events.put(eventJson(sourceId, "content", true, pagesMs, 200, "", ""))
-        benchmarks.put(
-            benchJson(
-                sourceId,
-                workTitle,
-                workCategory,
-                true,
-                "content",
-                searchMs + tocMs + pagesMs,
-                "",
-                "目录 ${chapters.size} 话 / 图源 ${imgs.size} 张",
-            )
-        )
-        summaries.put(summaryJson(sourceId, true, ""))
+        val failType = SourceHealthReporter.classifyFailType(false, 0, lastErr)
+        events.put(eventJson(sourceId, lastStage, false, lastMs, 0, failType, lastErr))
+        benchmarks.put(benchJson(sourceId, workTitle, workCategory, false, lastStage, lastMs, failType, lastErr))
+        val stageLabel = if (lastStage == "toc") "漫画目录" else "漫画图源"
+        summaries.put(summaryJson(sourceId, false, "${stageLabel}失败($failType): $lastErr"))
     }
 
     private fun eventJson(

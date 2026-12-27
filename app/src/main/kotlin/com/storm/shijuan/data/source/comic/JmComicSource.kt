@@ -164,14 +164,16 @@ class JmComicSource : ComicSource {
         return ""
     }
 
+    private fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
+
     @Synchronized private fun getImgHost(): String {
-        if (android.os.SystemClock.elapsedRealtime() < imgHostExpires) return cachedImgHost
+        if (monotonicMs() < imgHostExpires) return cachedImgHost
         // The image origin is optional; don't stall the first page trying every API mirror.
         val setting = getApi("/setting", listOf(liveHost), timeoutMs = 4_000)
         val raw = runCatching { JSONObject(setting).optString("img_host") }.getOrDefault("").trimEnd('/')
         val host = raw.toHttpUrlOrNull()
         if (host != null) cachedImgHost = host.toString().trimEnd('/')
-        imgHostExpires = android.os.SystemClock.elapsedRealtime() + if (host == null) 30_000L else 600_000L
+        imgHostExpires = monotonicMs() + if (host == null) 30_000L else 600_000L
         return cachedImgHost
     }
 
@@ -179,7 +181,7 @@ class JmComicSource : ComicSource {
     private fun chapterData(id: String): String {
         val route = candidateHosts().first()
         synchronized(this) {
-            if (chapterKey == "$route|$id" && android.os.SystemClock.elapsedRealtime() < chapterExpires) return chapterResponse
+            if (chapterKey == "$route|$id" && monotonicMs() < chapterExpires) return chapterResponse
         }
         val raw = getApi("/chapter?id=$id")
         // Don't pin an incomplete/empty page list for the next retry.
@@ -187,7 +189,7 @@ class JmComicSource : ComicSource {
         if (hasPages) synchronized(this) {
             chapterKey = "$route|$id"
             chapterResponse = raw
-            chapterExpires = android.os.SystemClock.elapsedRealtime() + 60_000L
+            chapterExpires = monotonicMs() + 60_000L
         }
         return raw
     }
