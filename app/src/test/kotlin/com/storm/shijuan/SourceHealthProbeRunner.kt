@@ -5,6 +5,8 @@ import com.storm.shijuan.data.source.comic.ComicRepo
 import com.storm.shijuan.data.source.novel.Source
 import com.storm.shijuan.data.source.novel.SourceHealthReporter
 import com.storm.shijuan.data.source.novel.Sources
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -12,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * 书源健康度 JVM 主动探测入口与离线单元测试：
@@ -279,26 +282,39 @@ class SourceHealthProbeRunner {
             for (ch in sampleChapters) {
                 val tPages = System.currentTimeMillis()
                 val pagesRes = runCatching { csrc.pages(comic, ch) }
-                val pagesMs = System.currentTimeMillis() - tPages
-                val imgs = pagesRes.getOrNull()?.images.orEmpty()
+                val pagesObj = pagesRes.getOrNull()
+                val imgs = pagesObj?.images.orEmpty()
                 if (pagesRes.isSuccess && imgs.isNotEmpty()) {
-                    events.put(eventJson(sourceId, "toc", true, tocMs, 200, "", ""))
-                    events.put(eventJson(sourceId, "content", true, pagesMs, 200, "", ""))
-                    benchmarks.put(
-                        benchJson(
-                            sourceId,
-                            workTitle,
-                            workCategory,
-                            true,
-                            "content",
-                            searchMs + tocMs + pagesMs,
-                            "",
-                            "目录 ${chapters.size} 话 / 图源 ${imgs.size} 张",
-                        )
+                    val imgCheck = verifyComicImageReachable(
+                        url = imgs.first(),
+                        headers = csrc.headers(),
+                        referer = pagesObj?.referer.orEmpty(),
                     )
-                    summaries.put(summaryJson(sourceId, true, ""))
-                    return
+                    val pagesMs = System.currentTimeMillis() - tPages
+                    if (imgCheck.first) {
+                        events.put(eventJson(sourceId, "toc", true, tocMs, 200, "", ""))
+                        events.put(eventJson(sourceId, "content", true, pagesMs, imgCheck.second, "", ""))
+                        benchmarks.put(
+                            benchJson(
+                                sourceId,
+                                workTitle,
+                                workCategory,
+                                true,
+                                "content",
+                                searchMs + tocMs + pagesMs,
+                                "",
+                                "目录 ${chapters.size} 话 / 图源 ${imgs.size} 张 (CDN HTTP ${imgCheck.second})",
+                            )
+                        )
+                        summaries.put(summaryJson(sourceId, true, ""))
+                        return
+                    }
+                    lastStage = "content"
+                    lastMs = pagesMs
+                    lastErr = "图片 CDN 不可达: ${imgCheck.third}"
+                    continue
                 }
+                val pagesMs = System.currentTimeMillis() - tPages
                 lastStage = "content"
                 lastMs = pagesMs
                 lastErr = pagesRes.exceptionOrNull()?.message ?: "漫画图源解析为空"
@@ -313,6 +329,48 @@ class SourceHealthProbeRunner {
         benchmarks.put(benchJson(sourceId, workTitle, workCategory, false, lastStage, lastMs, failType, lastErr))
         val stageLabel = if (lastStage == "toc") "漫画目录" else "漫画图源"
         summaries.put(summaryJson(sourceId, false, "${stageLabel}失败($failType): $lastErr"))
+    }
+
+    private val imageProbeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    private fun verifyComicImageReachable(
+        url: String,
+        headers: Map<String, String>,
+        referer: String,
+    ): Triple<Boolean, Int, String> {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            return Triple(false, 0, "无效图片链接: $url")
+        }
+        return runCatching {
+            val rb = Request.Builder()
+                .url(url)
+                .header("Range", "bytes=0-1023")
+            headers.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) rb.header(k, v)
+            }
+            if (referer.isNotBlank()) {
+                rb.header("Referer", referer)
+            }
+            imageProbeClient.newCall(rb.build()).execute().use { resp ->
+                val code = resp.code
+                val ct = resp.header("Content-Type").orEmpty().lowercase()
+                if (code !in 200..299) {
+                    Triple(false, code, "HTTP $code")
+                } else if (ct.contains("text/html")) {
+                    Triple(false, code, "返回了 HTML 而非图片")
+                } else {
+                    Triple(true, code, "")
+                }
+            }
+        }.getOrElse { e ->
+            Triple(false, 0, e.message ?: e.javaClass.simpleName)
+        }
     }
 
     private fun eventJson(

@@ -127,7 +127,13 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
                     Net.get("$base/", useCache = false, fast = true, timeoutMs = 8000L)
                 },
                 "漫画图片线路" to {
-                    Net.get("https://s1.bzcdn.net/scomic/yirenzhixia-dongmantang/0/0-a1k5/1.jpg", useCache = false, fast = true, timeoutMs = 8000L)
+                    Net.get(
+                        "https://static-tw.baozimh.com/scomic/yirenzhixia-dongmantang/0/0-a1k5/1.jpg",
+                        referer = "https://www.baozimh.com/",
+                        useCache = false,
+                        fast = true,
+                        timeoutMs = 8000L,
+                    )
                 },
             )
             val resultsMap = java.util.concurrent.ConcurrentHashMap<String, Triple<String, Boolean, String>>()
