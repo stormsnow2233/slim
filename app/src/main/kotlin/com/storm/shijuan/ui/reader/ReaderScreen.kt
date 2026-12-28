@@ -84,6 +84,7 @@ fun ReaderScreen(
     var showBar by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
+    var showChapterComments by remember { mutableStateOf(false) }
     var tocSheetTab by remember { mutableIntStateOf(0) } // 0 = 目录, 1 = 本书笔记
     var showQuoteCard by remember { mutableStateOf(false) }
     var quoteCardInitialText by remember { mutableStateOf<String?>(null) }
@@ -588,10 +589,10 @@ fun ReaderScreen(
     BackHandler(enabled = TtsPlayer.isActive && ttsSheetMode > 0) {
         ttsSheetMode = 0
     }
-    BackHandler(enabled = showSettings || showToc) {
-        showSettings = false; showToc = false
+    BackHandler(enabled = showSettings || showToc || showChapterComments) {
+        showSettings = false; showToc = false; showChapterComments = false
     }
-    BackHandler(enabled = !showSettings && !showToc && showBar) { showBar = false }
+    BackHandler(enabled = !showSettings && !showToc && !showChapterComments && showBar) { showBar = false }
 
     // 翻页模式下的边缘点击：先翻页，翻到头才切章（日漫模式左右方向对调）
     fun handleTap(x: Float, width: Int) {
@@ -1143,6 +1144,12 @@ fun ReaderScreen(
                     BarAction("听书", Icons.Rounded.Headphones, theme, !loading && content != null) {
                         showBar = false
                         startTtsForCurrentChapter()
+                    }
+                    if (CommentRepo.supportsChapterComments(currentBook.sourceId) && chapter != null) {
+                        BarAction("评论", Icons.Rounded.ChatBubbleOutline, theme, true) {
+                            showBar = false
+                            showChapterComments = true
+                        }
                     }
                     BarAction("设置", Icons.Rounded.TextFields, theme, true) { showSettings = true }
                     BarAction("下一章", Icons.AutoMirrored.Rounded.KeyboardArrowRight, theme, index < currentChapters.size - 1) {
@@ -1818,6 +1825,17 @@ fun ReaderScreen(
                 tocSheetContent()
             }
         }
+    }
+
+    // ── 本章评论 ──
+    val commentsChapter = chapter
+    if (showChapterComments && commentsChapter != null && CommentRepo.supportsChapterComments(currentBook.sourceId)) {
+        ChapterCommentsBottomSheet(
+            book = currentBook,
+            chapter = commentsChapter,
+            store = store,
+            onDismiss = { showChapterComments = false },
+        )
     }
 
     // ── 长按正文悬浮文本选择菜单（复制 / 划线 / 批注 / 5 色 / 书摘卡片） ──
