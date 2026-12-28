@@ -347,8 +347,104 @@ fun DetailScreen(
             )
         }
 
-        // 背景：封面虚化
-        if (full.cover.isNotBlank()) AsyncImageBlur(full.cover)
+        // 背景：封面虚化（墨水屏关闭虚化渐变以保持高对比度）
+        if (full.cover.isNotBlank() && !LocalEinkMode.current) AsyncImageBlur(full.cover)
+
+        // 离线缓存状态与弹窗（提升至 LazyColumn 外部，避免滚动离屏时丢失弹窗状态）
+        val dlTask = if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
+            NovelDownloader.tasks.firstOrNull { it.key == NovelDownloader.keyOf(full) }
+        } else null
+        var cacheTick by remember { mutableIntStateOf(0) }
+        val cachedIndices = remember(full.url, toc.size, dlTask?.doneChapters, cacheTick) {
+            if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
+                NovelDownloader.cachedIndices(full, toc)
+            } else emptySet()
+        }
+        var cacheDialog by remember { mutableStateOf(false) }
+        var chapterPicker by remember { mutableStateOf(false) }
+        var selectedChapters by remember { mutableStateOf<Set<Int>>(emptySet()) }
+
+        if (cacheDialog) {
+            AdaptiveDialog(
+                onDismissRequest = { cacheDialog = false },
+                title = { Text("选择缓存方式") },
+                text = { Text("分卷下载可勾选或取消勾选章节（取消已缓存章节会删除本地缓存），全卷下载全部章节，更新下载只下载最新一章。") },
+                confirmButton = {
+                    Column {
+                        TextButton(onClick = {
+                            cacheDialog = false
+                            NovelDownloader.start(full, toc, force = true)
+                        }) { Text("全卷下载") }
+                        TextButton(onClick = {
+                            cacheDialog = false
+                            selectedChapters = cachedIndices
+                            chapterPicker = true
+                        }) { Text("分卷下载") }
+                        TextButton(onClick = {
+                            cacheDialog = false
+                            if (!NovelDownloader.startLatestIfMissing(full, toc)) {
+                                Toast.makeText(ctx, "最新一章已经缓存，没有更新", Toast.LENGTH_SHORT).show()
+                            }
+                        }) { Text("更新下载") }
+                    }
+                },
+            )
+        }
+        if (chapterPicker) {
+            AdaptiveDialog(
+                onDismissRequest = { chapterPicker = false },
+                title = { Text("选择章节（已缓存 ${cachedIndices.size} 章）") },
+                text = {
+                    LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                        items(toc, key = { it.url + it.index }) { ch ->
+                            val checked = ch.index in selectedChapters
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedChapters = if (checked) selectedChapters - ch.index else selectedChapters + ch.index
+                                    }
+                                    .padding(vertical = 2.dp),
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        selectedChapters = if (isChecked) selectedChapters + ch.index else selectedChapters - ch.index
+                                    },
+                                )
+                                Text(
+                                    formatTocTitle(ch),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        chapterPicker = false
+                        val toDelete = cachedIndices - selectedChapters
+                        val toDownload = selectedChapters - cachedIndices
+                        if (toDelete.isNotEmpty()) {
+                            NovelDownloader.deleteChapters(full, toc.filter { it.index in toDelete })
+                            cacheTick++
+                        }
+                        if (toDownload.isNotEmpty()) {
+                            NovelDownloader.startSelected(full, toc.filter { it.index in toDownload })
+                        }
+                        if (toDelete.isNotEmpty() && toDownload.isEmpty()) {
+                            Toast.makeText(ctx, "已删除 ${toDelete.size} 章本地缓存", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("确认") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { chapterPicker = false }) { Text("取消") }
+                },
+            )
+        }
 
         AnimatedVisibility(
             visible = true,
@@ -380,7 +476,7 @@ fun DetailScreen(
                     )
                 }
 
-                // ── 顶栏（右上角三点菜单） ──
+                // ── 固定顶栏（返回 / 章节数 / 分享 / 右上角三点菜单） ──
                 val tocCountText = if (!loading && toc.isNotEmpty()) "${toc.size} 章" else null
                 val moreMenuBlock: @Composable () -> Unit = {
                     Box {
@@ -526,9 +622,35 @@ fun DetailScreen(
                     moreMenuBlock()
                 }
 
-                val headerContent: @Composable () -> Unit = {
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(horizontal = 20.dp)) {
+                // ── 统一可滚动主体（封面头部 + 简介 + 操作行 + 离线缓存条 + 目录） ──
+                val isPrismDetail = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+                val sortRotation by animateFloatAsState(
+                    targetValue = if (orderAscending) 0f else 180f,
+                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f),
+                    label = "detail-sort-rot",
+                )
+                val bookNoteCount = remember(full.url, store.notesTick) {
+                    store.notesStore.noteCountForBook(full.url)
+                }
+                val previewToc = remember(toc, orderAscending) {
+                    if (orderAscending) toc.take(12) else toc.takeLast(12).asReversed()
+                }
+                val detailListState = rememberPersistedLazyListState("detail_${book.url}")
+
+                LazyColumn(
+                    state = detailListState,
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    // 封面 + 标题 + 作者 + 元信息 + 开始阅读按钮
+                    item(key = "header_cover") {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                        ) {
                             BookCover(
                                 cover = full.cover,
                                 name = full.name,
@@ -619,13 +741,16 @@ fun DetailScreen(
                                 }
                             }
                         }
-
                         Spacer(Modifier.height(18.dp))
+                    }
 
-                        // 简介（支持平滑弹簧展开/收起）
-                        if (full.intro.isNotBlank()) {
+                    // 简介（支持平滑弹簧展开/收起，随整页滚动不挤压目录）
+                    if (full.intro.isNotBlank()) {
+                        item(key = "header_intro") {
+                            var introHasOverflow by remember(book.url, full.intro) { mutableStateOf(false) }
                             Column(
                                 Modifier
+                                    .fillMaxWidth()
                                     .padding(horizontal = 20.dp)
                                     .prismStaggeredEnter(index = 2, offsetY = 12.dp)
                                     .animateContentSize(animationSpec = PrismMotion.ContentSizeSpring),
@@ -634,27 +759,31 @@ fun DetailScreen(
                                     full.intro,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = if (expandedIntro) 40 else 3,
+                                    maxLines = if (expandedIntro) Int.MAX_VALUE else 3,
                                     overflow = TextOverflow.Ellipsis,
                                     lineHeight = 21.sp,
+                                    onTextLayout = { res ->
+                                        if (!expandedIntro) introHasOverflow = res.hasVisualOverflow
+                                    },
+                                    modifier = Modifier.clickable(enabled = introHasOverflow || expandedIntro) {
+                                        expandedIntro = !expandedIntro
+                                    },
                                 )
-                                TextButton(
-                                    onClick = { expandedIntro = !expandedIntro },
-                                    contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.height(30.dp),
-                                ) {
-                                    Text(if (expandedIntro) "收起" else "展开简介", fontSize = 12.sp)
+                                if (introHasOverflow || expandedIntro) {
+                                    TextButton(
+                                        onClick = { expandedIntro = !expandedIntro },
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier.height(30.dp),
+                                    ) {
+                                        Text(if (expandedIntro) "收起" else "展开简介", fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }
+                    }
 
-                        // 操作行
-                        val isPrismDetail = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
-                        val sortRotation by androidx.compose.animation.core.animateFloatAsState(
-                            targetValue = if (orderAscending) 0f else 180f,
-                            animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f),
-                            label = "detail-sort-rot",
-                        )
+                    // 操作行
+                    item(key = "header_actions") {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -703,9 +832,6 @@ fun DetailScreen(
                                 Spacer(Modifier.width(5.dp))
                                 Text("目录")
                             }
-                            val bookNoteCount = remember(full.url, store.notesTick) {
-                                store.notesStore.noteCountForBook(full.url)
-                            }
                             TextButton(
                                 onClick = {
                                     if (isPrismDetail) HapticUtil.tick(ctx)
@@ -744,260 +870,167 @@ fun DetailScreen(
                             }
                         }
                     }
-                }
-                headerContent()
 
-                // ── 离线缓存整本状态条 ──
-                val dlTask = if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
-                    NovelDownloader.tasks.firstOrNull { it.key == NovelDownloader.keyOf(full) }
-                } else null
-                var cacheTick by remember { mutableIntStateOf(0) }
-                val cachedIndices = remember(full.url, toc.size, dlTask?.doneChapters, cacheTick) {
+                    // ── 离线缓存整本状态条 ──
                     if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
-                        NovelDownloader.cachedIndices(full, toc)
-                    } else emptySet()
-                }
-                if (!full.isLocalOrImported && !full.external && toc.isNotEmpty()) {
-                    val isRunning = dlTask?.state == STATE_RUNNING
-                    var cacheDialog by remember { mutableStateOf(false) }
-                    var chapterPicker by remember { mutableStateOf(false) }
-                    var selectedChapters by remember { mutableStateOf<Set<Int>>(emptySet()) }
-                    val cachedCount = cachedIndices.size
-                    val isAllCached = toc.isNotEmpty() && cachedCount >= toc.size
+                        item(key = "header_cache_bar") {
+                            val isRunning = dlTask?.state == STATE_RUNNING
+                            val cachedCount = cachedIndices.size
+                            val isAllCached = toc.isNotEmpty() && cachedCount >= toc.size
 
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isAllCached) OK_GREEN.copy(alpha = 0.12f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                if (isAllCached) Icons.Rounded.CheckCircle else Icons.Rounded.CloudDownload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = if (isAllCached) OK_GREEN else MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    when {
-                                        isAllCached -> "已完成整本离线，全书共 ${toc.size} 章均已存入本地"
-                                        isRunning -> "正在离线 (${dlTask?.doneChapters ?: cachedCount}/${toc.size} 章)" +
-                                            (if (dlTask?.speedFormatted?.isNotBlank() == true) " (${dlTask.speedFormatted})" else "")
-                                        dlTask?.state == STATE_PAUSED -> "离线已暂停，已缓存 $cachedCount/${toc.size} 章"
-                                        dlTask?.state == com.storm.shijuan.data.source.comic.STATE_ERROR -> "离线未完成，已缓存 $cachedCount/${toc.size} 章，点重试"
-                                        cachedCount > 0 -> "已离线 $cachedCount/${toc.size} 章，可离线阅读"
-                                        else -> "整本离线缓存，断网随心读"
-                                    },
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isAllCached) OK_GREEN else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (dlTask != null && dlTask.state == STATE_RUNNING) {
-                                    Spacer(Modifier.height(4.dp))
-                                    AdaptiveLinearProgressIndicator(
-                                        progress = { dlTask.percent },
-                                        modifier = Modifier.fillMaxWidth().height(4.dp)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isAllCached) OK_GREEN.copy(alpha = 0.12f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        if (isAllCached) Icons.Rounded.CheckCircle else Icons.Rounded.CloudDownload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (isAllCached) OK_GREEN else MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            when {
+                                                isAllCached -> "已完成整本离线，全书共 ${toc.size} 章均已存入本地"
+                                                isRunning -> "正在离线 (${dlTask?.doneChapters ?: cachedCount}/${toc.size} 章)" +
+                                                    (if (dlTask?.speedFormatted?.isNotBlank() == true) " (${dlTask.speedFormatted})" else "")
+                                                dlTask?.state == STATE_PAUSED -> "离线已暂停，已缓存 $cachedCount/${toc.size} 章"
+                                                dlTask?.state == STATE_ERROR -> "离线未完成，已缓存 $cachedCount/${toc.size} 章，点重试"
+                                                cachedCount > 0 -> "已离线 $cachedCount/${toc.size} 章，可离线阅读"
+                                                else -> "整本离线缓存，断网随心读"
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isAllCached) OK_GREEN else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (dlTask != null && dlTask.state == STATE_RUNNING) {
+                                            Spacer(Modifier.height(4.dp))
+                                            AdaptiveLinearProgressIndicator(
+                                                progress = { dlTask.percent },
+                                                modifier = Modifier.fillMaxWidth().height(4.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    val cacheBtnLabel = when {
+                                        isRunning -> "暂停"
+                                        dlTask?.state == STATE_PAUSED -> "继续"
+                                        dlTask?.state == STATE_ERROR -> "重试"
+                                        else -> "缓存"
+                                    }
+                                    val onCacheBtnClick: () -> Unit = {
+                                        when {
+                                            isRunning -> NovelDownloader.pause(dlTask!!.key)
+                                            dlTask?.state == STATE_PAUSED || dlTask?.state == STATE_ERROR -> NovelDownloader.resume(dlTask.key)
+                                            else -> cacheDialog = true
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onCacheBtnClick,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.height(30.dp),
+                                    ) {
+                                        if (isRunning) {
+                                            CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp)
+                                            Spacer(Modifier.width(4.dp))
+                                        }
+                                        Text(cacheBtnLabel, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "header_divider") {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                    }
+
+                    // 目录预览 / 加载 / 错误状态
+                    if (loading) {
+                        item(key = "toc_loading") {
+                            val wenku8Aid = remember(full.url, full.sourceId) {
+                                if (full.sourceId == "wenku8") Wenku8Direct.extractAid(full.url) else null
+                            }
+                            val activeWenku8Progress =
+                                if (wenku8Aid != null && wenku8Progress?.aid == wenku8Aid) wenku8Progress else null
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                SlimLoadingIndicator(message = "正在加载目录…", size = 84.dp)
+                                if (full.sourceId == "wenku8") {
+                                    Spacer(Modifier.height(10.dp))
+                                    val progressText = if (activeWenku8Progress != null && activeWenku8Progress.downloadedBytes > 0L) {
+                                        val mb = activeWenku8Progress.downloadedBytes / (1024.0 * 1024.0)
+                                        val mbText = String.format(java.util.Locale.US, "%.1f", mb)
+                                        "轻小说文库正在拉取全本数据包（已下载 $mbText MB），首次完成后全本离线秒开"
+                                    } else {
+                                        "轻小说文库正在拉取全本数据包，大部头首次加载稍候片刻…"
+                                    }
+                                    Text(
+                                        text = progressText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
                                     )
                                 }
                             }
-                            Spacer(Modifier.width(8.dp))
-                            val cacheBtnLabel = when {
-                                isRunning -> "暂停"
-                                dlTask?.state == STATE_PAUSED -> "继续"
-                                dlTask?.state == com.storm.shijuan.data.source.comic.STATE_ERROR -> "重试"
-                                else -> "缓存"
-                            }
-                            val onCacheBtnClick: () -> Unit = {
-                                when {
-                                    isRunning -> NovelDownloader.pause(dlTask!!.key)
-                                    dlTask?.state == STATE_PAUSED || dlTask?.state == com.storm.shijuan.data.source.comic.STATE_ERROR -> NovelDownloader.resume(dlTask.key)
-                                    else -> cacheDialog = true
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = onCacheBtnClick,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                if (isRunning) {
-                                    CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp)
-                                    Spacer(Modifier.width(4.dp))
-                                }
-                                Text(cacheBtnLabel, fontSize = 11.sp)
-                            }
                         }
-                    }
-                    if (cacheDialog) {
-                        AdaptiveDialog(
-                            onDismissRequest = { cacheDialog = false },
-                            title = { Text("选择缓存方式") },
-                            text = { Text("分卷下载可勾选或取消勾选章节（取消已缓存章节会删除本地缓存），全卷下载全部章节，更新下载只下载最新一章。") },
-                            confirmButton = {
-                                Column {
-                                    TextButton(onClick = {
-                                        cacheDialog = false
-                                        NovelDownloader.start(full, toc, force = true)
-                                    }) { Text("全卷下载") }
-                                    TextButton(onClick = {
-                                        cacheDialog = false
-                                        selectedChapters = cachedIndices
-                                        chapterPicker = true
-                                    }) { Text("分卷下载") }
-                                    TextButton(onClick = {
-                                        cacheDialog = false
-                                        if (!NovelDownloader.startLatestIfMissing(full, toc)) {
-                                            Toast.makeText(ctx, "最新一章已经缓存，没有更新", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }) { Text("更新下载") }
-                                }
-                            },
-                        )
-                    }
-                    if (chapterPicker) {
-                        AdaptiveDialog(
-                            onDismissRequest = { chapterPicker = false },
-                            title = { Text("选择章节（已缓存 ${cachedIndices.size} 章）") },
-                            text = {
-                                LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                                    items(toc, key = { it.url + it.index }) { ch ->
-                                        val checked = ch.index in selectedChapters
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    selectedChapters = if (checked) selectedChapters - ch.index else selectedChapters + ch.index
-                                                }
-                                                .padding(vertical = 2.dp),
+                    } else if (full.external) {
+                        item(key = "toc_external") {
+                            EmptyState(title = "请前往外部网页观看", subtitle = "点击上方按钮前往下载页")
+                        }
+                    } else if (error.isNotBlank()) {
+                        item(key = "toc_error") {
+                            val isRestricted = error.contains("403") || error.contains("Cloudflare") || full.sourceId == "wenku8"
+                            EmptyState(
+                                title = "目录没加载出来",
+                                subtitle = error,
+                                action = {
+                                    if (isRestricted) {
+                                        Button(
+                                            onClick = { verifyTarget = Sources.byId(full.sourceId) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                         ) {
-                                            Checkbox(
-                                                checked = checked,
-                                                onCheckedChange = { isChecked ->
-                                                    selectedChapters = if (isChecked) selectedChapters + ch.index else selectedChapters - ch.index
-                                                },
-                                            )
-                                            Text(
-                                                formatTocTitle(ch),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
+                                            Icon(Icons.Rounded.Security, null, Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("完成安全验证 (Cloudflare)")
                                         }
+                                        Spacer(Modifier.height(8.dp))
                                     }
-                                }
-                            },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    chapterPicker = false
-                                    val toDelete = cachedIndices - selectedChapters
-                                    val toDownload = selectedChapters - cachedIndices
-                                    if (toDelete.isNotEmpty()) {
-                                        NovelDownloader.deleteChapters(full, toc.filter { it.index in toDelete })
-                                        cacheTick++
+                                    if (full.sourceId != "local") {
+                                        Button(
+                                            onClick = {
+                                                runCatching {
+                                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(full.url)))
+                                                }
+                                            },
+                                        ) { Text("浏览器打开") }
+                                        Spacer(Modifier.height(8.dp))
                                     }
-                                    if (toDownload.isNotEmpty()) {
-                                        NovelDownloader.startSelected(full, toc.filter { it.index in toDownload })
-                                    }
-                                    if (toDelete.isNotEmpty() && toDownload.isEmpty()) {
-                                        Toast.makeText(ctx, "已删除 ${toDelete.size} 章本地缓存", Toast.LENGTH_SHORT).show()
-                                    }
-                                }) { Text("确认") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { chapterPicker = false }) { Text("取消") }
-                            },
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
-
-                // 目录预览
-                if (loading) {
-                    val wenku8Aid = remember(full.url, full.sourceId) {
-                        if (full.sourceId == "wenku8") Wenku8Direct.extractAid(full.url) else null
-                    }
-                    val activeWenku8Progress =
-                        if (wenku8Aid != null && wenku8Progress?.aid == wenku8Aid) wenku8Progress else null
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        SlimLoadingIndicator(message = "正在加载目录…", size = 84.dp)
-                        if (full.sourceId == "wenku8") {
-                            Spacer(Modifier.height(10.dp))
-                            val progressText = if (activeWenku8Progress != null && activeWenku8Progress.downloadedBytes > 0L) {
-                                val mb = activeWenku8Progress.downloadedBytes / (1024.0 * 1024.0)
-                                val mbText = String.format(java.util.Locale.US, "%.1f", mb)
-                                "轻小说文库正在拉取全本数据包（已下载 $mbText MB），首次完成后全本离线秒开"
-                            } else {
-                                "轻小说文库正在拉取全本数据包，大部头首次加载稍候片刻…"
-                            }
-                            Text(
-                                text = progressText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                    Button(
+                                        onClick = { loadToc(force = true) },
+                                    ) { Text("重试") }
+                                },
                             )
                         }
-                    }
-                } else if (full.external) {
-                    EmptyState(title = "请前往外部网页观看", subtitle = "点击上方按钮前往下载页")
-                } else if (error.isNotBlank()) {
-                    val isRestricted = error.contains("403") || error.contains("Cloudflare") || full.sourceId == "wenku8"
-                    EmptyState(
-                        title = "目录没加载出来",
-                        subtitle = error,
-                        action = {
-                            if (isRestricted) {
-                                Button(
-                                    onClick = { verifyTarget = Sources.byId(full.sourceId) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                ) {
-                                    Icon(Icons.Rounded.Security, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("完成安全验证 (Cloudflare)")
-                                }
-                                Spacer(Modifier.height(8.dp))
-                            }
-                            if (full.sourceId != "local") {
-                                Button(
-                                    onClick = {
-                                        runCatching {
-                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(full.url)))
-                                        }
-                                    },
-                                ) { Text("浏览器打开") }
-                                Spacer(Modifier.height(8.dp))
-                            }
-                            Button(
-                                onClick = { loadToc(force = true) },
-                            ) { Text("重试") }
-                        },
-                    )
-                } else {
-                    val previewToc = remember(toc, orderAscending) {
-                        if (orderAscending) toc.take(12) else toc.takeLast(12).asReversed()
-                    }
-                    LazyColumn(
-                        state = rememberPersistedLazyListState("detail_${book.url}"),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
+                    } else {
                         itemsIndexed(previewToc, key = { _, it -> it.url + it.index }) { idx, ch ->
                             val prevVol = previewToc.getOrNull(idx - 1)?.volume.orEmpty()
                             if (ch.volume.isNotBlank() && ch.volume != prevVol) {
@@ -1079,7 +1112,7 @@ fun DetailScreen(
                             }
                         }
                         if (toc.size > 12) {
-                            item {
+                            item(key = "toc_view_all") {
                                 TextButton(
                                     onClick = { showToc = true },
                                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
