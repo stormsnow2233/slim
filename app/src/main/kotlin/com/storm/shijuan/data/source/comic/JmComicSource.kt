@@ -114,10 +114,9 @@ class JmComicSource : ComicSource {
     private fun decryptAes(b64: String): String {
         return runCatching {
             val data = runCatching {
-                android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-            }.getOrElse {
-                java.util.Base64.getDecoder().decode(b64)
-            }
+                java.util.Base64.getMimeDecoder().decode(b64)
+            }.getOrNull()?.takeIf { it.isNotEmpty() }
+                ?: android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
             val keySpec = SecretKeySpec(key, "AES")
             val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
             cipher.init(Cipher.DECRYPT_MODE, keySpec)

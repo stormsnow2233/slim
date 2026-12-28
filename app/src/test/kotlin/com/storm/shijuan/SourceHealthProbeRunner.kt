@@ -115,9 +115,20 @@ class SourceHealthProbeRunner {
         summaries: JSONArray,
     ) {
         val (workTitle, workCategory) = benchmarkForNovel(src)
-        val tSearch = System.currentTimeMillis()
-        val searchRes = runCatching { BookRepo.searchSource(src, workTitle) }.getOrNull()
-        val searchMs = System.currentTimeMillis() - tSearch
+        var tSearch = System.currentTimeMillis()
+        var searchRes = runCatching {
+            BookRepo.searchSource(src, workTitle, deadlineMs = tSearch + 30_000L)
+        }.getOrNull()
+        var searchMs = System.currentTimeMillis() - tSearch
+
+        // 海外 CI 节点偶发单次超时（如 ESJ Zone），轻量重试一次避免误报
+        if (searchRes == null || (!searchRes.ok && SourceHealthReporter.classifyFailType(false, searchRes.httpCode, searchRes.error) == "TIMEOUT")) {
+            tSearch = System.currentTimeMillis()
+            searchRes = runCatching {
+                BookRepo.searchSource(src, workTitle, deadlineMs = tSearch + 30_000L)
+            }.getOrNull()
+            searchMs = System.currentTimeMillis() - tSearch
+        }
 
         if (searchRes == null || !searchRes.ok || searchRes.books.isEmpty()) {
             val httpCode = searchRes?.httpCode ?: 0
