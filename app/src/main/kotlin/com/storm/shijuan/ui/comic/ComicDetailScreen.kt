@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.TaskAlt
@@ -24,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.storm.shijuan.data.network.Net
 import com.storm.shijuan.data.network.Offline
 import com.storm.shijuan.data.source.comic.*
 import com.storm.shijuan.data.storage.Store
@@ -33,9 +35,18 @@ import com.storm.shijuan.ui.components.BookCover
 import com.storm.shijuan.ui.components.FinishedDateDialog
 import com.storm.shijuan.ui.components.TinyTag
 import com.storm.shijuan.ui.theme.PrismMotion
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private sealed interface ComicTocRefreshState {
+    data object Loading : ComicTocRefreshState
+    data class Updated(val delta: Int, val total: Int) : ComicTocRefreshState
+    data class UpToDate(val total: Int) : ComicTocRefreshState
+    data class Error(val message: String) : ComicTocRefreshState
+}
 
 
 @Composable
@@ -158,6 +169,163 @@ fun ComicDetailScreen(
         )
     }
 
+    var tocRefreshState by remember(comic.url) { mutableStateOf<ComicTocRefreshState?>(null) }
+    var tocRefreshJob by remember(comic.url) { mutableStateOf<Job?>(null) }
+
+    fun startTocRefresh() {
+        tocRefreshJob?.cancel()
+        if (!Offline.isOnline(ctx)) {
+            tocRefreshState = ComicTocRefreshState.Error("当前处于离线模式，联网后再试")
+            return
+        }
+        tocRefreshState = ComicTocRefreshState.Loading
+        val target = full
+        val currentChaptersCount = chapters.size
+        tocRefreshJob = scope.launch {
+            try {
+                val oldCount = if (currentChaptersCount > 0) {
+                    currentChaptersCount
+                } else {
+                    withContext(Dispatchers.IO) { ComicDownloader.localChapters(target).size }
+                }
+                val (updated, newChapters, switched) = withContext(Dispatchers.IO) {
+                    Net.evictPageCacheForUrl(target.url)
+                    Net.withForceRefresh {
+                        ComicRepo.detailAndChaptersWithFallback(target)
+                    }
+                }
+                if (newChapters.isEmpty()) {
+                    tocRefreshState = ComicTocRefreshState.Error("未获取到章节目录，请稍后重试")
+                    return@launch
+                }
+                full = updated
+                store.updateComicMetadata(updated)
+                chapters = newChapters
+                error = ""
+                offlineNote = if (switched) {
+                    "原源「${comic.sourceName.ifBlank { comic.sourceId }}」暂无目录，已自动切换至「${updated.sourceName}」"
+                } else {
+                    ""
+                }
+                withContext(Dispatchers.IO) {
+                    ComicDownloader.saveChapters(updated, newChapters)
+                    if (store.inComicShelf(updated)) {
+                        CoverCache.ensureCached(ctx, updated.cover)
+                    }
+                }
+                val delta = newChapters.size - oldCount
+                tocRefreshState = if (delta > 0) {
+                    ComicTocRefreshState.Updated(delta = delta, total = newChapters.size)
+                } else {
+                    ComicTocRefreshState.UpToDate(total = newChapters.size)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val friendly = Net.friendlyError(t).ifBlank { t.message ?: "网络异常，请稍后重试" }
+                tocRefreshState = ComicTocRefreshState.Error(friendly)
+            }
+        }
+    }
+
+    tocRefreshState?.let { state ->
+        AdaptiveDialog(
+            onDismissRequest = {
+                tocRefreshJob?.cancel()
+                tocRefreshJob = null
+                tocRefreshState = null
+            },
+            title = {
+                Text(
+                    text = when (state) {
+                        ComicTocRefreshState.Loading -> "正在更新目录…"
+                        is ComicTocRefreshState.Updated -> "目录已更新"
+                        is ComicTocRefreshState.UpToDate -> "目录已是最新"
+                        is ComicTocRefreshState.Error -> "更新目录失败"
+                    },
+                )
+            },
+            text = {
+                when (state) {
+                    ComicTocRefreshState.Loading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "正在从源站拉取最新话数，请稍候",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    is ComicTocRefreshState.Updated -> {
+                        Text(
+                            text = "更新了 ${state.delta} 话（当前共 ${state.total} 话）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    is ComicTocRefreshState.UpToDate -> {
+                        Text(
+                            text = "暂无新话更新（当前共 ${state.total} 话）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    is ComicTocRefreshState.Error -> {
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                when (state) {
+                    ComicTocRefreshState.Loading -> Unit
+                    is ComicTocRefreshState.Updated, is ComicTocRefreshState.UpToDate -> {
+                        TextButton(onClick = { tocRefreshState = null }) {
+                            Text("好的")
+                        }
+                    }
+                    is ComicTocRefreshState.Error -> {
+                        TextButton(onClick = { startTocRefresh() }) {
+                            Text("重试")
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                when (state) {
+                    ComicTocRefreshState.Loading -> {
+                        TextButton(
+                            onClick = {
+                                tocRefreshJob?.cancel()
+                                tocRefreshJob = null
+                                tocRefreshState = null
+                            },
+                        ) {
+                            Text("取消")
+                        }
+                    }
+                    is ComicTocRefreshState.Error -> {
+                        TextButton(onClick = { tocRefreshState = null }) {
+                            Text("关闭")
+                        }
+                    }
+                    is ComicTocRefreshState.Updated, is ComicTocRefreshState.UpToDate -> Unit
+                }
+            },
+        )
+    }
+
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         LazyColumn(
             contentPadding = PaddingValues(bottom = 32.dp),
@@ -195,6 +363,13 @@ fun ComicDetailScreen(
                                 contentDescription = if (finishedComicRec != null) "编辑读完日期" else "标记已读完",
                                 tint = if (finishedComicRec != null) Color(0xFFD49B35) else LocalContentColor.current,
                             )
+                        }
+                        FilledTonalIconButton(
+                            onClick = { startTocRefresh() },
+                            enabled = tocRefreshState !is ComicTocRefreshState.Loading,
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Rounded.Refresh, "更新目录")
                         }
                         FilledTonalIconButton(
                             onClick = {

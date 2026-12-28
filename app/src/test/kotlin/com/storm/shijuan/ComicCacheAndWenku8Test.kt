@@ -123,7 +123,7 @@ class ComicCacheAndWenku8Test {
         )
         val result = baozi.pages(testComic, chapter)
         assertTrue("章节图片数应大于 1", result.images.size >= 2)
-        assertTrue("图片域名应为 baozicdn.com", result.images.all { it.contains("baozicdn.com") })
+        assertTrue("图片域名应归一化为 static-tw.baozimh.com", result.images.all { it.contains("static-tw.baozimh.com") })
         assertTrue("不应包含被钓鱼替换的他作封面", result.images.none { it.contains("meishaonianbangjiashijian") })
     }
 

@@ -591,7 +591,7 @@ object ComicDownloader {
         val referer = pages.referer.ifBlank { reqHeaders["Referer"].orEmpty() }
 
         // CDN/反代源（漫画柜、包子、JM）用 8 并发提速，直连老站保持 4 并发避免触发风控限流。
-        val concurrency = if (comic.sourceId in setOf("manhuagui", "baozi", "jm")) 8 else 4
+        val concurrency = if (comic.sourceId in setOf("manhuagui", "baozi", "baozimh", "jm")) 8 else 4
         val semaphore = Semaphore(concurrency)
         val okCounter = AtomicInteger(0)
 
@@ -645,14 +645,21 @@ object ComicDownloader {
         return if (mostlyDone) ok else 0
     }
 
-    private fun candidateImageUrls(url: String): List<String> {
-        val list = mutableListOf(url)
-        if (url.contains(".baozicdn.com")) {
-            list.add(url.replace(".baozicdn.com", ".bzcdn.net"))
-        } else if (url.contains(".bzcdn.net")) {
-            list.add(url.replace(".bzcdn.net", ".baozicdn.com"))
+    private val BAOZI_CDN_HOST_REGEX =
+        Regex("""^https?://(?:[^/]+\.)?(?:static-tw\.baozimh\.com|baozicdn\.com|bzcdn\.net)(?=/|$)""", RegexOption.IGNORE_CASE)
+
+    internal fun candidateImageUrls(url: String): List<String> {
+        val m = BAOZI_CDN_HOST_REGEX.find(url)
+        if (m != null) {
+            val pathAndQuery = url.substring(m.range.last + 1)
+            return listOf(
+                "https://static-tw.baozimh.com$pathAndQuery",
+                "https://s1.baozicdn.com$pathAndQuery",
+                "https://s1.bzcdn.net$pathAndQuery",
+                url,
+            ).distinct()
         }
-        return list.distinct()
+        return listOf(url)
     }
 
     private fun downloadPage(url: String, file: File, headers: Map<String, String>, referer: String): Long {

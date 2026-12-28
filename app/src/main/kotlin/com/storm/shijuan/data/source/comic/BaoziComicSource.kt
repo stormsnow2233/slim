@@ -124,9 +124,10 @@ class BaoziComicSource : ComicSource {
             title = stripHtml(title)
             if (title.isBlank() || href.contains("/comic/chapter/")) return@forEach
 
-            // 提取封面（过滤站内 logo / 占位图）
-            val cover = COVER_SRC_REGEX.find(inner)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
-                ?: AMP_IMG_SRC_REGEX.findAll(inner).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }.orEmpty()
+            // 提取封面（过滤站内 logo / 占位图）并统一归一化至高可用 CDN
+            val cover = (COVER_SRC_REGEX.find(inner)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
+                ?: AMP_IMG_SRC_REGEX.findAll(inner).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }.orEmpty())
+                .let { if (it.isNotBlank()) normalizeImageUrl(it) else "" }
 
             val cleanUrl = if (href.startsWith("http")) href else "$base$href"
             list.add(
@@ -151,11 +152,12 @@ class BaoziComicSource : ComicSource {
             ?: comic.name
 
         val detailBox = DETAIL_COVER_BOX_REGEX.find(s)?.value.orEmpty()
-        val cover = OG_IMAGE_REGEX.find(s)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
+        val cover = (OG_IMAGE_REGEX.find(s)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
             ?: IMG_SRC_ANY_REGEX.findAll(detailBox).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }
             ?: DETAIL_COVER_IMG_REGEX.find(s)?.groupValues?.get(1)?.takeIf { isValidCoverUrl(it) }
             ?: AMP_IMG_ALT_REGEX.findAll(s).map { it.groupValues[1] }.firstOrNull { isValidCoverUrl(it) }
-            ?: comic.cover.takeIf { isValidCoverUrl(it) }.orEmpty()
+            ?: comic.cover.takeIf { isValidCoverUrl(it) }.orEmpty())
+            .let { if (it.isNotBlank()) normalizeImageUrl(it) else "" }
 
         val author = DETAIL_AUTHOR_REGEX.find(s)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
 
@@ -395,7 +397,7 @@ class BaoziComicSource : ComicSource {
             !lower.contains("placeholder")
     }
 
-    private fun isValidComicImage(src: String, comicSlug: String): Boolean {
+    internal fun isValidComicImage(src: String, comicSlug: String): Boolean {
         if (src.isBlank()) return false
         val lower = src.lowercase()
         if (lower.contains("favicon") || lower.contains("apple-icon") || lower.contains("logo") ||
@@ -404,6 +406,7 @@ class BaoziComicSource : ComicSource {
         ) return false
 
         val isMangaPath = lower.contains("/scomic/") || lower.contains("/comic/") ||
+                lower.contains("static-tw.baozimh.com") ||
                 lower.contains(".baozicdn.com") || lower.contains(".bzcdn.net")
         if (!isMangaPath) return false
 
@@ -414,12 +417,10 @@ class BaoziComicSource : ComicSource {
         return true
     }
 
-    private fun normalizeImageUrl(url: String): String {
+    internal fun normalizeImageUrl(url: String): String {
         var clean = url.trim().replace("&amp;", "&")
         if (clean.startsWith("//")) clean = "https:$clean"
-        if (clean.contains(".bzcdn.net")) {
-            clean = clean.replace(".bzcdn.net", ".baozicdn.com")
-        }
+        clean = BAOZI_DEAD_CDN_REGEX.replaceFirst(clean, "https://static-tw.baozimh.com")
         return clean
     }
 
@@ -467,6 +468,7 @@ class BaoziComicSource : ComicSource {
         val AMP_STATE_REGEX = Regex("""<amp-state[^>]*id="chapter[^"]*Src"[^>]*>[\s\S]*?<script[^>]*type="application/json"[^>]*>([\s\S]*?)</script>[\s\S]*?</amp-state>""", RegexOption.IGNORE_CASE)
         val AMP_OR_IMG_REGEX = Regex("""<(?:amp-img|img)[^>]+(?:src|data-src)="([^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
         val NEXT_SUBPAGE_REGEX = Regex("""<a[^>]+href=["']([^"']+)["'][^>]*>(?:[\s\S]*?)(?:点击进入下一页|點擊進入下一頁)""", RegexOption.IGNORE_CASE)
+        val BAOZI_DEAD_CDN_REGEX = Regex("""^https?://(?:[^/]+\.)?(?:baozicdn\.com|bzcdn\.net)(?=/|$)""", RegexOption.IGNORE_CASE)
         val HTML_TAG_REGEX = Regex("""<[^>]+>""")
     }
 }
