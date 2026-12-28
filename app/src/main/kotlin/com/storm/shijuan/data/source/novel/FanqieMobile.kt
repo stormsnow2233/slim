@@ -39,6 +39,7 @@ internal object FanqieMobile {
     private const val AID = "1967"
     private const val APP_NAME = "novelapp"
     private const val API_HOST = "api5-normal-sinfonlinea.fqnovel.com"
+    private const val API_HOST_B = "api5-normal-sinfonlineb.fqnovel.com"
     private const val READING_HOST = "reading.snssdk.com"
     private const val REGISTER_PATH = "/reading/crypt/registerkey"
     private const val FULL_PATH = "/reading/reader/full/v"
@@ -847,6 +848,115 @@ internal object FanqieMobile {
             }
         }
         throw lastErr ?: ApiException("exhausted", "番茄移动端搜索失败")
+    }
+
+    // ------------------------------------------------------------------
+    //  评论（书评 / 章节评论 / 楼中楼）
+    // ------------------------------------------------------------------
+
+    private fun parseCommentJson(status: Int, raw: String): JSONObject {
+        val j = runCatching { JSONObject(raw) }.getOrNull()
+            ?: throw ApiException("empty", "番茄评论返回空/非 JSON (status=$status)")
+        val code = j.opt("code")
+        if (code != null && code != JSONObject.NULL && code.toString() != "0") {
+            throw ApiException(code.toString(), j.str("message").ifBlank { j.str("msg") })
+        }
+        return j.optJSONObject("data") ?: JSONObject()
+    }
+
+    /** 书评列表：返回 data = { comment[], comment_cnt, has_more, next_offset } */
+    fun fetchBookComments(
+        bookId: String,
+        offset: Int = 0,
+        count: Int = 20,
+        tag: Any? = null,
+    ): JSONObject {
+        val dev = acquireOrRegister(emptySet(), tag)
+            ?: throw ApiException("no_device", "番茄设备注册失败")
+        val pairs = devicePairs(dev) + listOf(
+            "book_id" to bookId,
+            "aid" to AID,
+            "offset" to offset.coerceAtLeast(0).toString(),
+            "count" to count.coerceIn(1, 50).toString(),
+        )
+        val (status, raw) = send(
+            "/reading/ugc/novel_comment/book/v2/",
+            pairs,
+            dev,
+            null,
+            "https://$API_HOST",
+            tag,
+        )
+        val data = parseCommentJson(status, raw)
+        markOk(dev)
+        return data
+    }
+
+    /** 章节评论：返回结构同书评列表 */
+    fun fetchItemComments(
+        bookId: String,
+        itemId: String,
+        offset: Int = 0,
+        count: Int = 20,
+        tag: Any? = null,
+    ): JSONObject {
+        val dev = acquireOrRegister(emptySet(), tag)
+            ?: throw ApiException("no_device", "番茄设备注册失败")
+        val pairs = devicePairs(dev) + listOf(
+            "book_id" to bookId,
+            "item_id" to itemId,
+            "aid" to AID,
+            "offset" to offset.coerceAtLeast(0).toString(),
+            "count" to count.coerceIn(1, 50).toString(),
+        )
+        val (status, raw) = send(
+            "/reading/ugc/novel_comment/item/v2/",
+            pairs,
+            dev,
+            null,
+            "https://$API_HOST",
+            tag,
+        )
+        val data = parseCommentJson(status, raw)
+        markOk(dev)
+        return data
+    }
+
+    /** 楼中楼回复：cursor 传上次返回的 data.comment_list_info.cursor（首次传 ""） */
+    fun fetchCommentReplies(
+        commentId: String,
+        bookId: String,
+        cursor: String = "",
+        count: Int = 20,
+        tag: Any? = null,
+    ): JSONObject {
+        val dev = acquireOrRegister(emptySet(), tag)
+            ?: throw ApiException("no_device", "番茄设备注册失败")
+        val safeCount = count.coerceIn(1, 50)
+        val pairs = devicePairs(dev) + listOf(
+            "comment_id" to commentId,
+            "group_id" to bookId,
+            "count" to safeCount.toString(),
+            "book_id" to bookId,
+            "offset" to "0",
+            "aid" to AID,
+        )
+        // 紧凑 JSON（无空格），x-ss-stub = md5(body)，comment_source 必须为 5
+        val body = ("{\"business_param\":{\"book_id\":" + jsonQuote(bookId) + "}," +
+            "\"group_id\":" + jsonQuote(bookId) + ",\"comment_id\":" + jsonQuote(commentId) + "," +
+            "\"count\":" + safeCount + ",\"cursor\":" + jsonQuote(cursor) + ",\"comment_source\":5}")
+            .toByteArray(Charsets.UTF_8)
+        val (status, raw) = send(
+            "/novel/commentapi/reply/list/$commentId/v1/",
+            pairs,
+            dev,
+            body,
+            "https://$API_HOST_B",
+            tag,
+        )
+        val data = parseCommentJson(status, raw)
+        markOk(dev)
+        return data
     }
 }
 
