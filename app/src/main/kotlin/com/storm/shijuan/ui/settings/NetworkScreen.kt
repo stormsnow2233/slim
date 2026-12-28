@@ -33,7 +33,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.storm.shijuan.ui.components.AdaptiveSwitch
-import com.storm.shijuan.ui.components.LiquidGlassCard
+import com.storm.shijuan.ui.components.SurfaceCard
 import com.storm.shijuan.ui.components.rememberPersistedScrollState
 import com.storm.shijuan.ui.theme.AppThemeStyle
 import com.storm.shijuan.ui.theme.LocalAppThemeStyle
@@ -184,7 +184,7 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
         ) {
             // ── Cloudflare 优选 IP ──
             var cfPreferredIp by remember { mutableStateOf(store.cfPreferredIpEnabled()) }
-            LiquidGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            SurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -211,7 +211,7 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
 
             // ── 自定义代理卡片 ──
-            LiquidGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            SurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -412,7 +412,7 @@ fun NetworkScreen(store: Store, onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
 
             // ── 连通性体检 ──
-            LiquidGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            SurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {

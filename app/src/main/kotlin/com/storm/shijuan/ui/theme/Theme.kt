@@ -26,7 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.storm.shijuan.R
-import com.storm.shijuan.ui.components.LocalLiquidGlassEnabled
 
 // ── 主题风格枚举 ──
 enum class AppThemeStyle(val id: Int, val title: String, val subtitle: String) {
@@ -340,7 +339,6 @@ fun ShijuanTheme(
     style: Int = 0,
     dark: Boolean = isSystemInDarkTheme(),
     customSeedColor: Int? = null,
-    isLiquidGlass: Boolean = true,
     isEinkMode: Boolean = false,
     isEinkDark: Boolean = false,
     isM3Expressive: Boolean = false,
@@ -448,7 +446,6 @@ fun ShijuanTheme(
     CompositionLocalProvider(
         LocalAppThemeStyle provides themeStyle,
         LocalAppThemeSeedColor provides (customSeedColor?.let { Color(it) }),
-        LocalLiquidGlassEnabled provides (isLiquidGlass && !isEinkMode),
         LocalEinkMode provides isEinkMode,
         LocalEinkDark provides isEinkDark,
         LocalM3ExpressiveEnabled provides false,

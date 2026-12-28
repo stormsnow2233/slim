@@ -994,17 +994,6 @@ class Store private constructor(
     fun unmarkFinishedByKey(key: String) = finishedPrefs.unmarkFinishedByKey(key)
 
 
-    // ── 液态玻璃质感 (Liquid Glass · 方案三透镜折射算法) 全局开关 ──
-    var isLiquidGlassEnabled: Boolean by mutableStateOf(
-        sp.getBoolean("liquid_glass_enabled", false)
-    )
-        private set
-
-    fun saveLiquidGlassEnabled(enabled: Boolean) {
-        isLiquidGlassEnabled = enabled
-        sp.edit().putBoolean("liquid_glass_enabled", enabled).apply()
-    }
-
     // ── Cloudflare 优选 IP（默认开启，改善国内直连 CF 托管书源与反代节点的连通率） ──
     fun cfPreferredIpEnabled(): Boolean = sp.getBoolean("cf_preferred_ip_enabled", false)
 

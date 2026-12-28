@@ -19,7 +19,6 @@ import com.storm.shijuan.data.core.ShijuanDeepLink
 import com.storm.shijuan.data.core.ShijuanDeepLinkTarget
 import com.storm.shijuan.data.storage.Store
 import com.storm.shijuan.data.sync.CloudSyncManager
-import com.storm.shijuan.ui.components.LiquidGlassAtmosphere
 import com.storm.shijuan.ui.components.SlimSplashOverlay
 import com.storm.shijuan.ui.theme.ShijuanTheme
 
@@ -56,7 +55,6 @@ class MainActivity : ComponentActivity() {
                 2 -> true
                 else -> isSystemInDarkTheme()
             }
-            val isLiquidGlass = store.isLiquidGlassEnabled
             val isEinkMode = store.isEinkModeEnabled
             val isEinkDark = store.isEinkDarkBackground
             val isMascotEnabled = store.isMascotEnabled
@@ -68,22 +66,19 @@ class MainActivity : ComponentActivity() {
                 style = style,
                 dark = dark,
                 customSeedColor = customSeedColor,
-                isLiquidGlass = isLiquidGlass,
                 isEinkMode = isEinkMode,
                 isEinkDark = isEinkDark,
                 isMascotEnabled = isMascotEnabled,
                 globalFontId = globalFontId,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    LiquidGlassAtmosphere(modifier = Modifier.fillMaxSize(), enabled = isLiquidGlass && !isEinkMode) {
-                        ShijuanApp(
-                            store = store,
-                            pendingDeepLink = pendingDeepLink,
-                            onDeepLinkConsumed = { pendingDeepLink = null },
-                            clipboardLinkPrompt = clipboardLinkPrompt,
-                            onDismissClipboardPrompt = { clipboardLinkPrompt = null },
-                        )
-                    }
+                    ShijuanApp(
+                        store = store,
+                        pendingDeepLink = pendingDeepLink,
+                        onDeepLinkConsumed = { pendingDeepLink = null },
+                        clipboardLinkPrompt = clipboardLinkPrompt,
+                        onDismissClipboardPrompt = { clipboardLinkPrompt = null },
+                    )
                     SlimSplashOverlay(
                         visible = showMascotSplash,
                         onDismiss = { showMascotSplash = false },

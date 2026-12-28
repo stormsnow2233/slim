@@ -27,7 +27,6 @@ import com.storm.shijuan.data.storage.NovelDownloader
 import com.storm.shijuan.data.storage.Store
 import com.storm.shijuan.data.sync.CloudSyncManager
 import com.storm.shijuan.ui.comic.*
-import com.storm.shijuan.ui.components.LocalLiquidGlassEnabled
 import com.storm.shijuan.ui.notes.BookNotesScreen
 import com.storm.shijuan.ui.notes.NotesCenterScreen
 import com.storm.shijuan.ui.reader.ReaderScreen
@@ -303,14 +302,13 @@ fun ShijuanApp(
             }
 
             Box(Modifier.weight(1f)) {
-                val isLiquidGlass = LocalLiquidGlassEnabled.current
                 val isEinkMode = LocalEinkMode.current
                 val isMiuixStyle = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
                 val isPrismStyle = LocalAppThemeStyle.current == AppThemeStyle.Prism
                 val miuixEasing = remember { top.yukonga.miuix.kmp.anim.DecelerateEasing(1.5f) }
                 AnimatedContent(
                     targetState = route,
-                    modifier = Modifier.fillMaxSize().background(if (isLiquidGlass) Color.Transparent else MaterialTheme.colorScheme.background),
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
                     transitionSpec = {
                         if (isEinkMode) {
                             EnterTransition.None togetherWith ExitTransition.None

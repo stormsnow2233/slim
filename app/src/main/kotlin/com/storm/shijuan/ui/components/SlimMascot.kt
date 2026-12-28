@@ -410,7 +410,6 @@ fun SlimShelfCompanionCard(
     if (!LocalMascotEnabled.current) return
     val ctx = LocalContext.current
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
-    val isLiquidGlass = LocalLiquidGlassEnabled.current && !LocalEinkMode.current
 
     var exprIndex by remember { mutableIntStateOf(Random.nextInt(SLIM_EXPRESSIONS.size)) }
     var quotePick by remember { mutableIntStateOf(Random.nextInt(2)) }
@@ -439,12 +438,11 @@ fun SlimShelfCompanionCard(
     val cardShape = if (isPrism) prismShape(18.dp) else RoundedCornerShape(16.dp)
     val accentBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
 
-    LiquidGlassCard(
+    SurfaceCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 4.dp, bottom = 6.dp),
         shape = cardShape,
-        enabled = isLiquidGlass,
     ) {
         Row(
             modifier = Modifier

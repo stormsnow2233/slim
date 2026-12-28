@@ -67,12 +67,10 @@ import com.storm.shijuan.ui.components.AdaptiveDialog
 import com.storm.shijuan.ui.components.AdaptiveLinearProgressIndicator
 import com.storm.shijuan.ui.components.BookCover
 import com.storm.shijuan.ui.components.DrawerButton
-import com.storm.shijuan.ui.components.LiquidGlassCard
-import com.storm.shijuan.ui.components.LocalLiquidGlassEnabled
 import com.storm.shijuan.ui.components.PrismDropdownMenu
 import com.storm.shijuan.ui.components.SlimEmptyCompanion
 import com.storm.shijuan.ui.components.SlimShelfCompanionCard
-import com.storm.shijuan.ui.components.liquidGlass
+import com.storm.shijuan.ui.components.SurfaceCard
 import com.storm.shijuan.ui.components.prismCombinedPressable
 import com.storm.shijuan.ui.components.prismPressable
 import com.storm.shijuan.ui.components.prismStaggeredEnter
@@ -115,7 +113,6 @@ fun ShelfScreen(
     val scope = rememberCoroutineScope()
     val isMiuix = LocalAppThemeStyle.current == AppThemeStyle.MiuiX
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
-    val isLiquidGlass = LocalLiquidGlassEnabled.current
     val finishedKeys = remember(store.finishedTick) { store.finishedKeys() }
 
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
@@ -399,8 +396,7 @@ fun ShelfScreen(
                             .fillMaxWidth()
                             .padding(top = 8.dp, bottom = 8.dp)
                             .then(
-                                if (isLiquidGlass) Modifier.liquidGlass(enabled = true, shape = RoundedCornerShape(16.dp), elevation = 6.dp).padding(horizontal = 14.dp, vertical = 10.dp)
-                                else if (isMiuix) Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).padding(horizontal = 14.dp, vertical = 10.dp)
+                                if (isMiuix) Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).padding(horizontal = 14.dp, vertical = 10.dp)
                                 else Modifier
                             ),
                         verticalAlignment = Alignment.CenterVertically,
@@ -513,12 +509,11 @@ fun ShelfScreen(
                 // 小说书架书籍
                 if (shelf.isEmpty()) {
                     item(key = "novel_empty") {
-                        LiquidGlassCard(
+                        SurfaceCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp),
                             shape = RoundedCornerShape(14.dp),
-                            enabled = isLiquidGlass,
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -554,8 +549,7 @@ fun ShelfScreen(
                                 .animateItem()
                                 .padding(vertical = 6.dp)
                                 .then(
-                                    if (isLiquidGlass) Modifier.liquidGlass(enabled = true, shape = RoundedCornerShape(16.dp), elevation = 6.dp).padding(10.dp)
-                                    else if (isMiuix) Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)).padding(10.dp)
+                                    if (isMiuix) Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)).padding(10.dp)
                                     else Modifier
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -666,8 +660,7 @@ fun ShelfScreen(
                             .fillMaxWidth()
                             .padding(bottom = 8.dp)
                             .then(
-                                if (isLiquidGlass) Modifier.liquidGlass(enabled = true, shape = RoundedCornerShape(16.dp), elevation = 6.dp).padding(horizontal = 14.dp, vertical = 10.dp)
-                                else if (isMiuix) Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).padding(horizontal = 14.dp, vertical = 10.dp)
+                                if (isMiuix) Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).padding(horizontal = 14.dp, vertical = 10.dp)
                                 else Modifier
                             ),
                         verticalAlignment = Alignment.CenterVertically,
@@ -755,12 +748,11 @@ fun ShelfScreen(
                 // 漫画书架书籍
                 if (cleanComicShelf.isEmpty()) {
                     item(key = "comic_empty") {
-                        LiquidGlassCard(
+                        SurfaceCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp),
                             shape = RoundedCornerShape(14.dp),
-                            enabled = isLiquidGlass,
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -796,8 +788,7 @@ fun ShelfScreen(
                                 .animateItem()
                                 .padding(vertical = 6.dp)
                                 .then(
-                                    if (isLiquidGlass) Modifier.liquidGlass(enabled = true, shape = RoundedCornerShape(16.dp), elevation = 6.dp).padding(10.dp)
-                                    else if (isMiuix) Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)).padding(10.dp)
+                                    if (isMiuix) Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)).padding(10.dp)
                                     else Modifier
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),

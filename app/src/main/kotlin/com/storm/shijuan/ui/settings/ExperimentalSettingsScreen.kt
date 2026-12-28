@@ -6,7 +6,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Notifications
@@ -60,14 +59,6 @@ fun ExperimentalSettingsScreen(
                     icon = Icons.Rounded.Notifications,
                     checked = store.isNoticeEnabled,
                     onCheckedChange = { store.saveNoticeEnabled(it) },
-                )
-                MiuixDivider(hasIcon = true)
-                MiuixSwitchPreference(
-                    title = "液态玻璃质感 (Liquid Glass)",
-                    subtitle = "边缘物理透镜折射与高光效果",
-                    icon = Icons.Rounded.AutoAwesome,
-                    checked = store.isLiquidGlassEnabled,
-                    onCheckedChange = { store.saveLiquidGlassEnabled(it) },
                 )
                 MiuixDivider(hasIcon = true)
                 MiuixSwitchPreference(

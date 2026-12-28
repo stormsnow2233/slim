@@ -800,7 +800,7 @@ fun SettingsScreen(
             MiuixCardGroup {
                 MiuixPreferenceItem(
                     title = "实验性功能",
-                    subtitle = "液态玻璃、墨水屏与开发模式",
+                    subtitle = "墨水屏与开发模式",
                     icon = Icons.Rounded.AutoAwesome,
                     onClick = onOpenExperimentalSettings,
                 )

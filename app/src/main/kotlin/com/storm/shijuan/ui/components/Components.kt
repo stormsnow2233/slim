@@ -1,10 +1,16 @@
 package com.storm.shijuan.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,10 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +43,7 @@ import com.storm.shijuan.ui.theme.AppThemeStyle
 import com.storm.shijuan.ui.theme.LocalAppThemeStyle
 import com.storm.shijuan.ui.theme.LocalEinkMode
 import com.storm.shijuan.ui.theme.LocalMascotEnabled
+import com.storm.shijuan.ui.theme.prismShape
 
 /** 根据应用风格呈现通用对话框，内容与关闭行为由调用方控制。 */
 @Composable
@@ -417,4 +427,81 @@ fun copyTextToClipboard(
     val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
     cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
 }
+
+/** 通用圆角卡片容器（Prism 下使用 FlClash 卡片表面色，其余主题使用柔和描边卡片） */
+@Composable
+fun SurfaceCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(18.dp),
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && onClick != null) 0.982f else 1f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 820f),
+        label = "surface_card_press",
+    )
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
+    val effectiveShape = if (isPrism) prismShape(20.dp) else shape
+    val baseModifier = if (isPrism) {
+        modifier
+            .scale(scale)
+            .clip(effectiveShape)
+            .background(prismCardColor())
+    } else {
+        modifier
+            .scale(scale)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), shape)
+    }
+    Box(
+        modifier = baseModifier.then(
+            if (onClick != null) {
+                Modifier.clickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary),
+                    onClick = onClick,
+                )
+            } else Modifier
+        ),
+        content = content,
+    )
+}
+
+/** 侧栏入口按钮 (DrawerButton) */
+@Composable
+fun DrawerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val accent = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 780f),
+        label = "drawer-press",
+    )
+    val baseMod = modifier
+        .size(42.dp)
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .clip(RoundedCornerShape(14.dp))
+    Box(
+        modifier = baseMod.clickable(
+            interactionSource = interaction,
+            indication = ripple(bounded = false, radius = 22.dp, color = accent),
+            onClick = onClick,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Menu,
+            contentDescription = "切换小说 / 漫画",
+            tint = ink.copy(alpha = 0.80f),
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
 

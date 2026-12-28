@@ -66,8 +66,6 @@ fun ThemeSettingsScreen(store: Store, onBack: () -> Unit) {
                 onModeChange = { store.setAppThemeMode(it) },
                 customSeedColor = store.customThemeSeedColor,
                 onCustomSeedColorChange = { store.saveCustomThemeSeedColor(it) },
-                isLiquidGlass = store.isLiquidGlassEnabled,
-                onLiquidGlassChange = { store.saveLiquidGlassEnabled(it) },
             )
         }
     }
@@ -261,8 +259,6 @@ private fun ThemeSettingsCard(
     onModeChange: (Int) -> Unit,
     customSeedColor: Int?,
     onCustomSeedColorChange: (Int?) -> Unit,
-    isLiquidGlass: Boolean = true,
-    onLiquidGlassChange: (Boolean) -> Unit = {},
 ) {
     val isClassic = currentStyle == AppThemeStyle.Prism.id
     val effectiveSeed = customSeedColor?.let { Color(it) }

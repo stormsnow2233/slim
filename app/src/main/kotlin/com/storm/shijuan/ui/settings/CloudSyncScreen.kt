@@ -48,7 +48,7 @@ import com.storm.shijuan.data.sync.D1SyncClient
 import com.storm.shijuan.data.sync.ShijuanBackup
 import com.storm.shijuan.data.sync.WebDavSnapshot
 import com.storm.shijuan.ui.components.AdaptiveDialog
-import com.storm.shijuan.ui.components.LiquidGlassCard
+import com.storm.shijuan.ui.components.SurfaceCard
 import com.storm.shijuan.ui.components.MiuixCardGroup
 import com.storm.shijuan.ui.components.MiuixDivider
 import com.storm.shijuan.ui.components.MiuixPreferenceItem
@@ -251,7 +251,7 @@ fun CloudSyncScreen(
             Spacer(Modifier.height(4.dp))
 
             // ── 顶部同步状态卡片 ──
-            LiquidGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            SurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val statusColor = when {
@@ -470,7 +470,7 @@ fun CloudSyncScreen(
             AnimatedVisibility(visible = cfg.provider == CloudSyncProvider.OFFICIAL_D1) {
                 Column {
                     MiuixSectionHeader("同步码配置")
-                    LiquidGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    SurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             OutlinedTextField(
                                 value = syncCode,
@@ -584,7 +584,7 @@ fun CloudSyncScreen(
             AnimatedVisibility(visible = cfg.provider == CloudSyncProvider.WEBDAV) {
                 Column {
                     MiuixSectionHeader("WebDAV 服务器")
-                    LiquidGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    SurfaceCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             OutlinedTextField(
                                 value = webdavUrl,
