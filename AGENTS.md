@@ -26,7 +26,8 @@
 
 ## Non-Negotiable Rules
 1. Git hygiene: commits must use author `stormsnow2233` with ZERO `Co-Authored-By` AI trailers.
-2. Repo cleanliness: NEVER stage/push `publish.py`, `keystore/`, `*.jks`, `*.apk`, `cloudflare/`, `notice-worker/`, `wrangler.toml`, or `.agents/`.
+2. Repo cleanliness: NEVER stage/push `local.properties`, `publish.py`, `keystore/`, `*.jks`, `*.apk`, `cloudflare/`, `notice-worker/`, `wrangler.toml`, or `.agents/`.
 3. UI & copy: preserve all 4 themes (including monochrome E-ink with no forced animations); Settings subtitles must be ≤ 20 Chinese chars and NEVER contain `•`; use `Icons.AutoMirrored` instead of deprecated icons.
-4. Public hygiene: Release Notes, README, and changelogs must ONLY describe user-facing fixes/features — omit internal/hidden switches and startup easter eggs.
+4. Public hygiene: Release Notes, README, Wiki, and changelogs must ONLY describe user-facing fixes/features — omit internal/hidden switches and startup/holiday easter eggs.
 5. Zero warnings: `:app:compileDebugKotlin` must succeed with 0 warnings before committing.
+6. Communication style: reply in concise, direct, casual-friendly Chinese; lead with conclusions and verified facts (commit hash, test counts, SHA-256); skip filler/lecturing; ask before guessing on ambiguous UX or product choices.
