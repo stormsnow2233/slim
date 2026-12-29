@@ -114,6 +114,6 @@ cd slim
 
 <div align="center">
 
-<sub>源码版本 v4.40（Build 128） · 更新于 2026-12-27 · Made by [stormsnow2233](https://github.com/stormsnow2233)</sub>
+<sub>源码版本 v4.50（Build 129） · 更新于 2026-12-29 · Made by [stormsnow2233](https://github.com/stormsnow2233)</sub>
 
 </div>
