@@ -853,6 +853,7 @@ fun CommentRepliesBottomSheet(
             }
             result.onSuccess { page ->
                 var incoming = page.comments
+                var pageNotice = page.notice
                 if (!append && isForumThread && incoming.firstOrNull()?.floor == "1#") {
                     val mainPost = incoming.first()
                     resolvedParent = parentComment.copy(
@@ -865,6 +866,12 @@ fun CommentRepliesBottomSheet(
                     )
                     incoming = incoming.drop(1)
                 }
+                if (!append && incoming.isEmpty() && parentComment.replies.isNotEmpty()) {
+                    incoming = parentComment.replies
+                    if (parentComment.replyCount > parentComment.replies.size && pageNotice.isBlank()) {
+                        pageNotice = "当前书评仅支持展示前 ${parentComment.replies.size} 条精选回复"
+                    }
+                }
                 replies = if (append) {
                     (replies + incoming).distinctBy { "${it.id}_${it.timeMs}_${it.content.hashCode()}" }
                 } else {
@@ -873,7 +880,7 @@ fun CommentRepliesBottomSheet(
                 if (page.totalCount > 0) totalCount = page.totalCount
                 nextCursor = page.nextCursor
                 hasMore = page.hasMore && page.nextCursor.isNotBlank()
-                notice = page.notice
+                notice = pageNotice
                 error = ""
                 challengeTarget = null
             }.onFailure { err ->

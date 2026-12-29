@@ -2,6 +2,8 @@ package com.storm.shijuan.data.source.novel
 
 import android.content.Context
 import android.content.SharedPreferences
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -322,6 +324,8 @@ internal object FanqieMobile {
 
     private fun cookie(dev: Device): String = dev.cookieHeader
 
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
     private fun send(
         path: String,
         pairs: List<Pair<String, String>>,
@@ -329,6 +333,7 @@ internal object FanqieMobile {
         body: ByteArray?,
         host: String,
         tag: Any?,
+        contentType: MediaType? = null,
     ): Pair<Int, String> {
         if (Thread.currentThread().isInterrupted) throw InterruptedException("FanqieMobile cancelled")
         val nowMs = System.currentTimeMillis()
@@ -344,7 +349,7 @@ internal object FanqieMobile {
             if (v.isNotEmpty()) b.header(k, v)
         }
         b.header("x-reading-request", "$nowMs-${(nowMs * 997L) % 2147483647L}")
-        if (body != null) b.post(body.toRequestBody(null)) else b.get()
+        if (body != null) b.post(body.toRequestBody(contentType)) else b.get()
         val call = httpClient().newCall(b.build())
         if (tag != null) runCatching { Net.registerCall(tag, call) }
         try {
@@ -953,6 +958,7 @@ internal object FanqieMobile {
             body,
             "https://$API_HOST_B",
             tag,
+            contentType = JSON_MEDIA,
         )
         val data = parseCommentJson(status, raw)
         markOk(dev)
