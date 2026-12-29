@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,17 +13,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
@@ -37,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -67,9 +73,9 @@ import com.storm.shijuan.ui.theme.LocalAppThemeStyle
 import com.storm.shijuan.ui.theme.LocalEinkMode
 import com.storm.shijuan.ui.theme.prismShape
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -96,13 +102,30 @@ fun formatCommentTime(timeMs: Long, nowMs: Long = System.currentTimeMillis()): S
 }
 
 /**
+ * 极简原生细分割线，适配常规主题与墨水屏。
+ */
+@Composable
+private fun CommentHairlineDivider(modifier: Modifier = Modifier) {
+    val isEink = LocalEinkMode.current
+    HorizontalDivider(
+        modifier = modifier,
+        thickness = 0.5.dp,
+        color = if (isEink) {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        },
+    )
+}
+
+/**
  * 评论头像：非墨水屏且有头像地址时使用 Coil 加载，否则显示干净的用户名首字圆形占位。
  */
 @Composable
 private fun CommentAvatar(
     user: String,
     avatar: String,
-    size: Dp = 28.dp,
+    size: Dp = 26.dp,
 ) {
     val isEink = LocalEinkMode.current
     val initial = remember(user) {
@@ -134,7 +157,7 @@ private fun CommentAvatar(
     ) {
         Text(
             text = initial,
-            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             color = fgColor,
         )
@@ -162,14 +185,14 @@ fun CommentNoticeBanner(
     if (notice.isBlank()) return
     val isEink = LocalEinkMode.current
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !isEink
-    val shape = if (isPrism) prismShape(12.dp) else RoundedCornerShape(10.dp)
+    val shape = if (isPrism) prismShape(10.dp) else RoundedCornerShape(10.dp)
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = if (isEink) {
             MaterialTheme.colorScheme.surface
         } else {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f)
         },
         border = if (isEink) {
             BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
@@ -184,7 +207,7 @@ fun CommentNoticeBanner(
             Icon(
                 imageVector = Icons.Rounded.Info,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(15.dp),
                 tint = if (isEink) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Spacer(Modifier.width(8.dp))
@@ -199,7 +222,8 @@ fun CommentNoticeBanner(
 }
 
 /**
- * 单条书评 / 章节评论卡片，适配 Material 3、MiuiX、Prism 与墨水屏 4 套主题。
+ * 单条书评 / 章节评论（拾卷极简原生列表风格，无厚重外框，由外部列表以 0.5dp 细线分隔）。
+ * 适配 Material 3、MiuiX、Prism 与墨水屏 4 套主题。
  */
 @Composable
 fun BookCommentCard(
@@ -209,66 +233,7 @@ fun BookCommentCard(
     modifier: Modifier = Modifier,
 ) {
     val isEink = LocalEinkMode.current
-    val style = LocalAppThemeStyle.current
-    val isMiuix = style == AppThemeStyle.MiuiX && !isEink
-    val isPrism = style == AppThemeStyle.Prism && !isEink
-
-    val cardBody: @Composable () -> Unit = {
-        BookCommentCardBody(
-            comment = comment,
-            supportsReplies = supportsReplies,
-            onOpenReplies = onOpenReplies,
-        )
-    }
-
-    when {
-        isEink -> {
-            Surface(
-                modifier = modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)),
-            ) {
-                Box(Modifier.padding(14.dp)) { cardBody() }
-            }
-        }
-        isMiuix -> {
-            MiuixCard(
-                modifier = modifier.fillMaxWidth(),
-                cornerRadius = 16.dp,
-            ) {
-                Box(Modifier.padding(14.dp)) { cardBody() }
-            }
-        }
-        isPrism -> {
-            Surface(
-                modifier = modifier.fillMaxWidth(),
-                shape = prismShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-            ) {
-                Box(Modifier.padding(14.dp)) { cardBody() }
-            }
-        }
-        else -> {
-            Surface(
-                modifier = modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
-            ) {
-                Box(Modifier.padding(14.dp)) { cardBody() }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BookCommentCardBody(
-    comment: BookComment,
-    supportsReplies: Boolean,
-    onOpenReplies: (BookComment) -> Unit,
-) {
-    val isEink = LocalEinkMode.current
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !isEink
     val timeText = remember(comment.timeMs) { formatCommentTime(comment.timeMs) }
     val floorText = remember(comment.floor) {
         val raw = comment.floor.trim()
@@ -281,21 +246,25 @@ private fun BookCommentCardBody(
     val canOpenReplies = supportsReplies && (comment.replyCount > 0 || comment.replies.isNotEmpty())
     val showFooter = comment.likes > 0 || canOpenReplies
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // 顶部栏：头像 + 用户名 + 作者徽章 + 楼层 + 时间
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        // 顶部栏：26dp 头像 + 用户名 + 作者徽章 + 楼层 + 右对齐时间
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CommentAvatar(user = comment.user, avatar = comment.avatar, size = 28.dp)
-            Spacer(Modifier.width(9.dp))
+            CommentAvatar(user = comment.user, avatar = comment.avatar, size = 26.dp)
+            Spacer(Modifier.width(8.dp))
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = comment.user.ifBlank { "书友" },
-                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -306,13 +275,21 @@ private fun BookCommentCardBody(
                     Spacer(Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (isEink) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                        color = if (isEink) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        },
                     ) {
                         Text(
                             text = "作者",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isEink) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onPrimary,
+                            color = if (isEink) {
+                                MaterialTheme.colorScheme.surface
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                         )
                     }
@@ -321,8 +298,8 @@ private fun BookCommentCardBody(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = floorText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         maxLines = 1,
                     )
                 }
@@ -331,38 +308,38 @@ private fun BookCommentCardBody(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = timeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                     maxLines = 1,
                 )
             }
         }
 
-        // 可选标题
+        // 可选加粗标题
         if (comment.title.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
                 text = comment.title.trim(),
-                style = MaterialTheme.typography.titleSmall,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 lineHeight = 20.sp,
             )
         }
 
-        // 可选引用块
+        // 可选引用块（ESJ 等站点引用原文）
         if (comment.quote.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
+                shape = if (isPrism) prismShape(6.dp) else RoundedCornerShape(6.dp),
                 color = if (isEink) {
                     MaterialTheme.colorScheme.surface
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f)
                 },
                 border = if (isEink) {
-                    BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
+                    BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
                 } else {
                     null
                 },
@@ -374,16 +351,16 @@ private fun BookCommentCardBody(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(3.dp)
+                            .width(2.5.dp)
                             .fillMaxHeight()
                             .background(
                                 if (isEink) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.primary,
+                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                             ),
                     )
                     Text(
                         text = comment.quote.trim(),
-                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 19.sp,
                         maxLines = 4,
@@ -394,18 +371,18 @@ private fun BookCommentCardBody(
             }
         }
 
-        // 正文内容
+        // 舒适行距正文
         if (comment.content.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
                 text = comment.content.trim(),
-                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 lineHeight = 22.sp,
             )
         }
 
-        // 内嵌回复预览（最多展示 2 条）
+        // 轻底色圆角内嵌回复预览（最多展示 2 条）
         if (comment.replies.isNotEmpty()) {
             val previewReplies = remember(comment.replies) { comment.replies.take(2) }
             Spacer(Modifier.height(9.dp))
@@ -419,14 +396,14 @@ private fun BookCommentCardBody(
                             Modifier
                         },
                     ),
-                shape = RoundedCornerShape(10.dp),
+                shape = if (isPrism) prismShape(8.dp) else RoundedCornerShape(8.dp),
                 color = if (isEink) {
                     MaterialTheme.colorScheme.surface
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
                 },
                 border = if (isEink) {
-                    BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
+                    BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
                 } else {
                     null
                 },
@@ -442,7 +419,7 @@ private fun BookCommentCardBody(
                             MaterialTheme.colorScheme.primary
                         }
                         val annotated = buildAnnotatedString {
-                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = userNameColor)) {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = userNameColor)) {
                                 append(reply.user.ifBlank { "书友" })
                             }
                             append("：")
@@ -450,8 +427,8 @@ private fun BookCommentCardBody(
                         }
                         Text(
                             text = annotated,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
                             lineHeight = 18.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -461,7 +438,7 @@ private fun BookCommentCardBody(
             }
         }
 
-        // 底部互动栏：点赞数 / 回复入口
+        // 紧凑低饱和度底部栏（点赞数 + 查看全部 N 条回复 ›）
         if (showFooter) {
             Spacer(Modifier.height(10.dp))
             Row(
@@ -474,57 +451,311 @@ private fun BookCommentCardBody(
                         Icon(
                             imageVector = Icons.Rounded.ThumbUpOffAlt,
                             contentDescription = "点赞",
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = comment.likes.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         )
                     }
                 }
                 if (canOpenReplies) {
-                    val replyLabel = if (comment.replyCount > 0) "${comment.replyCount} 条回复" else "查看回复"
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
+                    val replyLabel = if (comment.replyCount > 0) {
+                        "查看全部 ${comment.replyCount} 条回复 ›"
+                    } else {
+                        "查看回复 ›"
+                    }
+                    Text(
+                        text = replyLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         color = if (isEink) {
-                            MaterialTheme.colorScheme.surface
+                            MaterialTheme.colorScheme.onSurface
                         } else {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-                        },
-                        border = if (isEink) {
-                            BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
-                        } else {
-                            null
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
                         },
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { onOpenReplies(comment) },
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onOpenReplies(comment) }
+                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 书籍详情页右侧滑出书评抽屉：
+ * - 首次展开时懒加载书评，支持手动刷新与分页「加载更多」。
+ * - 采用极简原生列表风格与 0.5dp 细分割线，适配 4 套主题。
+ */
+@Composable
+fun BookCommentsSideDrawer(
+    book: Book,
+    store: Store,
+    isOpen: Boolean,
+    openFraction: Float,
+    drawerWidth: Dp,
+    drawerWidthPx: Float,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isEink = LocalEinkMode.current
+    val scope = rememberCoroutineScope()
+    val supportsReplies = remember(book.sourceId) { CommentRepo.supportsReplies(book.sourceId) }
+
+    var comments by remember(book.url, book.sourceId) { mutableStateOf<List<BookComment>>(emptyList()) }
+    var totalCount by remember(book.url, book.sourceId) { mutableIntStateOf(0) }
+    var nextCursor by remember(book.url, book.sourceId) { mutableStateOf("") }
+    var hasMore by remember(book.url, book.sourceId) { mutableStateOf(false) }
+    var notice by remember(book.url, book.sourceId) { mutableStateOf("") }
+    var loading by remember(book.url, book.sourceId) { mutableStateOf(false) }
+    var loadingMore by remember(book.url, book.sourceId) { mutableStateOf(false) }
+    var error by remember(book.url, book.sourceId) { mutableStateOf("") }
+    var loadedOnce by remember(book.url, book.sourceId) { mutableStateOf(false) }
+    var activeReplyComment by remember(book.url, book.sourceId) { mutableStateOf<BookComment?>(null) }
+    var loadJob by remember(book.url, book.sourceId) { mutableStateOf<Job?>(null) }
+
+    fun loadBookComments(cursor: String = "", append: Boolean = false, forceRefresh: Boolean = false) {
+        val targetBook = book
+        if (!append) loadJob?.cancel()
+        loadJob = scope.launch {
+            if (append) {
+                loadingMore = true
+            } else {
+                loading = true
+                error = ""
+            }
+            val result = withContext(Dispatchers.IO) {
+                CommentRepo.getBookComments(
+                    book = targetBook,
+                    cursor = cursor,
+                    forceRefresh = forceRefresh,
+                    store = store,
+                )
+            }
+            if (book.url != targetBook.url || book.sourceId != targetBook.sourceId) return@launch
+            result.onSuccess { page ->
+                comments = if (append) {
+                    (comments + page.comments).distinctBy { "${it.id}_${it.timeMs}_${it.content.hashCode()}" }
+                } else {
+                    page.comments
+                }
+                if (page.totalCount > 0) totalCount = page.totalCount
+                nextCursor = page.nextCursor
+                hasMore = page.hasMore && page.nextCursor.isNotBlank()
+                notice = page.notice
+                error = ""
+                loadedOnce = true
+            }.onFailure { err ->
+                if (!append) {
+                    error = err.message?.takeIf { it.isNotBlank() } ?: "书评加载失败"
+                }
+                loadedOnce = true
+            }
+            loading = false
+            loadingMore = false
+        }
+    }
+
+    DisposableEffect(book.url, book.sourceId) {
+        onDispose { loadJob?.cancel() }
+    }
+
+    LaunchedEffect(isOpen, book.url, book.sourceId) {
+        if (isOpen && !loadedOnce && !loading) {
+            loadBookComments(cursor = "", append = false, forceRefresh = false)
+        }
+    }
+
+    val clampedFraction = openFraction.coerceIn(0f, 1f)
+    if (clampedFraction > 0.001f || isOpen) {
+        val scrimAlpha = if (isEink) 0.16f * clampedFraction else 0.42f * clampedFraction
+        Box(modifier = modifier.fillMaxSize()) {
+            // 半透明遮罩（点击关闭抽屉）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClose,
+                    ),
+            )
+
+            // 右侧滑出书评面板
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(drawerWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        translationX = (1f - clampedFraction) * drawerWidthPx
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = if (isEink) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))
+                } else {
+                    null
+                },
+                shadowElevation = if (isEink) 0.dp else 12.dp,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                ) {
+                    // 顶部栏：书评标题 + 总数 + 刷新 + 关闭
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChatBubbleOutline,
-                                contentDescription = "回复",
-                                modifier = Modifier.size(14.dp),
-                                tint = if (isEink) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "书评",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val shownCount = if (totalCount > 0) totalCount else comments.size
+                        if (shownCount > 0) {
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = replyLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isEink) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                                text = "$shownCount 条",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        IconButton(
+                            onClick = { loadBookComments(cursor = "", append = false, forceRefresh = true) },
+                            enabled = !loading,
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新书评")
+                        }
+                        IconButton(onClick = onClose) {
+                            Icon(Icons.Rounded.Close, contentDescription = "关闭书评")
+                        }
+                    }
+
+                    CommentHairlineDivider()
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        if (notice.isNotBlank()) {
+                            item(key = "drawer_comments_notice") {
+                                CommentNoticeBanner(
+                                    notice = notice,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        when {
+                            loading && comments.isEmpty() -> {
+                                item(key = "drawer_comments_loading") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 36.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        SlimLoadingIndicator(message = "正在加载书评…", size = 76.dp)
+                                    }
+                                }
+                            }
+                            error.isNotBlank() && comments.isEmpty() -> {
+                                item(key = "drawer_comments_error") {
+                                    EmptyState(
+                                        title = "书评没加载出来",
+                                        subtitle = error,
+                                        action = {
+                                            Button(onClick = { loadBookComments(cursor = "", append = false, forceRefresh = true) }) {
+                                                Text("重试")
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            loadedOnce && comments.isEmpty() -> {
+                                item(key = "drawer_comments_empty") {
+                                    EmptyState(
+                                        title = "暂无书评",
+                                        subtitle = if (notice.isNotBlank()) notice else "这本书目前还没有书评，点击刷新试试",
+                                    )
+                                }
+                            }
+                            else -> {
+                                itemsIndexed(
+                                    items = comments,
+                                    key = { idx, item -> "drawer_comment_${idx}_${item.id}" },
+                                ) { idx, comment ->
+                                    BookCommentCard(
+                                        comment = comment,
+                                        supportsReplies = supportsReplies,
+                                        onOpenReplies = { activeReplyComment = it },
+                                    )
+                                    if (idx < comments.lastIndex) {
+                                        CommentHairlineDivider(Modifier.padding(horizontal = 16.dp))
+                                    }
+                                }
+                                if (hasMore) {
+                                    item(key = "drawer_comments_load_more") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 12.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { loadBookComments(cursor = nextCursor, append = true) },
+                                                enabled = !loadingMore,
+                                            ) {
+                                                if (loadingMore) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(14.dp),
+                                                        strokeWidth = 2.dp,
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                }
+                                                Text(if (loadingMore) "加载中…" else "加载更多")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    val replyTarget = activeReplyComment
+    if (replyTarget != null) {
+        CommentRepliesBottomSheet(
+            sourceId = book.sourceId,
+            book = book,
+            parentComment = replyTarget,
+            onDismiss = { activeReplyComment = null },
+        )
     }
 }
 
@@ -607,7 +838,7 @@ fun CommentRepliesBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                    .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -621,11 +852,12 @@ fun CommentRepliesBottomSheet(
                 }
             }
 
+            CommentHairlineDivider()
+
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 userScrollEnabled = LocalFlClashSheetScrollEnabled.current,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 item(key = "parent_comment") {
                     BookCommentCard(
@@ -636,15 +868,24 @@ fun CommentRepliesBottomSheet(
                 }
 
                 item(key = "replies_divider") {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 4.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    )
+                    if (isEink) {
+                        CommentHairlineDivider()
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        )
+                    }
                 }
 
                 if (notice.isNotBlank()) {
                     item(key = "replies_notice") {
-                        CommentNoticeBanner(notice = notice)
+                        CommentNoticeBanner(
+                            notice = notice,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                     }
                 }
 
@@ -694,19 +935,22 @@ fun CommentRepliesBottomSheet(
                         itemsIndexed(
                             items = replies,
                             key = { idx, item -> "reply_${idx}_${item.id}" },
-                        ) { _, reply ->
+                        ) { idx, reply ->
                             BookCommentCard(
                                 comment = reply,
                                 supportsReplies = false,
                                 onOpenReplies = {},
                             )
+                            if (idx < replies.lastIndex) {
+                                CommentHairlineDivider(Modifier.padding(horizontal = 16.dp))
+                            }
                         }
                         if (hasMore) {
                             item(key = "replies_load_more") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 6.dp),
+                                        .padding(vertical = 12.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     OutlinedButton(
@@ -811,7 +1055,7 @@ fun ChapterCommentsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+                    .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -852,17 +1096,19 @@ fun ChapterCommentsBottomSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            CommentHairlineDivider()
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 userScrollEnabled = LocalFlClashSheetScrollEnabled.current,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 if (notice.isNotBlank()) {
                     item(key = "chapter_comments_notice") {
-                        CommentNoticeBanner(notice = notice)
+                        CommentNoticeBanner(
+                            notice = notice,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                     }
                 }
 
@@ -904,19 +1150,22 @@ fun ChapterCommentsBottomSheet(
                         itemsIndexed(
                             items = comments,
                             key = { idx, item -> "ch_comment_${idx}_${item.id}" },
-                        ) { _, comment ->
+                        ) { idx, comment ->
                             BookCommentCard(
                                 comment = comment,
                                 supportsReplies = supportsReplies,
                                 onOpenReplies = { activeReplyComment = it },
                             )
+                            if (idx < comments.lastIndex) {
+                                CommentHairlineDivider(Modifier.padding(horizontal = 16.dp))
+                            }
                         }
                         if (hasMore) {
                             item(key = "chapter_comments_load_more") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 6.dp),
+                                        .padding(vertical = 12.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     OutlinedButton(

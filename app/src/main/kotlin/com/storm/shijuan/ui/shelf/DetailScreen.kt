@@ -8,17 +8,23 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,7 +61,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent as MiuixBasicComponent
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import com.storm.shijuan.data.core.ShijuanDeepLink
 import com.storm.shijuan.data.model.Book
-import com.storm.shijuan.data.model.BookComment
 import com.storm.shijuan.data.model.Chapter
 import com.storm.shijuan.data.network.Net
 import com.storm.shijuan.data.network.Offline
@@ -74,16 +80,13 @@ import com.storm.shijuan.ui.CoverCache
 import com.storm.shijuan.ui.components.AdaptiveDialog
 import com.storm.shijuan.ui.components.AdaptiveLinearProgressIndicator
 import com.storm.shijuan.ui.components.AdaptiveModalBottomSheet
-import com.storm.shijuan.ui.components.BookCommentCard
+import com.storm.shijuan.ui.components.BookCommentsSideDrawer
 import com.storm.shijuan.ui.components.BookCover
-import com.storm.shijuan.ui.components.CommentNoticeBanner
-import com.storm.shijuan.ui.components.CommentRepliesBottomSheet
 import com.storm.shijuan.ui.components.EmptyState
 import com.storm.shijuan.ui.components.FinishedDateDialog
 import com.storm.shijuan.ui.components.FlClashModalBottomSheet
 import com.storm.shijuan.ui.components.HapticUtil
 import com.storm.shijuan.ui.components.LocalFlClashSheetScrollEnabled
-import com.storm.shijuan.ui.components.MiuixSegmentedPicker
 import com.storm.shijuan.ui.components.PrismDropdownMenu
 import com.storm.shijuan.ui.components.SlimLoadingIndicator
 import com.storm.shijuan.ui.components.TinyTag
@@ -129,73 +132,30 @@ fun DetailScreen(
     var requestId by remember(book.url) { mutableIntStateOf(0) }
     var loadJob by remember(book.url) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    // 书评状态（切换书籍或自动换源后自动重置，仅在切到「书评」Tab 时懒加载）
+    // 书评右侧滑出抽屉状态（切换书籍或自动换源后自动重置，仅首次展开时懒加载）
+    val isEink = LocalEinkMode.current
     val supportsComments = remember(full.sourceId) { CommentRepo.supportsBookComments(full.sourceId) }
-    val supportsCommentReplies = remember(full.sourceId) { CommentRepo.supportsReplies(full.sourceId) }
-    var detailTab by remember(full.url, full.sourceId) { mutableIntStateOf(0) } // 0 = 目录, 1 = 书评
-    var bookComments by remember(full.url, full.sourceId) { mutableStateOf<List<BookComment>>(emptyList()) }
-    var commentTotalCount by remember(full.url, full.sourceId) { mutableIntStateOf(0) }
-    var commentNextCursor by remember(full.url, full.sourceId) { mutableStateOf("") }
-    var commentHasMore by remember(full.url, full.sourceId) { mutableStateOf(false) }
-    var commentNotice by remember(full.url, full.sourceId) { mutableStateOf("") }
-    var commentLoading by remember(full.url, full.sourceId) { mutableStateOf(false) }
-    var commentLoadingMore by remember(full.url, full.sourceId) { mutableStateOf(false) }
-    var commentError by remember(full.url, full.sourceId) { mutableStateOf("") }
-    var commentLoadedOnce by remember(full.url, full.sourceId) { mutableStateOf(false) }
-    var activeReplyComment by remember(full.url, full.sourceId) { mutableStateOf<BookComment?>(null) }
-    var commentLoadJob by remember(full.url, full.sourceId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var commentsDrawerOpen by remember(full.url, full.sourceId) { mutableStateOf(false) }
+    val commentsDrawerProgress = remember(full.url, full.sourceId) { Animatable(0f) }
 
-    fun loadBookComments(cursor: String = "", append: Boolean = false, forceRefresh: Boolean = false) {
-        if (!supportsComments) return
-        val targetBook = full
-        if (!append) commentLoadJob?.cancel()
-        commentLoadJob = scope.launch {
-            if (append) {
-                commentLoadingMore = true
+    fun animateCommentsDrawer(open: Boolean, initialVelocity: Float = 0f) {
+        commentsDrawerOpen = open
+        val target = if (open) 1f else 0f
+        scope.launch {
+            if (isEink) {
+                commentsDrawerProgress.snapTo(target)
             } else {
-                commentLoading = true
-                commentError = ""
-            }
-            val result = withContext(Dispatchers.IO) {
-                CommentRepo.getBookComments(
-                    book = targetBook,
-                    cursor = cursor,
-                    forceRefresh = forceRefresh,
-                    store = store,
+                commentsDrawerProgress.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                    initialVelocity = initialVelocity,
                 )
             }
-            if (full.url != targetBook.url || full.sourceId != targetBook.sourceId) return@launch
-            result.onSuccess { page ->
-                bookComments = if (append) {
-                    (bookComments + page.comments).distinctBy { "${it.id}_${it.timeMs}_${it.content.hashCode()}" }
-                } else {
-                    page.comments
-                }
-                if (page.totalCount > 0) commentTotalCount = page.totalCount
-                commentNextCursor = page.nextCursor
-                commentHasMore = page.hasMore && page.nextCursor.isNotBlank()
-                commentNotice = page.notice
-                commentError = ""
-                commentLoadedOnce = true
-            }.onFailure { err ->
-                if (!append) {
-                    commentError = err.message?.takeIf { it.isNotBlank() } ?: "书评加载失败"
-                }
-                commentLoadedOnce = true
-            }
-            commentLoading = false
-            commentLoadingMore = false
         }
     }
 
-    DisposableEffect(full.url, full.sourceId) {
-        onDispose { commentLoadJob?.cancel() }
-    }
-
-    LaunchedEffect(detailTab, full.url, full.sourceId, supportsComments) {
-        if (detailTab == 1 && supportsComments && !commentLoadedOnce && !commentLoading) {
-            loadBookComments(cursor = "", append = false, forceRefresh = false)
-        }
+    BackHandler(enabled = supportsComments && commentsDrawerOpen) {
+        animateCommentsDrawer(open = false)
     }
 
     val chapterList = remember(toc, tocQuery, orderAscending) {
@@ -408,7 +368,40 @@ fun DetailScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val density = LocalDensity.current
+        val commentsDrawerWidth = minOf(maxWidth * 0.88f, 420.dp)
+        val commentsDrawerWidthPx = remember(commentsDrawerWidth, density) {
+            with(density) { commentsDrawerWidth.toPx() }.coerceAtLeast(1f)
+        }
+        val commentsDragState = rememberDraggableState { delta ->
+            if (!supportsComments) return@rememberDraggableState
+            val next = (commentsDrawerProgress.value - delta / commentsDrawerWidthPx).coerceIn(0f, 1f)
+            scope.launch { commentsDrawerProgress.snapTo(next) }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .draggable(
+                    state = commentsDragState,
+                    orientation = Orientation.Horizontal,
+                    enabled = supportsComments && !showToc && verifyTarget == null,
+                    onDragStopped = { velocity ->
+                        val progress = commentsDrawerProgress.value
+                        val shouldOpen = when {
+                            velocity < -650f -> true
+                            velocity > 650f -> false
+                            commentsDrawerOpen -> progress >= 0.72f
+                            else -> progress > 0.28f
+                        }
+                        animateCommentsDrawer(
+                            open = shouldOpen,
+                            initialVelocity = (-velocity / commentsDrawerWidthPx).coerceIn(-6f, 6f),
+                        )
+                    },
+                ),
+        ) {
         if (verifyTarget != null) {
             CloudflareVerifyDialog(
                 url = verifyTarget!!.base,
@@ -670,6 +663,15 @@ fun DetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.width(2.dp))
+                    }
+                    if (supportsComments) {
+                        IconButton(onClick = { animateCommentsDrawer(open = true) }) {
+                            Icon(
+                                Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = "书评",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
                     }
                     if (!full.isLocalOrImported) {
                         IconButton(
@@ -1035,30 +1037,7 @@ fun DetailScreen(
                         )
                     }
 
-                    if (supportsComments) {
-                        item(key = "detail_tab_switcher") {
-                            val tocTabLabel = if (toc.isNotEmpty()) "目录 (${toc.size})" else "目录"
-                            val loadedCommentCount = if (commentTotalCount > 0) commentTotalCount else bookComments.size
-                            val commentTabLabel = if (loadedCommentCount > 0) "书评 ($loadedCommentCount)" else "书评"
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                            ) {
-                                MiuixSegmentedPicker(
-                                    items = listOf(
-                                        0 to tocTabLabel,
-                                        1 to commentTabLabel,
-                                    ),
-                                    selectedItem = detailTab,
-                                    onSelect = { detailTab = it },
-                                )
-                            }
-                        }
-                    }
-
-                    // 目录预览 / 加载 / 错误状态 vs 书评列表
-                    if (!supportsComments || detailTab == 0) {
+                    // 目录预览 / 加载 / 错误状态
                     if (loading) {
                         item(key = "toc_loading") {
                             val wenku8Aid = remember(full.url, full.sourceId) {
@@ -1218,116 +1197,6 @@ fun DetailScreen(
                             }
                         }
                     }
-                    } else {
-                        // ── 书评 Tab（直接在统一 LazyColumn 内渲染，封面与简介可一起滚出屏幕） ──
-                        item(key = "comments_toolbar") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val shownTotal = if (commentTotalCount > 0) commentTotalCount else bookComments.size
-                                Text(
-                                    text = if (shownTotal > 0) "共 $shownTotal 条书评" else "书评",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = { loadBookComments(cursor = "", append = false, forceRefresh = true) },
-                                    enabled = !commentLoading,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("刷新", fontSize = 12.sp)
-                                }
-                            }
-                        }
-
-                        if (commentNotice.isNotBlank()) {
-                            item(key = "comments_notice") {
-                                CommentNoticeBanner(
-                                    notice = commentNotice,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-
-                        when {
-                            commentLoading && bookComments.isEmpty() -> {
-                                item(key = "comments_loading") {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 32.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        SlimLoadingIndicator(message = "正在加载书评…", size = 76.dp)
-                                    }
-                                }
-                            }
-                            commentError.isNotBlank() && bookComments.isEmpty() -> {
-                                item(key = "comments_error") {
-                                    EmptyState(
-                                        title = "书评没加载出来",
-                                        subtitle = commentError,
-                                        action = {
-                                            Button(onClick = { loadBookComments(cursor = "", append = false, forceRefresh = true) }) {
-                                                Text("重试")
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-                            bookComments.isEmpty() -> {
-                                item(key = "comments_empty") {
-                                    EmptyState(
-                                        title = "暂无书评",
-                                        subtitle = if (commentNotice.isNotBlank()) commentNotice else "这本书目前还没有书评，点击刷新试试",
-                                    )
-                                }
-                            }
-                            else -> {
-                                itemsIndexed(
-                                    items = bookComments,
-                                    key = { idx, item -> "book_comment_${idx}_${item.id}" },
-                                ) { _, comment ->
-                                    BookCommentCard(
-                                        comment = comment,
-                                        supportsReplies = supportsCommentReplies,
-                                        onOpenReplies = { activeReplyComment = it },
-                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp),
-                                    )
-                                }
-                                if (commentHasMore) {
-                                    item(key = "comments_load_more") {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 20.dp, vertical = 10.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = { loadBookComments(cursor = commentNextCursor, append = true) },
-                                                enabled = !commentLoadingMore,
-                                            ) {
-                                                if (commentLoadingMore) {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(14.dp),
-                                                        strokeWidth = 2.dp,
-                                                    )
-                                                    Spacer(Modifier.width(8.dp))
-                                                }
-                                                Text(if (commentLoadingMore) "加载中…" else "加载更多")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1340,17 +1209,20 @@ fun DetailScreen(
                 onClose = { showExport = false },
             )
         }
-    }
 
-    // 楼中楼回复弹窗（提升至 LazyColumn 外部）
-    val replyComment = activeReplyComment
-    if (replyComment != null) {
-        CommentRepliesBottomSheet(
-            sourceId = full.sourceId,
-            book = full,
-            parentComment = replyComment,
-            onDismiss = { activeReplyComment = null },
-        )
+        // 右侧滑出书评抽屉（仅在支持书评的书源启用，首次展开懒加载）
+        if (supportsComments) {
+            BookCommentsSideDrawer(
+                book = full,
+                store = store,
+                isOpen = commentsDrawerOpen,
+                openFraction = commentsDrawerProgress.value,
+                drawerWidth = commentsDrawerWidth,
+                drawerWidthPx = commentsDrawerWidthPx,
+                onClose = { animateCommentsDrawer(open = false) },
+            )
+        }
+        }
     }
 
     // 全屏目录抽屉
