@@ -59,6 +59,7 @@ fun ThemeSettingsScreen(store: Store, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             GlobalFontSettingsCard(store = store)
+            NewYear2027WallpaperCard(store = store)
             ThemeSettingsCard(
                 currentStyle = store.currentThemeStyle,
                 onStyleChange = { store.setAppThemeStyle(it) },
@@ -66,6 +67,61 @@ fun ThemeSettingsScreen(store: Store, onBack: () -> Unit) {
                 onModeChange = { store.setAppThemeMode(it) },
                 customSeedColor = store.customThemeSeedColor,
                 onCustomSeedColorChange = { store.saveCustomThemeSeedColor(it) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun NewYear2027WallpaperCard(store: Store) {
+    val ctx = LocalContext.current
+    val isVeteran = remember(ctx, store.shelfTick, store.comicTick, store.finishedTick) {
+        com.storm.shijuan.data.core.NewYear2027Manager.isVeteranUser(ctx, store)
+    }
+    if (!isVeteran) return
+    val enabled = remember(store.newYearBgTick) { store.newYear2027BgEnabled() }
+    val isEink = LocalEinkMode.current
+
+    MiuixCardGroup {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(id = com.storm.shijuan.R.drawable.bg_new_year_2027_landscape),
+                contentDescription = "欢度 2027 背景预览",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .width(84.dp)
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(
+                        width = 1.dp,
+                        color = Color(0xFFE7C17A).copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(12.dp),
+                    ),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "老用户限定 · 欢度 2027！",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (isEink) "墨水屏模式下暂不显示壁纸" else "开启新年限定全局主题壁纸",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = enabled,
+                onCheckedChange = { store.setNewYear2027BgEnabled(it) },
             )
         }
     }
@@ -344,8 +400,11 @@ private fun ThemeSettingsCard(
 
             // 预设种子色块列表
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ThemePresets.list.forEach { preset ->

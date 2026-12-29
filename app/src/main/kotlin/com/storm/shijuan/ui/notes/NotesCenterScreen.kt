@@ -122,9 +122,16 @@ fun NotesCenterScreen(
             ObsidianVaultSync.resolveBookMeta(store, s.bookUrl, list) to list
         }
 
+    val nyBgActive = com.storm.shijuan.ui.components.LocalNewYear2027BgActive.current
     Scaffold(
+        containerColor = if (nyBgActive) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = if (nyBgActive) {
+                    TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
+                } else {
+                    TopAppBarDefaults.topAppBarColors()
+                },
                 title = {
                     Column {
                         Text("阅读笔记", fontWeight = FontWeight.Bold)

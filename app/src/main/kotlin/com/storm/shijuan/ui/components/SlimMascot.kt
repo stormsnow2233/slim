@@ -198,6 +198,22 @@ object SlimMascotTips {
         return lines[idx]
     }
 
+    const val NEW_YEAR_2027_SPLASH_SUBTITLE = "2027 新年快乐 · 岁启新卷"
+
+    val newYear2027ShelfQuotes = listOf(
+        "2027 新年快乐！岁启新卷，今年也一起看更多好书吧♡",
+        "新年第一页已经翻开啦✨ 愿你 2027 万事顺遂、书荒退散！",
+        "跨年快乐~ SLIM酱已经帮你把 2027 的书架收拾得漂漂亮亮啦♡",
+        "新岁平安喜乐！累了就窝在被窝里，陪我一起读几章好故事吧~",
+    )
+
+    fun splashGreeting(nowMs: Long = System.currentTimeMillis()): String =
+        if (com.storm.shijuan.data.core.NewYear2027Manager.isHolidayWindow(nowMs)) {
+            NEW_YEAR_2027_SPLASH_SUBTITLE
+        } else {
+            timeGreeting()
+        }
+
     fun timeGreeting(): String {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         return when (hour) {
@@ -249,7 +265,7 @@ fun SlimSplashOverlay(
             if (easterEgg && launchCount > 0) {
                 SlimMascotTips.easterEggGreeting(launchCount)
             } else {
-                SlimMascotTips.timeGreeting()
+                SlimMascotTips.splashGreeting()
             }
         }
         val badgeText = remember(easterEgg, launchCount) {
@@ -411,13 +427,22 @@ fun SlimShelfCompanionCard(
     val ctx = LocalContext.current
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !LocalEinkMode.current
 
+    val isHoliday2027 = remember { com.storm.shijuan.data.core.NewYear2027Manager.isHolidayWindow() }
     var exprIndex by remember { mutableIntStateOf(Random.nextInt(SLIM_EXPRESSIONS.size)) }
-    var quotePick by remember { mutableIntStateOf(Random.nextInt(2)) }
+    var quotePick by remember {
+        mutableIntStateOf(
+            Random.nextInt(
+                if (isHoliday2027) SlimMascotTips.newYear2027ShelfQuotes.size else 2,
+            ),
+        )
+    }
     var tapPulse by remember { mutableIntStateOf(0) }
 
     val item = SLIM_EXPRESSIONS[exprIndex]
-    val quote = remember(exprIndex, quotePick, totalBookCount) {
-        if (totalBookCount == 0 && tapPulse == 0) {
+    val quote = remember(exprIndex, quotePick, totalBookCount, isHoliday2027) {
+        if (isHoliday2027) {
+            SlimMascotTips.newYear2027ShelfQuotes[quotePick % SlimMascotTips.newYear2027ShelfQuotes.size]
+        } else if (totalBookCount == 0 && tapPulse == 0) {
             "书架还是空空的呀，快点挑一本好书进来吧♡"
         } else {
             item.quotes[quotePick % item.quotes.size]
@@ -451,7 +476,11 @@ fun SlimShelfCompanionCard(
                     HapticUtil.tick(ctx)
                     val next = (exprIndex + 1 + Random.nextInt(SLIM_EXPRESSIONS.size - 1)) % SLIM_EXPRESSIONS.size
                     exprIndex = next
-                    quotePick = Random.nextInt(SLIM_EXPRESSIONS[next].quotes.size)
+                    quotePick = if (isHoliday2027) {
+                        (quotePick + 1) % SlimMascotTips.newYear2027ShelfQuotes.size
+                    } else {
+                        Random.nextInt(SLIM_EXPRESSIONS[next].quotes.size)
+                    }
                     tapPulse++
                 }
                 .padding(horizontal = 12.dp, vertical = 10.dp),

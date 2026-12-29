@@ -326,7 +326,12 @@ fun ComicDetailScreen(
         )
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val nyBgActive = com.storm.shijuan.ui.components.LocalNewYear2027BgActive.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (nyBgActive) Color.Transparent else MaterialTheme.colorScheme.background),
+    ) {
         LazyColumn(
             contentPadding = PaddingValues(bottom = 32.dp),
             modifier = Modifier.fillMaxSize(),

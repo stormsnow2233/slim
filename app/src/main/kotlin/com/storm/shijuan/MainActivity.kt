@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
                         onDeepLinkConsumed = { pendingDeepLink = null },
                         clipboardLinkPrompt = clipboardLinkPrompt,
                         onDismissClipboardPrompt = { clipboardLinkPrompt = null },
+                        splashVisible = showMascotSplash,
                     )
                     SlimSplashOverlay(
                         visible = showMascotSplash,

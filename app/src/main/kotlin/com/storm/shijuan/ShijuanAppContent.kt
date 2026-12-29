@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.storm.shijuan.data.core.NewYear2027Manager
 import com.storm.shijuan.data.core.ReleaseInfo
 import com.storm.shijuan.data.core.ShijuanDeepLinkTarget
 import com.storm.shijuan.data.core.UpdateManager
@@ -27,6 +28,10 @@ import com.storm.shijuan.data.storage.NovelDownloader
 import com.storm.shijuan.data.storage.Store
 import com.storm.shijuan.data.sync.CloudSyncManager
 import com.storm.shijuan.ui.comic.*
+import com.storm.shijuan.ui.components.LocalNewYear2027BgActive
+import com.storm.shijuan.ui.components.NewYear2027GlobalBackground
+import com.storm.shijuan.ui.components.NewYear2027GreetingDialog
+import com.storm.shijuan.ui.components.saveNewYear2027Card
 import com.storm.shijuan.ui.notes.BookNotesScreen
 import com.storm.shijuan.ui.notes.NotesCenterScreen
 import com.storm.shijuan.ui.reader.ReaderScreen
@@ -49,6 +54,7 @@ fun ShijuanApp(
     onDeepLinkConsumed: () -> Unit = {},
     clipboardLinkPrompt: ShijuanDeepLinkTarget? = null,
     onDismissClipboardPrompt: () -> Unit = {},
+    splashVisible: Boolean = false,
 ) {
     val ctx = LocalContext.current
     remember { ComicDownloader.init(ctx.applicationContext, store); 0 }
@@ -233,12 +239,57 @@ fun ShijuanApp(
 
     val isPrismTheme = LocalAppThemeStyle.current == AppThemeStyle.Prism
     val isEinkTop = LocalEinkMode.current
+    val isReaderRoute = route is Route.Reader || route is Route.ComicRead
+    val isVeteranUser = remember(ctx, store.shelfTick, store.comicTick, store.finishedTick) {
+        NewYear2027Manager.isVeteranUser(ctx, store)
+    }
+    val nyBgEnabled = remember(store.newYearBgTick) { store.newYear2027BgEnabled() }
+    val nyBgActive = nyBgEnabled && !isReaderRoute && !isEinkTop && isVeteranUser
+
+    var showNewYear2027Dialog by remember { mutableStateOf(false) }
+    LaunchedEffect(splashVisible) {
+        if (!splashVisible && NewYear2027Manager.shouldShowGreetingDialog(store)) {
+            showNewYear2027Dialog = true
+        }
+    }
+    if (showNewYear2027Dialog) {
+        val summary2026 = remember(ctx, store.shelfTick, store.comicTick, store.finishedTick) {
+            NewYear2027Manager.compute2026Summary(ctx, store)
+        }
+        NewYear2027GreetingDialog(
+            isVeteran = isVeteranUser,
+            summary2026 = summary2026,
+            onSaveCard = {
+                uiScope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        saveNewYear2027Card(ctx, summary2026)
+                    }
+                    android.widget.Toast.makeText(
+                        ctx,
+                        if (saved) "已保存 2027 贺卡到相册" else "保存失败，请稍后重试",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+            onEnableBgAndDismiss = {
+                store.setNewYear2027BgEnabled(true)
+                store.markNewYear2027GreetingShown()
+                showNewYear2027Dialog = false
+            },
+            onDismissOnly = {
+                store.markNewYear2027GreetingShown()
+                showNewYear2027Dialog = false
+            },
+        )
+    }
+
     val drawerOpenProgress by animateFloatAsState(
         targetValue = if (drawerState.targetValue == DrawerValue.Open) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
         label = "drawerOpen",
     )
 
+    CompositionLocalProvider(LocalNewYear2027BgActive provides nyBgActive) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         // 主界面允许从屏幕左边缘轻划拉出侧边栏
@@ -275,7 +326,7 @@ fun ShijuanApp(
         val showOfflineBar = !online && route !is Route.Reader && route !is Route.ComicRead
         val drawerDepthActive = isPrismTheme && !isEinkTop && drawerOpenProgress > 0.001f
         val drawerCorner = (24f * drawerOpenProgress).dp
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
                 .then(
@@ -292,11 +343,18 @@ fun ShijuanApp(
                             }
                     } else Modifier
                 )
-                .then(
-                    if (showOfflineBar) Modifier.consumeWindowInsets(WindowInsets.statusBars)
-                    else Modifier
-                )
         ) {
+            if (nyBgActive) {
+                NewYear2027GlobalBackground(modifier = Modifier.fillMaxSize())
+            }
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (showOfflineBar) Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                        else Modifier
+                    )
+            ) {
             if (showOfflineBar) {
                 OfflineBar(onRetry = { Offline.refresh(ctx.applicationContext) })
             }
@@ -308,7 +366,9 @@ fun ShijuanApp(
                 val miuixEasing = remember { top.yukonga.miuix.kmp.anim.DecelerateEasing(1.5f) }
                 AnimatedContent(
                     targetState = route,
-                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(if (nyBgActive) Color.Transparent else MaterialTheme.colorScheme.background),
                     transitionSpec = {
                         if (isEinkMode) {
                             EnterTransition.None togetherWith ExitTransition.None
@@ -361,7 +421,7 @@ fun ShijuanApp(
                 ) { r ->
                     androidx.compose.material3.Surface(
                         modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.background,
+                        color = if (nyBgActive) Color.Transparent else MaterialTheme.colorScheme.background,
                     ) {
                         when (r) {
                         is Route.Main -> AnimatedContent(
@@ -686,7 +746,9 @@ fun ShijuanApp(
                     }
                 }
             }
+            }
         }
+    }
     }
 }
 

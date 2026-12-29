@@ -26,7 +26,8 @@ object ThemePresets {
         ThemeColorPreset("紫罗兰晶", Color(0xFF673AB7), "优雅深邃 质感典雅"),
         ThemeColorPreset("胭脂薄红", Color(0xFFD81B60), "明艳绮丽 活泼灵动"),
         ThemeColorPreset("青碧松石", Color(0xFF00897B), "清澈通透 宁静平缓"),
-        ThemeColorPreset("玄墨冷灰", Color(0xFF455A64), "低调理性 高级灰度")
+        ThemeColorPreset("玄墨冷灰", Color(0xFF455A64), "低调理性 高级灰度"),
+        ThemeColorPreset("岁朝赤金", Color(0xFFC83E37), "岁启新卷 赤金贺岁")
     )
 }
 

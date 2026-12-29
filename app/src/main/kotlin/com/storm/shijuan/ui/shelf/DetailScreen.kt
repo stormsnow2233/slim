@@ -368,7 +368,12 @@ fun DetailScreen(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val nyBgActive = com.storm.shijuan.ui.components.LocalNewYear2027BgActive.current
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(if (nyBgActive) Color.Transparent else MaterialTheme.colorScheme.background),
+    ) {
         val density = LocalDensity.current
         val commentsDrawerWidth = minOf(maxWidth * 0.88f, 420.dp)
         val commentsDrawerWidthPx = remember(commentsDrawerWidth, density) {

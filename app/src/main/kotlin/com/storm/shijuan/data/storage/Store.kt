@@ -1022,6 +1022,25 @@ class Store private constructor(
 
     fun getAppLaunchCount(): Int = sp.getInt("mascot_app_launch_count", 0)
 
+    // ── 2027 新年庆典状态（一次性祝福弹窗 + 老用户限定全局背景） ──
+    var newYearBgTick by mutableIntStateOf(0)
+        private set
+
+    fun newYear2027GreetingShown(): Boolean =
+        sp.getBoolean("new_year_2027_greeting_shown", false)
+
+    fun markNewYear2027GreetingShown() {
+        sp.edit().putBoolean("new_year_2027_greeting_shown", true).apply()
+    }
+
+    fun newYear2027BgEnabled(): Boolean =
+        sp.getBoolean("new_year_2027_bg_enabled", false)
+
+    fun setNewYear2027BgEnabled(enabled: Boolean) {
+        sp.edit().putBoolean("new_year_2027_bg_enabled", enabled).apply()
+        newYearBgTick++
+    }
+
     // ── 实验性功能：电子书模式（Kindle 墨水屏） ──
     var isEinkModeEnabled: Boolean by mutableStateOf(
         sp.getBoolean("eink_mode_enabled", false)
