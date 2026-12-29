@@ -16,6 +16,15 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
+ * 评论加载触发 Cloudflare 等站点安全验证时抛出的异常，供 UI 引导用户通过内置 WebView 完成验证。
+ */
+class CommentChallengeException(
+    val verifyUrl: String,
+    val sourceName: String,
+    message: String,
+) : IllegalStateException(message)
+
+/**
  * 多书源只读评论抓取与解析仓库。
  *
  * 支持书源：
@@ -24,12 +33,13 @@ import java.util.TimeZone
  * - `esjzone`：书评、章节评论（HTML 解析）
  * - `lnovel`：书评及内嵌回复（HTML 解析）
  * - `sfacg`：简评、回复（book.sfacg.com ashx AJAX JSON）
+ * - `wenku8`：书评列表与帖子楼层回复（GBK 论坛 HTML 解析）
  */
 object CommentRepo {
 
-    private val BOOK_COMMENT_SOURCES = setOf("fanqie", "qqreading", "esjzone", "lnovel", "sfacg")
+    private val BOOK_COMMENT_SOURCES = setOf("fanqie", "qqreading", "esjzone", "lnovel", "sfacg", "wenku8")
     private val CHAPTER_COMMENT_SOURCES = setOf("fanqie", "esjzone")
-    private val REPLY_COMMENT_SOURCES = setOf("fanqie", "qqreading", "sfacg")
+    private val REPLY_COMMENT_SOURCES = setOf("fanqie", "qqreading", "sfacg", "wenku8")
 
     private const val CACHE_TTL_MS = 10L * 60L * 1000L
     private const val CACHE_MAX_ENTRIES = 80
@@ -43,6 +53,10 @@ object CommentRepo {
     private val FANQIE_ITEM_ID_REGEX = Regex("""/reader/(\d+)""")
     private val QQ_BOOK_ID_REGEX = Regex("""book-detail/(\d+)""")
     private val ESJ_BARE_DOMAIN_REGEX = Regex("""^https?://esjzone\.cc(/|$)""", RegexOption.IGNORE_CASE)
+    private val WENKU8_RID_REGEX = Regex("""rid=(\d+)""")
+    private val WENKU8_UID_REGEX = Regex("""uid=(\d+)""")
+    private val WENKU8_PAGE_STATS_REGEX = Regex("""(\d+)\s*/\s*(\d+)""")
+    private val WENKU8_FLOOR_REGEX = Regex("""(\d+#)""")
     private val DIGITS_REGEX = Regex("""(\d+)""")
     private val BR_TAG_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
     private val PARAGRAPH_BREAK_REGEX = Regex("""</p>\s*<p[^>]*>""", RegexOption.IGNORE_CASE)
@@ -131,6 +145,7 @@ object CommentRepo {
                 "esjzone" -> fetchEsjComments(book.url, forceRefresh, store, tag)
                 "lnovel" -> fetchLnovelComments(book.url, forceRefresh, tag)
                 "sfacg" -> fetchSfacgBookComments(book, cursor, count, forceRefresh, tag)
+                "wenku8" -> fetchWenku8BookComments(book, cursor, forceRefresh, tag)
                 else -> error("不支持的书源：$sourceId")
             }
         }.onSuccess { page ->
@@ -188,6 +203,7 @@ object CommentRepo {
                 "fanqie" -> fetchFanqieReplies(book, commentId, cursor, count, tag)
                 "qqreading" -> fetchQqReplies(book, commentId, cursor, forceRefresh, tag)
                 "sfacg" -> fetchSfacgReplies(book, commentId, cursor, count, forceRefresh, tag)
+                "wenku8" -> fetchWenku8Replies(book, commentId, cursor, forceRefresh, tag)
                 else -> error("不支持的书源：$sourceId")
             }
         }.onSuccess { page ->
@@ -812,6 +828,205 @@ object CommentRepo {
             comments = replies,
             totalCount = replies.size,
             nextCursor = if (hasMore) (page + 1).toString() else "",
+            hasMore = hasMore,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    //  轻小说文库 wenku8（老式 GBK 论坛 HTML 书评与帖子楼层）
+    // ------------------------------------------------------------------
+
+    internal fun extractWenku8Aid(url: String): Int =
+        Wenku8Direct.extractAid(url)
+            ?: error("无法从轻小说文库链接提取书号：$url")
+
+    private fun wenku8AvatarUrl(uid: String): String {
+        val clean = uid.trim()
+        if (clean.isEmpty()) return ""
+        return "http://avatar.wenku8.com/${clean.take(3)}/$clean.jpg"
+    }
+
+    private fun isWenku8CloudflareBlocked(code: Int, body: String): Boolean {
+        if (Net.isCloudflareChallenge(code, body)) return true
+        if (code == 403 || code == 503) return true
+        if (body.contains("Just a moment", ignoreCase = true) && !body.contains("table", ignoreCase = true)) {
+            return true
+        }
+        return false
+    }
+
+    private fun fetchWenku8BookComments(
+        book: Book,
+        cursor: String,
+        forceRefresh: Boolean,
+        tag: Any?,
+    ): CommentPage {
+        val aid = extractWenku8Aid(book.url)
+        val page = cursor.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val url = "https://www.wenku8.net/modules/article/reviews.php?aid=$aid&type=all&page=$page"
+        val resp = Net.get(
+            url = url,
+            charset = "gbk",
+            referer = "https://www.wenku8.net/book/$aid.htm",
+            useCache = !forceRefresh,
+            forceRefresh = forceRefresh,
+            slow = true,
+            tag = tag,
+        )
+        if (isWenku8CloudflareBlocked(resp.code, resp.body)) {
+            throw CommentChallengeException(
+                verifyUrl = url,
+                sourceName = "轻小说文库",
+                message = "轻小说文库触发 Cloudflare 安全验证，请先完成验证后重试",
+            )
+        }
+        if (!resp.ok) error("轻小说文库书评加载失败（HTTP ${resp.code}）")
+        return parseWenku8BookCommentPage(resp.body, currentPage = page)
+    }
+
+    private fun fetchWenku8Replies(
+        book: Book,
+        commentId: String,
+        cursor: String,
+        forceRefresh: Boolean,
+        tag: Any?,
+    ): CommentPage {
+        val aid = runCatching { extractWenku8Aid(book.url) }.getOrNull()
+        val rid = commentId.trim()
+        if (rid.isEmpty()) error("无效的轻小说文库书评帖子编号")
+        val page = cursor.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val url = "https://www.wenku8.net/modules/article/reviewshow.php?rid=$rid&page=$page"
+        val referer = if (aid != null) {
+            "https://www.wenku8.net/modules/article/reviews.php?aid=$aid&type=all"
+        } else {
+            "https://www.wenku8.net/"
+        }
+        val resp = Net.get(
+            url = url,
+            charset = "gbk",
+            referer = referer,
+            useCache = !forceRefresh,
+            forceRefresh = forceRefresh,
+            slow = true,
+            tag = tag,
+        )
+        if (isWenku8CloudflareBlocked(resp.code, resp.body)) {
+            throw CommentChallengeException(
+                verifyUrl = url,
+                sourceName = "轻小说文库",
+                message = "轻小说文库触发 Cloudflare 安全验证，请先完成验证后重试",
+            )
+        }
+        if (!resp.ok) error("轻小说文库帖子详情加载失败（HTTP ${resp.code}）")
+        return parseWenku8ReplyPage(resp.body, rid = rid, currentPage = page)
+    }
+
+    private fun parseWenku8PageStats(doc: org.jsoup.nodes.Document, fallbackPage: Int): Pair<Int, Int> {
+        val statsText = doc.selectFirst("em#pagestats")?.text().orEmpty()
+        val match = WENKU8_PAGE_STATS_REGEX.find(statsText)
+        val cur = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: fallbackPage
+        val total = match?.groupValues?.getOrNull(2)?.toIntOrNull() ?: cur
+        return cur.coerceAtLeast(1) to total.coerceAtLeast(1)
+    }
+
+    internal fun parseWenku8BookCommentPage(html: String, currentPage: Int = 1): CommentPage {
+        val doc = Rules.parse(html).apply { outputSettings().prettyPrint(false) }
+        val (pageNum, totalPages) = parseWenku8PageStats(doc, currentPage)
+        val rows = doc.select("table.grid tr")
+        val comments = ArrayList<BookComment>(rows.size)
+        for (tr in rows) {
+            val a = tr.selectFirst("td.odd a[href*=reviewshow]") ?: continue
+            val rid = WENKU8_RID_REGEX.find(a.attr("href"))?.groupValues?.getOrNull(1) ?: continue
+            val title = a.text().trim()
+            // 过滤全站/版块置顶公告帖（如 [顶] 小说资源交流专贴）
+            if (title.isBlank() || title.startsWith("[顶]")) continue
+
+            val evenCells = tr.select("td.even")
+            val rv = evenCells.firstOrNull()?.text().orEmpty().split("/")
+            val replyCount = rv.firstOrNull()?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val timeText = evenCells.lastOrNull()?.text()?.trim().orEmpty()
+
+            val userLink = tr.selectFirst("td.odd a[href*=userpage]")
+            val uid = WENKU8_UID_REGEX.find(userLink?.attr("href").orEmpty())?.groupValues?.getOrNull(1).orEmpty()
+            val user = userLink?.text()?.trim().orEmpty().ifBlank { "匿名书友" }
+
+            comments.add(
+                BookComment(
+                    id = rid,
+                    user = user,
+                    avatar = wenku8AvatarUrl(uid),
+                    content = "",
+                    timeMs = parseCommentTimeMs(timeText),
+                    title = title,
+                    replyCount = replyCount,
+                ),
+            )
+        }
+        val hasMore = totalPages > pageNum
+        return CommentPage(
+            comments = comments,
+            totalCount = if (totalPages <= 1) comments.size else 0,
+            nextCursor = if (hasMore) (pageNum + 1).toString() else "",
+            hasMore = hasMore,
+        )
+    }
+
+    internal fun parseWenku8ReplyPage(
+        html: String,
+        rid: String = "",
+        currentPage: Int = 1,
+    ): CommentPage {
+        val doc = Rules.parse(html).apply { outputSettings().prettyPrint(false) }
+        val (pageNum, totalPages) = parseWenku8PageStats(doc, currentPage)
+        val tables = doc.select("table.grid")
+        val replies = ArrayList<BookComment>(tables.size)
+        for (t in tables) {
+            val body = t.selectFirst("td.even div[style*=text-align:left]") ?: continue
+            val bodyClone = body.clone()
+            var postTitle = ""
+            val firstStrong = bodyClone.selectFirst("strong")
+            if (firstStrong != null) {
+                val strongText = firstStrong.text().trim()
+                if (strongText.startsWith("主题：") || strongText.startsWith("主题:")) {
+                    postTitle = strongText.substringAfter("：").substringAfter(":").trim()
+                    firstStrong.remove()
+                }
+            }
+            val content = cleanCommentHtml(bodyClone.html()).ifBlank { cleanCommentHtml(body.html()) }
+            if (content.isBlank() && postTitle.isBlank()) continue
+
+            val userLink = t.selectFirst("td.odd a[href*=userpage]")
+            val uid = WENKU8_UID_REGEX.find(userLink?.attr("href").orEmpty())?.groupValues?.getOrNull(1).orEmpty()
+            val user = t.selectFirst("td.odd strong a")?.text()?.trim().orEmpty()
+                .ifBlank { userLink?.text()?.trim().orEmpty() }
+                .ifBlank { "匿名书友" }
+
+            val timeText = t.selectFirst("td.even div[style*=float:right]")?.text()
+                ?.substringBefore("|")
+                ?.trim()
+                .orEmpty()
+            val anchor = t.selectFirst("td.even a[name^=yid]")
+            val yid = anchor?.attr("name")?.trim().orEmpty()
+            val floor = WENKU8_FLOOR_REGEX.find(anchor?.text().orEmpty())?.groupValues?.getOrNull(1).orEmpty()
+
+            replies.add(
+                BookComment(
+                    id = yid.ifBlank { "w8_${rid}_${uid}_${floor.ifBlank { replies.size.toString() }}" },
+                    user = user,
+                    avatar = wenku8AvatarUrl(uid),
+                    content = content,
+                    timeMs = parseCommentTimeMs(timeText),
+                    floor = floor,
+                    title = postTitle,
+                    replyCount = 0,
+                ),
+            )
+        }
+        val hasMore = totalPages > pageNum
+        return CommentPage(
+            comments = replies,
+            totalCount = 0,
+            nextCursor = if (hasMore) (pageNum + 1).toString() else "",
             hasMore = hasMore,
         )
     }

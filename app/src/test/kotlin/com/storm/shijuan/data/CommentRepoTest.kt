@@ -23,10 +23,9 @@ class CommentRepoTest {
 
     @Test
     fun sourceCapabilityFlagsAndDirectHost() {
-        for (id in listOf("fanqie", "qqreading", "esjzone", "lnovel", "sfacg")) {
+        for (id in listOf("fanqie", "qqreading", "esjzone", "lnovel", "sfacg", "wenku8")) {
             assertTrue("Expected book comments support for $id", CommentRepo.supportsBookComments(id))
         }
-        assertFalse(CommentRepo.supportsBookComments("wenku8"))
         assertFalse(CommentRepo.supportsBookComments("local"))
 
         assertTrue(CommentRepo.supportsChapterComments("fanqie"))
@@ -34,10 +33,12 @@ class CommentRepoTest {
         assertFalse(CommentRepo.supportsChapterComments("qqreading"))
         assertFalse(CommentRepo.supportsChapterComments("lnovel"))
         assertFalse(CommentRepo.supportsChapterComments("sfacg"))
+        assertFalse(CommentRepo.supportsChapterComments("wenku8"))
 
         assertTrue(CommentRepo.supportsReplies("fanqie"))
         assertTrue(CommentRepo.supportsReplies("qqreading"))
         assertTrue(CommentRepo.supportsReplies("sfacg"))
+        assertTrue(CommentRepo.supportsReplies("wenku8"))
         assertFalse(CommentRepo.supportsReplies("esjzone"))
         assertFalse(CommentRepo.supportsReplies("lnovel"))
 
@@ -490,5 +491,112 @@ class CommentRepoTest {
             CommentRepo.parseCommentTimeMs("2026年03月10日"),
         )
         assertEquals(0L, CommentRepo.parseCommentTimeMs("invalid-date"))
+    }
+
+    @Test
+    fun parseWenku8BookCommentPageFiltersPinnedAndHandlesPaginationAndEmpty() {
+        val html = """
+            <html><body>
+            <table class="grid">
+              <tr><th>主题</th><th>回复/查看</th><th>发表人</th><th>发表时间</th></tr>
+              <tr>
+                <td class="odd"><a href="https://www.wenku8.net/modules/article/reviewshow.php?rid=100001">[顶]小说资源交流专贴</a></td>
+                <td align="center" class="even">99/9999</td>
+                <td align="center" class="odd"><a href="https://www.wenku8.net/userpage.php?uid=10001">管理员</a></td>
+                <td align="center" class="even">2022-07-19 10:00:00</td>
+              </tr>
+              <tr>
+                <td class="odd"><a href="https://www.wenku8.net/modules/article/reviewshow.php?rid=231840">沙发</a></td>
+                <td align="center" class="even">6/701</td>
+                <td align="center" class="odd"><a href="https://www.wenku8.net/userpage.php?uid=843242">天野阳菜</a></td>
+                <td align="center" class="even">2021-08-31 14:09:04</td>
+              </tr>
+            </table>
+            <div class="pagelink"><em id="pagestats">1/66</em></div>
+            </body></html>
+        """.trimIndent()
+
+        val page = CommentRepo.parseWenku8BookCommentPage(html, currentPage = 1)
+        assertEquals(1, page.comments.size)
+        assertTrue(page.hasMore)
+        assertEquals("2", page.nextCursor)
+        assertEquals(0, page.totalCount)
+
+        val first = page.comments[0]
+        assertEquals("231840", first.id)
+        assertEquals("沙发", first.title)
+        assertEquals("", first.content)
+        assertEquals(6, first.replyCount)
+        assertEquals("天野阳菜", first.user)
+        assertEquals("http://avatar.wenku8.com/843/843242.jpg", first.avatar)
+        assertEquals(shanghaiMs("yyyy-MM-dd HH:mm:ss", "2021-08-31 14:09:04"), first.timeMs)
+
+        val emptyHtml = """
+            <html><body>
+            <table class="grid">
+              <tr><td colspan="4">暂无书评</td></tr>
+            </table>
+            <div class="pagelink"><em id="pagestats">1/1</em></div>
+            </body></html>
+        """.trimIndent()
+        val emptyPage = CommentRepo.parseWenku8BookCommentPage(emptyHtml, currentPage = 1)
+        assertTrue(emptyPage.comments.isEmpty())
+        assertFalse(emptyPage.hasMore)
+        assertEquals("", emptyPage.nextCursor)
+        assertEquals(0, emptyPage.totalCount)
+    }
+
+    @Test
+    fun parseWenku8ReplyPageParsesMainPostAndFloors() {
+        val html = """
+            <html><body>
+            <table class="grid">
+              <tr>
+                <td class="odd"><strong><a href="/userpage.php?uid=843242">liu6102</a></strong></td>
+                <td class="even">
+                  <div style="float:right">2021-08-07 15:50:00 | <a name="yid836691">1#</a></div>
+                  <div style="width:100%;text-align:left;"><strong>主题：沙发</strong><br/>第一行正文<br>&nbsp;第二行正文</div>
+                </td>
+              </tr>
+            </table>
+            <table class="grid">
+              <tr>
+                <td class="odd"><strong><a href="/userpage.php?uid=123456">书友乙</a></strong></td>
+                <td class="even">
+                  <div style="float:right">2021-08-07 15:52:47 | <a name="yid836692">2#</a></div>
+                  <div style="width:100%;text-align:left;">确实好看<br/>支持一下</div>
+                </td>
+              </tr>
+            </table>
+            <div class="pagelink"><em id="pagestats">1/2</em></div>
+            </body></html>
+        """.trimIndent()
+
+        val page = CommentRepo.parseWenku8ReplyPage(html, rid = "231840", currentPage = 1)
+        assertEquals(2, page.comments.size)
+        assertTrue(page.hasMore)
+        assertEquals("2", page.nextCursor)
+
+        val mainPost = page.comments[0]
+        assertEquals("yid836691", mainPost.id)
+        assertEquals("1#", mainPost.floor)
+        assertEquals("沙发", mainPost.title)
+        assertEquals("liu6102", mainPost.user)
+        assertEquals("http://avatar.wenku8.com/843/843242.jpg", mainPost.avatar)
+        assertEquals("第一行正文\n 第二行正文", mainPost.content)
+        assertEquals(shanghaiMs("yyyy-MM-dd HH:mm:ss", "2021-08-07 15:50:00"), mainPost.timeMs)
+
+        val reply = page.comments[1]
+        assertEquals("yid836692", reply.id)
+        assertEquals("2#", reply.floor)
+        assertEquals("", reply.title)
+        assertEquals("书友乙", reply.user)
+        assertEquals("http://avatar.wenku8.com/123/123456.jpg", reply.avatar)
+        assertEquals("确实好看\n支持一下", reply.content)
+        assertEquals(shanghaiMs("yyyy-MM-dd HH:mm:ss", "2021-08-07 15:52:47"), reply.timeMs)
+
+        assertEquals(1, CommentRepo.extractWenku8Aid("https://www.wenku8.cc/book/1.htm"))
+        assertEquals(3000, CommentRepo.extractWenku8Aid("https://www.wenku8.net/novel/3/3000/122348.htm"))
+        assertEquals(3000, CommentRepo.extractWenku8Aid("wenku8://3000"))
     }
 }

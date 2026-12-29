@@ -66,8 +66,10 @@ import coil.compose.AsyncImage
 import com.storm.shijuan.data.model.Book
 import com.storm.shijuan.data.model.BookComment
 import com.storm.shijuan.data.model.Chapter
+import com.storm.shijuan.data.source.novel.CommentChallengeException
 import com.storm.shijuan.data.source.novel.CommentRepo
 import com.storm.shijuan.data.storage.Store
+import com.storm.shijuan.ui.sources.CloudflareVerifyDialog
 import com.storm.shijuan.ui.theme.AppThemeStyle
 import com.storm.shijuan.ui.theme.LocalAppThemeStyle
 import com.storm.shijuan.ui.theme.LocalEinkMode
@@ -239,16 +241,24 @@ fun BookCommentCard(
         val raw = comment.floor.trim()
         when {
             raw.isEmpty() -> ""
-            raw.startsWith("#") || raw.contains("楼") -> raw
+            raw.startsWith("#") || raw.endsWith("#") || raw.contains("楼") -> raw
             else -> "#$raw"
         }
     }
-    val canOpenReplies = supportsReplies && (comment.replyCount > 0 || comment.replies.isNotEmpty())
+    val isForumPost = comment.content.isBlank() && comment.title.isNotBlank()
+    val canOpenReplies = supportsReplies && (comment.replyCount > 0 || comment.replies.isNotEmpty() || isForumPost)
     val showFooter = comment.likes > 0 || canOpenReplies
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isForumPost && canOpenReplies) {
+                    Modifier.clickable { onOpenReplies(comment) }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         // 顶部栏：26dp 头像 + 用户名 + 作者徽章 + 楼层 + 右对齐时间
@@ -463,10 +473,11 @@ fun BookCommentCard(
                     }
                 }
                 if (canOpenReplies) {
-                    val replyLabel = if (comment.replyCount > 0) {
-                        "查看全部 ${comment.replyCount} 条回复 ›"
-                    } else {
-                        "查看回复 ›"
+                    val replyLabel = when {
+                        isForumPost && comment.replyCount > 0 -> "查看正文与 ${comment.replyCount} 条回复 ›"
+                        isForumPost -> "查看正文 ›"
+                        comment.replyCount > 0 -> "查看全部 ${comment.replyCount} 条回复 ›"
+                        else -> "查看回复 ›"
                     }
                     Text(
                         text = replyLabel,
@@ -516,6 +527,8 @@ fun BookCommentsSideDrawer(
     var loading by remember(book.url, book.sourceId) { mutableStateOf(false) }
     var loadingMore by remember(book.url, book.sourceId) { mutableStateOf(false) }
     var error by remember(book.url, book.sourceId) { mutableStateOf("") }
+    var challengeTarget by remember(book.url, book.sourceId) { mutableStateOf<CommentChallengeException?>(null) }
+    var showVerifyDialog by remember(book.url, book.sourceId) { mutableStateOf(false) }
     var loadedOnce by remember(book.url, book.sourceId) { mutableStateOf(false) }
     var activeReplyComment by remember(book.url, book.sourceId) { mutableStateOf<BookComment?>(null) }
     var loadJob by remember(book.url, book.sourceId) { mutableStateOf<Job?>(null) }
@@ -529,6 +542,7 @@ fun BookCommentsSideDrawer(
             } else {
                 loading = true
                 error = ""
+                challengeTarget = null
             }
             val result = withContext(Dispatchers.IO) {
                 CommentRepo.getBookComments(
@@ -550,10 +564,12 @@ fun BookCommentsSideDrawer(
                 hasMore = page.hasMore && page.nextCursor.isNotBlank()
                 notice = page.notice
                 error = ""
+                challengeTarget = null
                 loadedOnce = true
             }.onFailure { err ->
                 if (!append) {
                     error = err.message?.takeIf { it.isNotBlank() } ?: "书评加载失败"
+                    challengeTarget = err as? CommentChallengeException
                 }
                 loadedOnce = true
             }
@@ -684,11 +700,22 @@ fun BookCommentsSideDrawer(
                             error.isNotBlank() && comments.isEmpty() -> {
                                 item(key = "drawer_comments_error") {
                                     EmptyState(
-                                        title = "书评没加载出来",
+                                        title = if (challengeTarget != null) "需要安全验证" else "书评没加载出来",
                                         subtitle = error,
                                         action = {
-                                            Button(onClick = { loadBookComments(cursor = "", append = false, forceRefresh = true) }) {
-                                                Text("重试")
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (challengeTarget != null) {
+                                                    Button(onClick = { showVerifyDialog = true }) {
+                                                        Text("安全验证")
+                                                    }
+                                                    OutlinedButton(onClick = { loadBookComments(cursor = "", append = false, forceRefresh = true) }) {
+                                                        Text("重试")
+                                                    }
+                                                } else {
+                                                    Button(onClick = { loadBookComments(cursor = "", append = false, forceRefresh = true) }) {
+                                                        Text("重试")
+                                                    }
+                                                }
                                             }
                                         },
                                     )
@@ -748,12 +775,27 @@ fun BookCommentsSideDrawer(
         }
     }
 
+    val verifyChallenge = challengeTarget
+    if (showVerifyDialog && verifyChallenge != null) {
+        CloudflareVerifyDialog(
+            url = verifyChallenge.verifyUrl,
+            sourceName = verifyChallenge.sourceName,
+            store = store,
+            onDismiss = { showVerifyDialog = false },
+            onVerified = {
+                showVerifyDialog = false
+                loadBookComments(cursor = "", append = false, forceRefresh = true)
+            },
+        )
+    }
+
     val replyTarget = activeReplyComment
     if (replyTarget != null) {
         CommentRepliesBottomSheet(
             sourceId = book.sourceId,
             book = book,
             parentComment = replyTarget,
+            store = store,
             onDismiss = { activeReplyComment = null },
         )
     }
@@ -767,6 +809,7 @@ fun CommentRepliesBottomSheet(
     sourceId: String,
     book: Book,
     parentComment: BookComment,
+    store: Store? = null,
     onDismiss: () -> Unit,
 ) {
     val isEink = LocalEinkMode.current
@@ -775,7 +818,11 @@ fun CommentRepliesBottomSheet(
     val targetBook = remember(sourceId, book) {
         if (sourceId.isNotBlank() && book.sourceId != sourceId) book.copy(sourceId = sourceId) else book
     }
+    val isForumThread = remember(parentComment.id, parentComment.content, parentComment.title) {
+        parentComment.content.isBlank() && parentComment.title.isNotBlank()
+    }
 
+    var resolvedParent by remember(parentComment.id, sourceId) { mutableStateOf(parentComment) }
     var replies by remember(parentComment.id, sourceId) { mutableStateOf<List<BookComment>>(emptyList()) }
     var totalCount by remember(parentComment.id, sourceId) { mutableIntStateOf(parentComment.replyCount) }
     var nextCursor by remember(parentComment.id, sourceId) { mutableStateOf("") }
@@ -784,6 +831,8 @@ fun CommentRepliesBottomSheet(
     var loading by remember(parentComment.id, sourceId) { mutableStateOf(true) }
     var loadingMore by remember(parentComment.id, sourceId) { mutableStateOf(false) }
     var error by remember(parentComment.id, sourceId) { mutableStateOf("") }
+    var challengeTarget by remember(parentComment.id, sourceId) { mutableStateOf<CommentChallengeException?>(null) }
+    var showVerifyDialog by remember(parentComment.id, sourceId) { mutableStateOf(false) }
 
     fun loadReplies(cursor: String = "", append: Boolean = false, forceRefresh: Boolean = false) {
         scope.launch {
@@ -792,6 +841,7 @@ fun CommentRepliesBottomSheet(
             } else {
                 loading = true
                 error = ""
+                challengeTarget = null
             }
             val result = withContext(Dispatchers.IO) {
                 CommentRepo.getReplies(
@@ -802,19 +852,34 @@ fun CommentRepliesBottomSheet(
                 )
             }
             result.onSuccess { page ->
+                var incoming = page.comments
+                if (!append && isForumThread && incoming.firstOrNull()?.floor == "1#") {
+                    val mainPost = incoming.first()
+                    resolvedParent = parentComment.copy(
+                        user = parentComment.user.ifBlank { mainPost.user },
+                        avatar = parentComment.avatar.ifBlank { mainPost.avatar },
+                        title = parentComment.title.ifBlank { mainPost.title },
+                        content = mainPost.content,
+                        timeMs = if (mainPost.timeMs > 0L) mainPost.timeMs else parentComment.timeMs,
+                        floor = mainPost.floor,
+                    )
+                    incoming = incoming.drop(1)
+                }
                 replies = if (append) {
-                    (replies + page.comments).distinctBy { "${it.id}_${it.timeMs}_${it.content.hashCode()}" }
+                    (replies + incoming).distinctBy { "${it.id}_${it.timeMs}_${it.content.hashCode()}" }
                 } else {
-                    page.comments
+                    incoming
                 }
                 if (page.totalCount > 0) totalCount = page.totalCount
                 nextCursor = page.nextCursor
                 hasMore = page.hasMore && page.nextCursor.isNotBlank()
                 notice = page.notice
                 error = ""
+                challengeTarget = null
             }.onFailure { err ->
                 if (!append) {
                     error = err.message?.takeIf { it.isNotBlank() } ?: "回复加载失败"
+                    challengeTarget = err as? CommentChallengeException
                 }
             }
             loading = false
@@ -841,8 +906,14 @@ fun CommentRepliesBottomSheet(
                     .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val sheetTitle = when {
+                    isForumThread && totalCount > 0 -> "书评详情 ($totalCount)"
+                    isForumThread -> "书评详情"
+                    totalCount > 0 -> "回复 ($totalCount)"
+                    else -> "评论回复"
+                }
                 Text(
-                    text = if (totalCount > 0) "回复 ($totalCount)" else "评论回复",
+                    text = sheetTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -861,7 +932,7 @@ fun CommentRepliesBottomSheet(
             ) {
                 item(key = "parent_comment") {
                     BookCommentCard(
-                        comment = parentComment.copy(replies = emptyList()),
+                        comment = resolvedParent.copy(replies = emptyList()),
                         supportsReplies = false,
                         onOpenReplies = {},
                     )
@@ -902,7 +973,7 @@ fun CommentRepliesBottomSheet(
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        text = "正在加载回复…",
+                                        text = if (isForumThread) "正在加载正文与回复…" else "正在加载回复…",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -913,11 +984,22 @@ fun CommentRepliesBottomSheet(
                     error.isNotBlank() && replies.isEmpty() -> {
                         item(key = "replies_error") {
                             EmptyState(
-                                title = "回复加载失败",
+                                title = if (challengeTarget != null) "需要安全验证" else "回复加载失败",
                                 subtitle = error,
                                 action = {
-                                    Button(onClick = { loadReplies(forceRefresh = true) }) {
-                                        Text("重试")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (challengeTarget != null && store != null) {
+                                            Button(onClick = { showVerifyDialog = true }) {
+                                                Text("安全验证")
+                                            }
+                                            OutlinedButton(onClick = { loadReplies(forceRefresh = true) }) {
+                                                Text("重试")
+                                            }
+                                        } else {
+                                            Button(onClick = { loadReplies(forceRefresh = true) }) {
+                                                Text("重试")
+                                            }
+                                        }
                                     }
                                 },
                             )
@@ -973,6 +1055,20 @@ fun CommentRepliesBottomSheet(
                 }
             }
         }
+    }
+
+    val verifyChallenge = challengeTarget
+    if (showVerifyDialog && verifyChallenge != null && store != null) {
+        CloudflareVerifyDialog(
+            url = verifyChallenge.verifyUrl,
+            sourceName = verifyChallenge.sourceName,
+            store = store,
+            onDismiss = { showVerifyDialog = false },
+            onVerified = {
+                showVerifyDialog = false
+                loadReplies(cursor = "", append = false, forceRefresh = true)
+            },
+        )
     }
 }
 
