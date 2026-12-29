@@ -599,4 +599,116 @@ class CommentRepoTest {
         assertEquals(3000, CommentRepo.extractWenku8Aid("https://www.wenku8.net/novel/3/3000/122348.htm"))
         assertEquals(3000, CommentRepo.extractWenku8Aid("wenku8://3000"))
     }
+
+    @Test
+    fun parseFanqieAndQqCommentImagesIncludingImageOnlyComments() {
+        val itemJson = JSONObject(
+            """
+            {
+              "comment_cnt": 2,
+              "has_more": false,
+              "next_offset": 2,
+              "comment": [
+                {
+                  "comment_id": "c_img_1",
+                  "text": "",
+                  "create_timestamp": 1785678735,
+                  "digg_count": 10,
+                  "reply_count": 1,
+                  "user_info": { "user_name": "斗图选手", "user_avatar": "", "is_author": false },
+                  "image_data": [
+                    {
+                      "expand_web_url": "https://p3-reading-sign.fqnovelpic.com/img1.awebp?x-signature=abc",
+                      "dynamic_url": "https://p3-reading-sign.fqnovelpic.com/img1_dyn.awebp"
+                    }
+                  ],
+                  "detail_reply_list": [
+                    {
+                      "reply_id": "r_img_1",
+                      "text": "",
+                      "create_timestamp": 1785678800,
+                      "digg_count": 2,
+                      "image_url": ["https://p3-reading-sign.fqnovelpic.com/preview_r1.awebp"],
+                      "user_info": { "user_name": "接图人", "user_avatar": "", "is_author": false }
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val itemPage = CommentRepo.parseFanqieCommentPage(itemJson)
+        assertEquals(1, itemPage.comments.size)
+        val c1 = itemPage.comments[0]
+        assertEquals("", c1.content)
+        assertEquals(
+            listOf("https://p3-reading-sign.fqnovelpic.com/img1.awebp?x-signature=abc"),
+            c1.images,
+        )
+        assertEquals(1, c1.replies.size)
+        assertEquals(
+            listOf("https://p3-reading-sign.fqnovelpic.com/preview_r1.awebp"),
+            c1.replies[0].images,
+        )
+
+        val replyJson = JSONObject(
+            """
+            {
+              "comment_list_info": { "cursor": "", "has_more": false, "total": 1 },
+              "reply_list": [
+                {
+                  "reply_id": "r_floor_1",
+                  "Common": {
+                    "content": {
+                      "text": "",
+                      "image_data_list": {
+                        "image_data": [
+                          {
+                            "dynamic_url": "https://p3-reading-sign.fqnovelpic.com/reply_img.awebp?x-signature=xyz"
+                          }
+                        ]
+                      }
+                    },
+                    "create_timestamp": 1785684087,
+                    "user_info": {
+                      "base_info": { "user_name": "纯图回复", "user_avatar": "", "is_author": false }
+                    }
+                  },
+                  "stat": { "digg_count": 3, "reply_count": 0 }
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val replyPage = CommentRepo.parseFanqieReplyPage(replyJson)
+        assertEquals(1, replyPage.comments.size)
+        assertEquals(
+            listOf("https://p3-reading-sign.fqnovelpic.com/reply_img.awebp?x-signature=xyz"),
+            replyPage.comments[0].images,
+        )
+
+        val qqRaw = """
+            {
+              "code": 0,
+              "data": {
+                "commentCount": 1,
+                "cursor": "",
+                "comments": [
+                  {
+                    "commentId": "qq_img_1",
+                    "user": { "nickname": "书友", "icon": "", "isAuthor": 0 },
+                    "createTime": 1798355210000,
+                    "title": "",
+                    "content": "晒书",
+                    "images": ["https://example.com/qq1.jpg"],
+                    "agreeCount": 1,
+                    "replyCount": 0
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val qqPage = CommentRepo.parseQqCommentPage(qqRaw)
+        assertEquals(listOf("https://example.com/qq1.jpg"), qqPage.comments[0].images)
+    }
 }

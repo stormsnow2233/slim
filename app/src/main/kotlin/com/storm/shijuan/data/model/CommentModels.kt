@@ -15,6 +15,7 @@ data class BookComment(
     val likes: Int = 0,
     val replyCount: Int = 0,
     val isAuthor: Boolean = false,
+    val images: List<String> = emptyList(),
     val replies: List<BookComment> = emptyList(),
 )
 

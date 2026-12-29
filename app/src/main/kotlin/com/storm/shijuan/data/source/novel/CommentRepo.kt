@@ -269,7 +269,8 @@ object CommentRepo {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val content = o.str("text").trim()
-                if (content.isBlank()) continue
+                val images = parseFanqieImages(o)
+                if (content.isBlank() && images.isEmpty()) continue
                 val userInfo = o.optJSONObject("user_info")
                 val replies = parseFanqiePreviewReplies(o.optJSONArray("detail_reply_list"))
                 comments.add(
@@ -282,6 +283,7 @@ object CommentRepo {
                         likes = o.optInt("digg_count", 0),
                         replyCount = o.optInt("reply_count", 0),
                         isAuthor = userInfo?.optBoolean("is_author", false) ?: false,
+                        images = images,
                         replies = replies,
                     ),
                 )
@@ -305,7 +307,8 @@ object CommentRepo {
         for (i in 0 until arr.length()) {
             val r = arr.optJSONObject(i) ?: continue
             val content = r.str("text").trim()
-            if (content.isBlank()) continue
+            val images = parseFanqieImages(r)
+            if (content.isBlank() && images.isEmpty()) continue
             val userInfo = r.optJSONObject("user_info")
             out.add(
                 BookComment(
@@ -317,6 +320,7 @@ object CommentRepo {
                     likes = r.optInt("digg_count", 0),
                     replyCount = r.optInt("reply_cnt", r.optInt("reply_count", 0)),
                     isAuthor = userInfo?.optBoolean("is_author", false) ?: false,
+                    images = images,
                 ),
             )
         }
@@ -331,8 +335,10 @@ object CommentRepo {
                 val o = arr.optJSONObject(i) ?: continue
                 // 注意：楼中楼返回里字段名为首字母大写的 Common
                 val common = o.optJSONObject("Common") ?: o.optJSONObject("common")
-                val content = common?.optJSONObject("content")?.str("text")?.trim().orEmpty()
-                if (content.isBlank()) continue
+                val contentObj = common?.optJSONObject("content")
+                val content = contentObj?.str("text")?.trim().orEmpty()
+                val images = parseFanqieReplyImages(contentObj)
+                if (content.isBlank() && images.isEmpty()) continue
                 val baseInfo = common?.optJSONObject("user_info")?.optJSONObject("base_info")
                 val stat = o.optJSONObject("stat")
                 replies.add(
@@ -345,6 +351,7 @@ object CommentRepo {
                         likes = stat?.optInt("digg_count", 0) ?: 0,
                         replyCount = stat?.optInt("reply_count", 0) ?: 0,
                         isAuthor = baseInfo?.optBoolean("is_author", false) ?: false,
+                        images = images,
                     ),
                 )
             }
@@ -359,6 +366,64 @@ object CommentRepo {
             nextCursor = if (hasMore) nextCursor else "",
             hasMore = hasMore,
         )
+    }
+
+    private fun extractFanqieImageItemUrl(item: JSONObject): String {
+        val direct = item.str("expand_web_url").trim()
+            .ifEmpty { item.str("dynamic_url").trim() }
+            .ifEmpty { item.str("web_url").trim() }
+        if (direct.startsWith("http://", ignoreCase = true) || direct.startsWith("https://", ignoreCase = true)) {
+            return direct
+        }
+        val thumbs = item.optJSONArray("thumb_nails")
+        if (thumbs != null) {
+            for (i in 0 until thumbs.length()) {
+                val t = thumbs.optJSONObject(i) ?: continue
+                val u = t.str("dynamic_url").trim().ifEmpty { t.str("web_url").trim() }
+                if (u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)) {
+                    return u
+                }
+            }
+        }
+        return ""
+    }
+
+    /** 解析番茄章节评论与书评预览 detail_reply_list 中的图片 URL（保持签名原样，不修改参数） */
+    internal fun parseFanqieImages(obj: JSONObject): List<String> {
+        val out = LinkedHashSet<String>()
+        val dataArr = obj.optJSONArray("image_data")
+        if (dataArr != null) {
+            for (i in 0 until dataArr.length()) {
+                val item = dataArr.optJSONObject(i) ?: continue
+                val u = extractFanqieImageItemUrl(item)
+                if (u.isNotEmpty()) out.add(u)
+            }
+        }
+        if (out.isEmpty()) {
+            val urlArr = obj.optJSONArray("expand_image_url") ?: obj.optJSONArray("image_url")
+            if (urlArr != null) {
+                for (i in 0 until urlArr.length()) {
+                    val u = urlArr.optString(i, "").trim()
+                    if (u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)) {
+                        out.add(u)
+                    }
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    /** 解析番茄楼中楼 Common.content.image_data_list.image_data 中的图片 URL */
+    internal fun parseFanqieReplyImages(commonContent: JSONObject?): List<String> {
+        val list = commonContent?.optJSONObject("image_data_list")?.optJSONArray("image_data")
+            ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            val u = extractFanqieImageItemUrl(item)
+            if (u.isNotEmpty()) out.add(u)
+        }
+        return out.toList()
     }
 
     // ------------------------------------------------------------------
@@ -431,7 +496,8 @@ object CommentRepo {
                 val o = arr.optJSONObject(i) ?: continue
                 val content = cleanCommentHtml(o.str("content"))
                 val title = cleanCommentHtml(o.str("title"))
-                if (content.isBlank() && title.isBlank()) continue
+                val images = parseStringUrlArray(o.optJSONArray("images"))
+                if (content.isBlank() && title.isBlank() && images.isEmpty()) continue
                 val userObj = o.optJSONObject("user")
                 comments.add(
                     BookComment(
@@ -444,6 +510,7 @@ object CommentRepo {
                         likes = o.optInt("agreeCount", 0),
                         replyCount = o.optInt("replyCount", 0),
                         isAuthor = (userObj?.optInt("isAuthor", 0) ?: 0) != 0,
+                        images = images,
                     ),
                 )
             }
@@ -1091,6 +1158,22 @@ object CommentRepo {
         }
         if (rel.startsWith("//")) return "https:$rel"
         return runCatching { URI(baseUrl).resolve(rel).toString() }.getOrDefault(rel)
+    }
+
+    private fun parseStringUrlArray(arr: JSONArray?): List<String> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val raw = when (val item = arr.opt(i)) {
+                is String -> item.trim()
+                is JSONObject -> item.str("url").trim().ifEmpty { item.str("src").trim() }
+                else -> ""
+            }
+            if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+                out.add(raw)
+            }
+        }
+        return out.toList()
     }
 
     private fun JSONObject.str(name: String): String {

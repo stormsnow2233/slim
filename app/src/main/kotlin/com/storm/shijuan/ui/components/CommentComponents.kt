@@ -16,16 +16,21 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
@@ -62,6 +67,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.storm.shijuan.data.model.Book
 import com.storm.shijuan.data.model.BookComment
@@ -224,6 +231,179 @@ fun CommentNoticeBanner(
 }
 
 /**
+ * 评论配图缩略图展示（单图自适应、多图横向滑动），兼容 4 套主题与墨水屏。
+ */
+@Composable
+private fun CommentImageStrip(
+    images: List<String>,
+    onImageClick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (images.isEmpty()) return
+    val isEink = LocalEinkMode.current
+    val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !isEink
+    val shape = if (isPrism) prismShape(8.dp) else RoundedCornerShape(8.dp)
+    val bgColor = if (isEink) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
+    }
+    val borderMod = if (isEink) {
+        Modifier.border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), shape)
+    } else {
+        Modifier
+    }
+
+    if (images.size == 1) {
+        Box(
+            modifier = modifier
+                .widthIn(min = 96.dp, max = 210.dp)
+                .heightIn(min = 96.dp, max = 180.dp)
+                .clip(shape)
+                .background(bgColor)
+                .then(borderMod)
+                .clickable { onImageClick(0) },
+            contentAlignment = Alignment.Center,
+        ) {
+            AsyncImage(
+                model = images[0],
+                contentDescription = "评论配图",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .widthIn(min = 96.dp, max = 210.dp)
+                    .heightIn(min = 96.dp, max = 180.dp),
+            )
+        }
+    } else {
+        LazyRow(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(
+                items = images,
+                key = { idx, url -> "cmt_img_${idx}_${url.hashCode()}" },
+            ) { idx, url ->
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .clip(shape)
+                        .background(bgColor)
+                        .then(borderMod)
+                        .clickable { onImageClick(idx) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AsyncImage(
+                        model = url,
+                        contentDescription = "评论配图 ${idx + 1}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 评论配图全屏大图预览弹窗，支持多图切换与墨水屏高对比模式。
+ */
+@Composable
+private fun CommentImagePreviewDialog(
+    images: List<String>,
+    initialIndex: Int,
+    onDismiss: () -> Unit,
+) {
+    if (images.isEmpty()) return
+    val isEink = LocalEinkMode.current
+    var currentIdx by remember(images, initialIndex) {
+        mutableIntStateOf(initialIndex.coerceIn(0, images.lastIndex))
+    }
+    val bgColor = if (isEink) MaterialTheme.colorScheme.surface else Color.Black.copy(alpha = 0.92f)
+    val fgColor = if (isEink) MaterialTheme.colorScheme.onSurface else Color.White
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgColor)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        ) {
+            AsyncImage(
+                model = images[currentIdx],
+                contentDescription = "评论大图 ${currentIdx + 1}",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 56.dp),
+            )
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (images.size > 1) {
+                    Text(
+                        text = "${currentIdx + 1} / ${images.size}",
+                        fontSize = 13.sp,
+                        color = fgColor,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭预览",
+                        tint = fgColor,
+                    )
+                }
+            }
+
+            if (images.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { if (currentIdx > 0) currentIdx-- },
+                        enabled = currentIdx > 0,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "上一张",
+                            tint = if (currentIdx > 0) fgColor else fgColor.copy(alpha = 0.35f),
+                        )
+                    }
+                    IconButton(
+                        onClick = { if (currentIdx < images.lastIndex) currentIdx++ },
+                        enabled = currentIdx < images.lastIndex,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "下一张",
+                            tint = if (currentIdx < images.lastIndex) fgColor else fgColor.copy(alpha = 0.35f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * 单条书评 / 章节评论（拾卷极简原生列表风格，无厚重外框，由外部列表以 0.5dp 细线分隔）。
  * 适配 Material 3、MiuiX、Prism 与墨水屏 4 套主题。
  */
@@ -236,6 +416,7 @@ fun BookCommentCard(
 ) {
     val isEink = LocalEinkMode.current
     val isPrism = LocalAppThemeStyle.current == AppThemeStyle.Prism && !isEink
+    var previewImageIndex by remember(comment.id, comment.images) { mutableStateOf<Int?>(null) }
     val timeText = remember(comment.timeMs) { formatCommentTime(comment.timeMs) }
     val floorText = remember(comment.floor) {
         val raw = comment.floor.trim()
@@ -245,7 +426,7 @@ fun BookCommentCard(
             else -> "#$raw"
         }
     }
-    val isForumPost = comment.content.isBlank() && comment.title.isNotBlank()
+    val isForumPost = comment.content.isBlank() && comment.title.isNotBlank() && comment.images.isEmpty()
     val canOpenReplies = supportsReplies && (comment.replyCount > 0 || comment.replies.isNotEmpty() || isForumPost)
     val showFooter = comment.likes > 0 || canOpenReplies
 
@@ -392,6 +573,15 @@ fun BookCommentCard(
             )
         }
 
+        // 评论配图（章评 / 楼中楼回复 / QQ 阅读书评）
+        if (comment.images.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            CommentImageStrip(
+                images = comment.images,
+                onImageClick = { idx -> previewImageIndex = idx },
+            )
+        }
+
         // 轻底色圆角内嵌回复预览（最多展示 2 条）
         if (comment.replies.isNotEmpty()) {
             val previewReplies = remember(comment.replies) { comment.replies.take(2) }
@@ -428,12 +618,24 @@ fun BookCommentCard(
                         } else {
                             MaterialTheme.colorScheme.primary
                         }
+                        val replyText = reply.content.trim()
+                        val imageTag = when {
+                            reply.images.size > 1 -> "[图片×${reply.images.size}]"
+                            reply.images.size == 1 -> "[图片]"
+                            else -> ""
+                        }
                         val annotated = buildAnnotatedString {
                             withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = userNameColor)) {
                                 append(reply.user.ifBlank { "书友" })
                             }
                             append("：")
-                            append(reply.content.trim())
+                            if (replyText.isNotEmpty()) append(replyText)
+                            if (imageTag.isNotEmpty()) {
+                                if (replyText.isNotEmpty()) append(" ")
+                                withStyle(SpanStyle(color = userNameColor)) {
+                                    append(imageTag)
+                                }
+                            }
                         }
                         Text(
                             text = annotated,
@@ -496,6 +698,15 @@ fun BookCommentCard(
                 }
             }
         }
+    }
+
+    val activePreviewIdx = previewImageIndex
+    if (activePreviewIdx != null && comment.images.isNotEmpty()) {
+        CommentImagePreviewDialog(
+            images = comment.images,
+            initialIndex = activePreviewIdx,
+            onDismiss = { previewImageIndex = null },
+        )
     }
 }
 
