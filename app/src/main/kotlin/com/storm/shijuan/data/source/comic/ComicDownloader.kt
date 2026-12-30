@@ -663,20 +663,14 @@ object ComicDownloader {
     }
 
     private fun downloadPage(url: String, file: File, headers: Map<String, String>, referer: String): Long {
-        val strips = JmImageDescrambler.stripCount(url)
-        if (strips == 0) return Net.downloadTo(url, file, headers, referer)
-        // A partial or still-scrambled file must never be mistaken for a finished offline page.
-        val temp = File.createTempFile("jm-page-", ".part", file.parentFile)
-        try {
-            val bytes = Net.downloadTo(url, temp, headers, referer)
-            if (bytes <= 0 || !isImageFile(temp)) return -1L
-            JmPageDecoder.restoreDownload(temp, strips)
-            return if (temp.renameTo(file)) bytes else -1L
-        } catch (_: java.io.IOException) {
-            return -1L
-        } finally {
-            temp.delete()
-        }
+        com.storm.shijuan.data.source.SourcePackBridge.downloadAndPostProcessComicPage(
+            url = url,
+            file = file,
+            headers = headers,
+            referer = referer,
+            isImageFile = ::isImageFile,
+        )?.let { return it }
+        return Net.downloadTo(url, file, headers, referer)
     }
 
     private fun update(key: String, f: (DownloadTask) -> DownloadTask) {

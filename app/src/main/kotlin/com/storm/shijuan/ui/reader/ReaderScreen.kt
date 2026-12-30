@@ -331,10 +331,10 @@ fun ReaderScreen(
                             store.saveToc(alt.url, altChapters)
                             val newBook = alt.copy(altSources = currentBook.altSources)
                             store.rememberBook(newBook)
-                            val switchReason = when (chapErr) {
-                                is QqReading.SubscriptionRequired, is SfacgApi.VipChapterRequired -> "本章需订阅"
-                                is QqReading.FontEncrypted -> "本章启用字体加密"
-                                else -> "正文加载超时"
+                            val switchReason = when ((chapErr as? com.storm.shijuan.data.source.SourcePaywallException)?.kind) {
+                                com.storm.shijuan.data.source.SourcePaywallException.Kind.SUBSCRIPTION -> "本章需订阅"
+                                com.storm.shijuan.data.source.SourcePaywallException.Kind.FONT_ENCRYPTED -> "本章启用字体加密"
+                                null -> "正文加载超时"
                             }
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(ctx, "${switchReason}，已自动换源至「${alt.sourceName}」", Toast.LENGTH_SHORT).show()
@@ -732,14 +732,14 @@ fun ReaderScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(error, color = theme.text.copy(alpha = 0.6f), fontSize = 12.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(16.dp))
-                    if (currentBook.sourceId == QqReading.ID && chapter != null) {
+                    if (com.storm.shijuan.data.source.SourcePackBridge.shouldAutoSwitchOnError(currentBook.sourceId) && chapter != null) {
                         Button(
                             onClick = {
                                 runCatching { uriHandler.openUri(chapter.url) }.onFailure {
-                                    Toast.makeText(ctx, "无法打开 QQ 阅读，请检查是否已安装浏览器", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(ctx, "无法打开原网页，请检查是否已安装浏览器", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                        ) { Text("在 QQ 阅读打开本章") }
+                        ) { Text("在浏览器打开本章") }
                         Spacer(Modifier.height(10.dp))
                     }
                     if (isRestricted) {

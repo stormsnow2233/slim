@@ -27,7 +27,7 @@ import com.storm.shijuan.data.model.Chapter
 import com.storm.shijuan.data.network.Net
 import com.storm.shijuan.data.source.novel.BookRepo
 import com.storm.shijuan.data.source.novel.Sources
-import com.storm.shijuan.data.source.novel.Wenku8Direct
+import com.storm.shijuan.data.source.SourcePackBridge
 
 /** 导出进度（整本下载时章节多，必须能看进度） */
 data class ExportState(
@@ -225,9 +225,7 @@ object Exporter {
 
     /** 轻小说文库的整本 TXT 直链（dl.wenku8.com 官方打包，支持全部作品号） */
     private fun directTxtUrl(book: Book): String? {
-        if (book.sourceId != "wenku8") return null
-        val aid = Wenku8Direct.extractAid(book.url) ?: return null
-        return Wenku8Direct.directUrl(aid)
+        return SourcePackBridge.directTxtDownloadUrl(book)
     }
 
     // ───────────── 文件生成 ─────────────

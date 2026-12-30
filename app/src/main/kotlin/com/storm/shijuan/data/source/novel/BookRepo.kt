@@ -137,34 +137,13 @@ object BookRepo {
             return cached
         }
 
-        val budgetMs = when {
-            src.apiKind == "sfacg" || src.id == "sfacg" -> 20_000L
-            src.id == Fanqie.ID -> 22_000L
-            else -> 15_000L
-        }
+        val budgetMs = com.storm.shijuan.data.source.SourcePackBridge.searchTimeoutMs(src) ?: 15_000L
         val effectiveDeadline = if (deadlineMs > 0L) deadlineMs else (t0 + budgetMs)
 
-        if (src.id == Fanqie.ID) {
-            val res = Fanqie.search(key, storeRef, effectiveDeadline, tag)
+        com.storm.shijuan.data.source.SourcePackBridge.tryDirectSearch(src, key, storeRef, effectiveDeadline, tag)?.let { res ->
             if (res.ok) recordSuccess(src.id, res) else recordFailure(src.id, res.status, res.httpCode, res.error)
             SearchCache.put(src.id, key, res)
             return res
-        }
-
-        if (isSfacg(src)) {
-            val res = SfacgApi.search(src, key, effectiveDeadline, tag)
-            if (res.ok) recordSuccess(src.id, res) else recordFailure(src.id, res.status, res.httpCode, res.error)
-            SearchCache.put(src.id, key, res)
-            return res
-        }
-        if (src.id == "wenku8") {
-            val localHits = Wenku8LocalIndex.search(key)
-            if (localHits.isNotEmpty()) {
-                val res = SourceResult(src.id, src.name, true, localHits, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
-                recordSuccess(src.id, res)
-                SearchCache.put(src.id, key, res)
-                return res
-            }
         }
         val rule = src.search ?: return SourceResult(src.id, src.name, false, error = "该源未配置搜索规则", status = SourceStatus.RULE_INVALID)
 
@@ -219,7 +198,7 @@ object BookRepo {
                 }
 
                 if (!resp.ok) {
-                    if (src.id == QqReading.ID && QqReading.isEmptySearchResponse(resp.code, resp.body)) {
+                    if (com.storm.shijuan.data.source.SourcePackBridge.isEmptySearchResponse(src, resp.code, resp.body)) {
                         recordActiveBase(src.id, base)
                         val res = SourceResult(
                             src.id, src.name, false, emptyList(),
@@ -238,15 +217,13 @@ object BookRepo {
                     }
                     lastErr = resp.error
                     lastHttpCode = resp.code
-                    if (src.id == "wenku8") {
-                        val localHits = Wenku8LocalIndex.search(key)
-                        if (localHits.isNotEmpty()) {
-                            recordActiveBase(src.id, base)
-                            val res = SourceResult(src.id, src.name, true, localHits, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
-                            recordSuccess(src.id, res)
-                            SearchCache.put(src.id, key, res)
-                            return res
-                        }
+                    val localHits = com.storm.shijuan.data.source.SourcePackBridge.tryLocalFallbackSearch(src, key)
+                    if (localHits.isNotEmpty()) {
+                        recordActiveBase(src.id, base)
+                        val res = SourceResult(src.id, src.name, true, localHits, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
+                        recordSuccess(src.id, res)
+                        SearchCache.put(src.id, key, res)
+                        return res
                     }
                     if (resp.code == 403 || resp.error.contains("Cloudflare") || resp.error.contains("安全质询")) {
                         val st = SourceStatus.ACCESS_RESTRICTED
@@ -276,29 +253,27 @@ object BookRepo {
                     return res
                 }
 
-                // 登录跳转或未登录提示拦截（文库 search.php 未登录会 302 到 login.php?jumpurl=...）
+                // 登录跳转或未登录提示拦截
                 val isLoginRequired = lowerVia.contains("login.php") || (src.id == "wenku8" && (lowerBody.contains("login.php") || lowerBody.contains("您尚未登录") || lowerBody.contains("请先登录")))
                 if (isLoginRequired) {
-                    if (src.id == "wenku8") {
-                        val localHits = Wenku8LocalIndex.search(key)
-                        if (localHits.isNotEmpty()) {
-                            recordActiveBase(src.id, base)
-                            val res = SourceResult(src.id, src.name, true, localHits, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
-                            recordSuccess(src.id, res)
-                            SearchCache.put(src.id, key, res)
-                            return res
-                        }
+                    val localHits = com.storm.shijuan.data.source.SourcePackBridge.tryLocalFallbackSearch(src, key)
+                    if (localHits.isNotEmpty()) {
+                        recordActiveBase(src.id, base)
+                        val res = SourceResult(src.id, src.name, true, localHits, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
+                        recordSuccess(src.id, res)
+                        SearchCache.put(src.id, key, res)
+                        return res
                     }
                     val st = SourceStatus.NEEDS_LOGIN
-                    val err = if (src.id == "wenku8") "轻小说文库搜索需在网页中登录后使用" else "${src.name}搜索需在网页中登录后使用"
+                    val err = "${src.name}搜索需在网页中登录后使用"
                     val res = SourceResult(src.id, src.name, false, emptyList(), err, System.currentTimeMillis() - t0, st, 401)
                     recordFailure(src.id, st, 401, err)
                     return res
                 }
 
-                // 文库等源站搜索频率限制拦截（文库硬限制：两次搜索间隔不得少于 5 秒）
-                if (src.id == "wenku8" && (resp.body.contains("两次搜索的间隔时间") || resp.body.contains("搜索间隔时间不得少于") || resp.body.contains("搜索间隔时间"))) {
-                    val localHits = Wenku8LocalIndex.search(key)
+                // 源站搜索频率限制拦截
+                if (resp.body.contains("两次搜索的间隔时间") || resp.body.contains("搜索间隔时间不得少于") || resp.body.contains("搜索间隔时间")) {
+                    val localHits = com.storm.shijuan.data.source.SourcePackBridge.tryLocalFallbackSearch(src, key)
                     if (localHits.isNotEmpty()) {
                         recordActiveBase(src.id, base)
                         val res = SourceResult(src.id, src.name, true, localHits, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
@@ -340,22 +315,18 @@ object BookRepo {
                 }
             }
         }
-        if (src.id == "wenku8") {
-            val localHits = Wenku8LocalIndex.search(key)
-            if (localHits.isNotEmpty()) {
-                val res = SourceResult(src.id, src.name, true, localHits, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
-                recordSuccess(src.id, res)
-                SearchCache.put(src.id, key, res)
-                return res
-            }
+        val localHits = com.storm.shijuan.data.source.SourcePackBridge.tryLocalFallbackSearch(src, key)
+        if (localHits.isNotEmpty()) {
+            val res = SourceResult(src.id, src.name, true, localHits, "", System.currentTimeMillis() - t0, SourceStatus.NORMAL, 200)
+            recordSuccess(src.id, res)
+            SearchCache.put(src.id, key, res)
+            return res
         }
         val st = classifyStatus(false, lastHttpCode, lastErr, 0)
         val res = SourceResult(src.id, src.name, false, emptyList(), lastErr, System.currentTimeMillis() - t0, st, lastHttpCode)
         recordFailure(src.id, st, lastHttpCode, lastErr)
         return res
     }
-
-    private fun isSfacg(src: Source): Boolean = src.id == SfacgApi.ID || src.apiKind == SfacgApi.ID
 
     private val TOC_BOOK_ID_REGEX = Regex("/(?:b|Novel|book|info)/(\\d+)")
     private val DIGITS_3PLUS_REGEX = Regex("(\\d{3,})")
@@ -420,7 +391,10 @@ object BookRepo {
         if (nestedProto > 0) {
             c = c.substring(nestedProto)
         }
-        if (c.isBlank() && src.id == QqReading.ID) return QqReading.cover(bookUrl)
+        if (c.isBlank()) {
+            val fb = com.storm.shijuan.data.source.SourcePackBridge.fallbackCover(src, bookUrl)
+            if (fb.isNotBlank()) return fb
+        }
         if (src.id == "wenku8" || c.contains("wenku8") || c.contains("777743")) {
             if (c.isBlank() && bookUrl.isNotBlank()) {
                 val aid = WENKU8_BOOK_ID_REGEX.find(bookUrl)?.groupValues?.get(1)
@@ -557,26 +531,10 @@ object BookRepo {
 
     /** 详情页：补作者/封面/简介（失败不致命） */
     fun getDetail(src: Source, book: Book): Book {
-        if (src.id == QqReading.ID) return QqReading.detail(book)
-        if (src.id == Fanqie.ID) return Fanqie.detail(book)
-        if (isSfacg(src)) return SfacgApi.detail(book) ?: book
         var curBook = book
-        if (src.id == "wenku8" && (curBook.intro.isBlank() || curBook.cover.isBlank())) {
-            val aid = Wenku8Direct.extractAid(curBook.url)
-            if (aid != null) {
-                val info = Wenku8Relay.fetchBookInfo(aid, storeRef)
-                if (info != null) {
-                    curBook = curBook.copy(
-                        name = curBook.name.ifBlank { info.name },
-                        author = curBook.author.ifBlank { info.author },
-                        cover = normalizeCover(src, curBook.cover.ifBlank { info.cover }, curBook.url),
-                        intro = curBook.intro.ifBlank { info.intro },
-                    )
-                    if (curBook.intro.isNotBlank() && curBook.cover.isNotBlank()) {
-                        return curBook
-                    }
-                }
-            }
+        com.storm.shijuan.data.source.SourcePackBridge.tryCustomDetail(src, curBook, storeRef)?.let { res ->
+            curBook = res.book
+            if (res.terminal) return curBook
         }
         val base = ActiveBases[src.id] ?: src.base
         val resp = Net.get(curBook.url, src.charset, base + "/", useCache = true)
@@ -759,40 +717,10 @@ object BookRepo {
 
     /** 目录（支持单页抓取与基于 nextPage / page 模板的真实多页分页拉取） */
     fun getToc(src: Source, book: Book): Result<Toc> {
-        if (src.id == QqReading.ID) {
-            return QqReading.toc(book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
-        }
-        if (src.id == Fanqie.ID) {
-            return Fanqie.toc(book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
-        }
-        if (isSfacg(src)) {
-            return SfacgApi.toc(src, book).also { recordTocResult(src.id, it.isSuccess, error = it.exceptionOrNull()?.message.orEmpty()) }
-        }
         if (src.id == "local") return Result.success(Toc(chapters = emptyList()))
-        if (src.id == "wenku8") {
-            val aid = Wenku8Direct.extractAid(book.url)
-            if (aid != null) {
-                // 1. 本地已有整本磁盘缓存 -> 0ms 秒开
-                if (Wenku8Direct.hasLocalCache(aid)) {
-                    val localRes = Wenku8Direct.fetchAndUnpack(aid)
-                    if (localRes.isSuccess && localRes.getOrNull()?.chapters?.isNotEmpty() == true) {
-                        recordTocResult(src.id, ok = true)
-                        return localRes
-                    }
-                }
-                // 2. 优先走轻量级 wenku8-proxy v2.0 中继（~140ms / ~15KB JSON）
-                val relayRes = Wenku8Relay.fetchToc(aid, storeRef)
-                if (relayRes.isSuccess && relayRes.getOrNull()?.chapters?.isNotEmpty() == true) {
-                    recordTocResult(src.id, ok = true)
-                    return relayRes
-                }
-                // 3. 中继失败再回退整本直下解包
-                val directRes = Wenku8Direct.fetchAndUnpack(aid)
-                if (directRes.isSuccess && directRes.getOrNull()?.chapters?.isNotEmpty() == true) {
-                    recordTocResult(src.id, ok = true)
-                    return directRes
-                }
-            }
+        com.storm.shijuan.data.source.SourcePackBridge.tryCustomToc(src, book, storeRef)?.let { res ->
+            recordTocResult(src.id, res.isSuccess, error = res.exceptionOrNull()?.message.orEmpty())
+            return res
         }
         val base = resolveBase(src)
         val targetBookUrl = applyProxyBase(src, book.url)
@@ -825,14 +753,10 @@ object BookRepo {
             }
         }
         if (!resp.ok) {
-            if (src.id == "wenku8") {
-                val aid = Wenku8Direct.extractAid(book.url)
-                if (aid != null) {
-                    val directRes = Wenku8Direct.fetchAndUnpack(aid)
-                    if (directRes.isSuccess && directRes.getOrNull()?.chapters?.isNotEmpty() == true) {
-                        recordTocResult(src.id, ok = true)
-                        return directRes
-                    }
+            com.storm.shijuan.data.source.SourcePackBridge.tryFallbackToc(src, book)?.let { fb ->
+                if (fb.isSuccess && fb.getOrNull()?.chapters?.isNotEmpty() == true) {
+                    recordTocResult(src.id, ok = true)
+                    return fb
                 }
             }
             recordTocResult(src.id, ok = false, error = resp.error)
@@ -887,14 +811,10 @@ object BookRepo {
                 return Result.failure(Exception("该书在SF手机站暂未开放或已清空章节，建议换源阅读同名书"))
             }
             if (isTakenDownPage(doc, "")) {
-                if (src.id == "wenku8") {
-                    val aid = Wenku8Direct.extractAid(book.url)
-                    if (aid != null) {
-                        val directRes = Wenku8Direct.fetchAndUnpack(aid)
-                        if (directRes.isSuccess && directRes.getOrNull()?.chapters?.isNotEmpty() == true) {
-                            recordTocResult(src.id, ok = true)
-                            return directRes
-                        }
+                com.storm.shijuan.data.source.SourcePackBridge.tryFallbackToc(src, book)?.let { fb ->
+                    if (fb.isSuccess && fb.getOrNull()?.chapters?.isNotEmpty() == true) {
+                        recordTocResult(src.id, ok = true)
+                        return fb
                     }
                 }
                 recordTocResult(src.id, ok = false, error = "书籍已下架")
@@ -1032,31 +952,16 @@ object BookRepo {
         }
         DevLog.d("Chapter", "[${src.id}] 请求正文 ${chapter.name} url=${chapter.url}")
 
-        // 1.1 轻小说文库：优先命中已缓存内容 -> 轻量级中继单章拉取（~130ms）-> 整本直解兜底
-        if (src.id == "wenku8") {
-            val aid = Wenku8Direct.extractAid(chapter.url)
-            if (aid != null) {
-                val cachedDirect = Wenku8Direct.getCachedChapterContent(aid, chapter)
-                if (!cachedDirect.isNullOrBlank()) {
-                    recordContentResult(src.id, ok = true)
-                    return Result.success(Content(chapter.name, cachedDirect, cachedDirect))
-                }
-                val aidCid = Wenku8Relay.extractAidAndCid(chapter.url)
-                if (aidCid != null) {
-                    val relayRes = Wenku8Relay.fetchChapter(aidCid.first, aidCid.second, chapter.name, storeRef)
-                    val relayContent = relayRes.getOrNull()
-                    if (relayRes.isSuccess && relayContent != null && relayContent.text.isNotBlank()) {
-                        NovelContentCache.put("wenku8", chapter.url, relayContent.text)
-                        recordContentResult(src.id, ok = true)
-                        return Result.success(relayContent)
-                    }
-                }
-                val directText = Wenku8Direct.getChapterContent(aid, chapter)
-                if (!directText.isNullOrBlank()) {
-                    recordContentResult(src.id, ok = true)
-                    return Result.success(Content(chapter.name, directText, directText))
-                }
+        // 1.1 私有书源直连通道（含中继/签名网关/整本解包等）
+        com.storm.shijuan.data.source.SourcePackBridge.tryCustomChapter(src, chapter, storeRef, tag, remainingTimeoutMs())?.let { result ->
+            result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
+            val err = result.exceptionOrNull()
+            if (result.isSuccess) {
+                recordContentResult(src.id, true, 200)
+            } else if (err !is com.storm.shijuan.data.source.SourcePaywallException) {
+                recordContentResult(src.id, false, error = err?.message.orEmpty())
             }
+            return result
         }
 
         // 2. 模式检查：若配置为 WEBVIEW 渲染模式，提示在阅读器中触发网页渲染
@@ -1064,30 +969,6 @@ object BookRepo {
             val msg = "当前书源已配置为 WebView 渲染模式，请在阅读器中触发网页渲染"
             recordContentResult(src.id, ok = false, error = msg)
             return Result.failure(Exception(msg))
-        }
-
-        if (src.id == Fanqie.ID) {
-            val result = Fanqie.fetchChapter(chapter, tag = tag)
-            result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
-            recordContentResult(src.id, result.isSuccess, error = result.exceptionOrNull()?.message.orEmpty())
-            return result
-        }
-
-        if (isSfacg(src)) {
-            val result = SfacgApi.chapter(
-                chapterUrl = chapter.url,
-                chapterTitle = chapter.name,
-                tag = tag,
-                timeoutMs = remainingTimeoutMs(),
-            )
-            result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
-            val err = result.exceptionOrNull()
-            if (result.isSuccess) {
-                recordContentResult(src.id, true, 200)
-            } else if (err !is SfacgApi.VipChapterRequired) {
-                recordContentResult(src.id, false, error = err?.message.orEmpty())
-            }
-            return result
         }
 
         val base = resolveBase(src)
@@ -1119,15 +1000,10 @@ object BookRepo {
             }
         }
         if (!resp.ok) {
-            // 轻小说文库在普通请求失败时做二次直解兜底
-            if (src.id == "wenku8") {
-                val aid = Wenku8Direct.extractAid(chapter.url)
-                if (aid != null) {
-                    val directText = Wenku8Direct.getChapterContent(aid, chapter)
-                    if (!directText.isNullOrBlank()) {
-                        recordContentResult(src.id, ok = true)
-                        return Result.success(Content(chapter.name, directText, directText))
-                    }
+            com.storm.shijuan.data.source.SourcePackBridge.tryFallbackChapter(src, chapter)?.let { fb ->
+                if (fb.isSuccess) {
+                    recordContentResult(src.id, ok = true)
+                    return fb
                 }
             }
             val err = resp.error
@@ -1147,13 +1023,12 @@ object BookRepo {
             return Result.failure(Exception(msg))
         }
 
-        if (src.id == QqReading.ID) {
-            val result = QqReading.chapter(chapter, resp.body)
+        com.storm.shijuan.data.source.SourcePackBridge.tryCustomChapterFromHtml(src, chapter, resp.body)?.let { result ->
             result.onSuccess { NovelContentCache.put(src.id, chapter.url, it.text) }
             val err = result.exceptionOrNull()
             if (result.isSuccess) {
                 recordContentResult(src.id, true, resp.code)
-            } else if (err !is QqReading.SubscriptionRequired && err !is QqReading.FontEncrypted) {
+            } else if (err !is com.storm.shijuan.data.source.SourcePaywallException) {
                 recordContentResult(src.id, false, resp.code, err?.message.orEmpty())
             }
             return result
@@ -1462,16 +1337,16 @@ object BookRepo {
         if (active.isEmpty()) return
         val latch = java.util.concurrent.CountDownLatch(active.size)
         val nowStart = System.currentTimeMillis()
-        val hasFanqie = active.any { it.id == Fanqie.ID }
+        val hasExtendedSource = com.storm.shijuan.data.source.SourcePackBridge.needsExtendedSearchWait(active)
         val defaultDeadlineMs = nowStart + 16_000L
-        val fanqieDeadlineMs = nowStart + 22_000L
-        val globalWaitSec = if (hasFanqie) 22L else 14L
+        val globalWaitSec = if (hasExtendedSource) 22L else 14L
         val searchTag = tag ?: "searchAll_$nowStart"
         val futures = java.util.Collections.synchronizedList(ArrayList<java.util.concurrent.Future<*>>())
         activeSearchFutures[searchTag] = futures
 
         for (src in active) {
-            val srcDeadline = if (src.id == Fanqie.ID) fanqieDeadlineMs else defaultDeadlineMs
+            val customTimeout = com.storm.shijuan.data.source.SourcePackBridge.searchTimeoutMs(src)
+            val srcDeadline = if (customTimeout != null) nowStart + customTimeout else defaultDeadlineMs
             val future = searchPool.submit {
                 val t0 = System.currentTimeMillis()
                 val r = runCatching {

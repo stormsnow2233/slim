@@ -75,7 +75,6 @@ fun ShijuanApp(
     var route by remember { mutableStateOf<Route>(Route.Main) }
     val searchState = remember { SearchState() }
     val comicSearchState = remember { ComicSearchState() }
-    val jmComicState = remember { JmComicState() }
     val shelf = remember(store.shelfTick) { store.shelf() }
     var enabled by remember { mutableStateOf(store.enabledSources()) }
     var isJmEnabled by remember { mutableStateOf(store.isJmEnabled()) }
@@ -500,12 +499,11 @@ fun ShijuanApp(
                                     onOpenCache = { route = Route.Cache() },
                                     state = comicSearchState,
                                 )
-                                Section.JM -> JmComicScreen(
+                                Section.JM -> com.storm.shijuan.data.source.SourcePackBridge.ExtraComicSection(
                                     store = store,
-                                    onOpen = { route = Route.ComicDetail(it) },
+                                    onOpenComic = { route = Route.ComicDetail(it) },
                                     onOpenDrawer = openDrawer,
                                     offline = !online,
-                                    state = jmComicState,
                                 )
                             }
                         }

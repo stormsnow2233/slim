@@ -30,3 +30,4 @@ cloudflare/
 notice-worker/
 wrangler.toml
 
+sources-private/

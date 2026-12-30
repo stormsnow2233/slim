@@ -85,7 +85,8 @@ internal fun SectionDrawer(
     val isEink = LocalEinkMode.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val sections = remember(showJm) {
-        if (showJm) Section.entries else Section.entries.filter { it != Section.JM }
+        if (showJm && com.storm.shijuan.data.source.SourcePackBridge.hasExtraComicSection) Section.entries
+        else Section.entries.filter { it != Section.JM }
     }
 
     if (isMiuix || isEink) {

@@ -15,7 +15,7 @@ import coil.request.ImageResult
 import kotlinx.coroutines.delay
 import java.io.IOException
 import javax.net.ssl.SSLException
-import com.storm.shijuan.data.source.comic.JmPageDecoder
+import com.storm.shijuan.data.source.SourcePackBridge
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -141,7 +141,7 @@ object ComicImages {
     fun pageRequest(ctx: Context, url: String, headers: Map<String, String>): ImageRequest.Builder =
         ImageRequest.Builder(ctx).data(url).diskCacheKey(url).apply {
             headers.forEach { (key, value) -> setHeader(key, value) }
-            JmPageDecoder.configure(this, url)
+            SourcePackBridge.configureImageRequest(this, url)
         }
 
 }

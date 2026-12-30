@@ -95,10 +95,7 @@ class Store private constructor(
         if (runAndroidInit && contextOrNull != null) {
             val ctx = contextOrNull
             NovelContentCache.init(ctx)
-            Wenku8LocalIndex.init(ctx)
-            Wenku8Direct.init(ctx, this)
-            Fanqie.init(ctx)
-            ComicRepo.jmSource.init(this)
+            com.storm.shijuan.data.source.SourcePackBridge.init(ctx, this)
             applyEffectiveProxy()
             notesStore.onBookNotesChanged = { bookUrl ->
                 notifyNotesChanged()
@@ -644,7 +641,7 @@ class Store private constructor(
                 .toMutableSet()
             var changed = false
             if (!sp.getBoolean("fanqie_default_enabled_v1", false)) {
-                set.add(Fanqie.ID)
+                set.addAll(com.storm.shijuan.data.source.SourcePackBridge.defaultEnabledNovelSourceIds())
                 changed = true
             }
             if (!sp.getBoolean("esjzone_default_disabled_v1", false)) {
@@ -652,7 +649,7 @@ class Store private constructor(
                 changed = true
             }
             if (!sp.getBoolean("qqreading_default_disabled_v1", false)) {
-                set.remove(QqReading.ID)
+                set.removeAll(com.storm.shijuan.data.source.SourcePackBridge.defaultDisabledNovelSourceIds())
                 changed = true
             }
             if (changed) {

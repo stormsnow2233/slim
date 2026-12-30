@@ -92,8 +92,8 @@ data class Source(
 
 object Sources {
 
-    /** 内置官方书源（AES-128 加密存储于 BuiltinSourceVault，运行时安全解密） */
-    val ALL: List<Source> = BuiltinSourceVault.load() + QqReading.source + Fanqie.source
+    /** 内置书源（由可选私有源包提供；公开纯净构建中为空，用户可导入「阅读 3.0」JSON 书源） */
+    val ALL: List<Source> get() = com.storm.shijuan.data.source.SourcePackBridge.builtinNovelSources()
 
     val LOCAL = Source(
         id = "local",

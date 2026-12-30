@@ -115,6 +115,35 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+
+    val pureBuild = System.getenv("SHIJUAN_PURE_BUILD") == "1" ||
+        project.findProperty("pureBuild")?.toString()?.equals("true", ignoreCase = true) == true
+    val configuredPrivateDir = (System.getenv("PRIVATE_SOURCES_DIR")
+        ?: project.findProperty("PRIVATE_SOURCES_DIR")?.toString()
+        ?: localProps.getProperty("PRIVATE_SOURCES_DIR")
+        ?: "").trim()
+    val privateSourcesDir = if (pureBuild) {
+        null
+    } else {
+        listOfNotNull(
+            configuredPrivateDir.takeIf { it.isNotBlank() }?.let { rootProject.file(it) },
+            rootProject.file("../slim-sources"),
+            rootProject.file("sources-private"),
+        ).firstOrNull { it.isDirectory && it.resolve("src/main/kotlin").isDirectory }
+    }
+    if (privateSourcesDir != null) {
+        sourceSets {
+            getByName("main") {
+                kotlin.srcDir(privateSourcesDir.resolve("src/main/kotlin"))
+                val privAssets = privateSourcesDir.resolve("src/main/assets")
+                if (privAssets.isDirectory) assets.srcDir(privAssets)
+            }
+            getByName("test") {
+                val privTest = privateSourcesDir.resolve("src/test/kotlin")
+                if (privTest.isDirectory) kotlin.srcDir(privTest)
+            }
+        }
+    }
 }
 
 kotlin {

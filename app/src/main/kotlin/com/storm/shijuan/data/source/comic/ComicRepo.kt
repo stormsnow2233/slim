@@ -11,49 +11,22 @@ import java.util.concurrent.TimeUnit
 
 object ComicRepo {
 
-    val jmSource: JmComicSource = JmComicSource()
-
-    val sources: List<ComicSource> = listOf(
-        ManhuaguiComicSource(),
-        BaoziComicSource(),
-        Dm5FamilySource(
-            id = "dm5",
-            name = "动漫屋",
-            base = "https://m.dm5.com",
-            searchPath = "/search?title={kw}",
-            homePath = "/manhua-list/",
-            altBases = listOf("https://www.dm5.com"),
-        ),
-        Dm5FamilySource(
-            id = "manhuaren",
-            name = "漫画人",
-            base = "https://www.manhuaren.com",
-            searchPath = "/search/?keywords={kw}",
-            homePath = "/manhua-new/",
-            altBases = emptyList(),
-        ),
-        Dm5FamilySource(
-            id = "1kkk",
-            name = "极速漫画",
-            base = "https://m.1kkk.com",
-            searchPath = "/search?title={kw}",
-            homePath = "/manhua-list/",
-            altBases = listOf("https://www.1kkk.com"),
-        ),
-    )
+    val sources: List<ComicSource> get() = com.storm.shijuan.data.source.SourcePackBridge.builtinComicSources()
 
     val localSource: ComicSource = LocalComicSource()
 
     fun source(id: String): ComicSource = when (id) {
         "local" -> localSource
-        "jm" -> jmSource
-        else -> sources.firstOrNull { it.id == id } ?: sources.first()
+        else -> com.storm.shijuan.data.source.SourcePackBridge.extraComicSource(id)
+            ?: sources.firstOrNull { it.id == id }
+            ?: sources.firstOrNull()
+            ?: localSource
     }
 
     fun byIdOrNull(id: String): ComicSource? = when (id) {
         "local" -> localSource
-        "jm" -> jmSource
-        else -> sources.firstOrNull { it.id == id }
+        else -> com.storm.shijuan.data.source.SourcePackBridge.extraComicSource(id)
+            ?: sources.firstOrNull { it.id == id }
     }
 
     val pool = Executors.newFixedThreadPool(8)
@@ -86,7 +59,8 @@ object ComicRepo {
         onHit: ((ComicHit) -> Unit)? = null,
     ): List<ComicHit> {
         val targetIds = ids.ifEmpty { sources.map { it.id } }
-        val allSourcesMap = (sources + jmSource).associateBy { it.id }
+        val extra = com.storm.shijuan.data.source.SourcePackBridge.extraComicSource("jm")
+        val allSourcesMap = (if (extra != null) sources + extra else sources).associateBy { it.id }
         val picked = targetIds.mapNotNull { allSourcesMap[it] }.filter { !isBlacklisted(it.id) }
         if (picked.isEmpty()) return emptyList()
         val deadline = System.currentTimeMillis() + 6000L

@@ -36,7 +36,9 @@ class SourceHealthProbeRunner {
 
         assertTrue(SourceHealthReporter.isBuiltinSource("wenku8"))
         assertTrue(SourceHealthReporter.isBuiltinSource("manhuagui"))
-        assertFalse(SourceHealthReporter.isBuiltinSource(ComicRepo.jmSource.id))
+        com.storm.shijuan.data.source.SourcePackBridge.extraComicSource("jm")?.let { jm ->
+            assertFalse(SourceHealthReporter.isBuiltinSource(jm.id))
+        }
         assertFalse(SourceHealthReporter.isBuiltinSource("local"))
         assertFalse(SourceHealthReporter.isBuiltinSource("custom_user_source_xyz"))
 
@@ -84,7 +86,7 @@ class SourceHealthProbeRunner {
         }
 
         // 2. 探测全部内置漫画源
-        val comicSources = ComicRepo.sources + ComicRepo.jmSource
+        val comicSources = ComicRepo.sources + listOfNotNull(com.storm.shijuan.data.source.SourcePackBridge.extraComicSource("jm"))
         for (csrc in comicSources) {
             probeComicSource(csrc.id, csrc.name, events, benchmarks, summaries)
         }

@@ -6,8 +6,9 @@
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 
-# 拾卷数据模型保持稳定名称，防止异常日志或序列化辅助反射失效
+# 拾卷数据模型与可选私有源包入口保持稳定名称，防止反射加载失效
 -keepclassmembers class com.storm.shijuan.data.** { *; }
+-keep class com.storm.shijuan.privatepack.PrivateSourcePackImpl { *; }
 
 # commons-compress 仅实际用到 tar/bz2，屏蔽未引入的可选解压器（xz/zstd/brotli）告警
 -dontwarn org.apache.commons.compress.**

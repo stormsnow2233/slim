@@ -71,7 +71,7 @@ import com.storm.shijuan.data.source.novel.BookRepo
 import com.storm.shijuan.data.source.novel.CommentRepo
 import com.storm.shijuan.data.source.novel.Source
 import com.storm.shijuan.data.source.novel.Sources
-import com.storm.shijuan.data.source.novel.Wenku8Direct
+import com.storm.shijuan.data.source.SourcePackBridge
 import com.storm.shijuan.data.storage.ExportState
 import com.storm.shijuan.data.storage.Exporter
 import com.storm.shijuan.data.storage.NovelDownloader
@@ -127,7 +127,7 @@ fun DetailScreen(
     var importing by remember { mutableStateOf(false) }
     var verifyTarget by remember { mutableStateOf<Source?>(null) }
     val export by Exporter.state.collectAsState()
-    val wenku8Progress by Wenku8Direct.downloadProgress.collectAsState()
+    val directProgress by SourcePackBridge.directDownloadProgress.collectAsState()
     var orderAscending by remember(book.url) { mutableStateOf(true) }
     var requestId by remember(book.url) { mutableIntStateOf(0) }
     var loadJob by remember(book.url) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -1045,24 +1045,24 @@ fun DetailScreen(
                     // 目录预览 / 加载 / 错误状态
                     if (loading) {
                         item(key = "toc_loading") {
-                            val wenku8Aid = remember(full.url, full.sourceId) {
-                                if (full.sourceId == "wenku8") Wenku8Direct.extractAid(full.url) else null
+                            val directKey = remember(full.url, full.sourceId) {
+                                SourcePackBridge.directDownloadBookKey(full.sourceId, full.url)
                             }
-                            val activeWenku8Progress =
-                                if (wenku8Aid != null && wenku8Progress?.aid == wenku8Aid) wenku8Progress else null
+                            val activeDirectProgress =
+                                if (directKey != null && directProgress?.bookKey == directKey) directProgress else null
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(32.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 SlimLoadingIndicator(message = "正在加载目录…", size = 84.dp)
-                                if (full.sourceId == "wenku8") {
+                                if (directKey != null) {
                                     Spacer(Modifier.height(10.dp))
-                                    val progressText = if (activeWenku8Progress != null && activeWenku8Progress.downloadedBytes > 0L) {
-                                        val mb = activeWenku8Progress.downloadedBytes / (1024.0 * 1024.0)
+                                    val progressText = if (activeDirectProgress != null && activeDirectProgress.downloadedBytes > 0L) {
+                                        val mb = activeDirectProgress.downloadedBytes / (1024.0 * 1024.0)
                                         val mbText = String.format(java.util.Locale.US, "%.1f", mb)
-                                        "轻小说文库正在拉取全本数据包（已下载 $mbText MB），首次完成后全本离线秒开"
+                                        "正在拉取全本数据包（已下载 $mbText MB），首次完成后全本离线秒开"
                                     } else {
-                                        "轻小说文库正在拉取全本数据包，大部头首次加载稍候片刻…"
+                                        "正在拉取全本数据包，大部头首次加载稍候片刻…"
                                     }
                                     Text(
                                         text = progressText,

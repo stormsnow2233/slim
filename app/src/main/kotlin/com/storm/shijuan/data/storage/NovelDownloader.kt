@@ -35,8 +35,7 @@ import com.storm.shijuan.data.source.comic.STATE_PAUSED
 import com.storm.shijuan.data.source.comic.STATE_RUNNING
 import com.storm.shijuan.data.source.comic.STATE_WAITING
 import com.storm.shijuan.data.source.novel.BookRepo
-import com.storm.shijuan.data.source.novel.QqReading
-import com.storm.shijuan.data.source.novel.SfacgApi
+import com.storm.shijuan.data.source.SourcePaywallException
 import com.storm.shijuan.data.source.novel.Source
 import com.storm.shijuan.data.source.novel.Sources
 
@@ -421,7 +420,7 @@ object NovelDownloader {
                                 val err = result?.exceptionOrNull()
                                 lastFailure = err?.message ?: lastFailure
                                 val is429 = lastFailure.contains("429") || lastFailure.contains("太频繁") || lastFailure.contains("限流")
-                                if (err is QqReading.SubscriptionRequired || err is QqReading.FontEncrypted || err is SfacgApi.VipChapterRequired) {
+                                if (err is SourcePaywallException) {
                                     nonRetryable = true
                                 } else if (is429) {
                                     val hits = consecutive429.incrementAndGet()
