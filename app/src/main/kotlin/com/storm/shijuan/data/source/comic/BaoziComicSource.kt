@@ -15,11 +15,11 @@ class BaoziComicSource : ComicSource {
     override val name: String = "包子漫画"
 
     private val mirrors: List<String> = listOf(
-        "https://cn.webmota.com",
-        "https://www.webmota.com",
-        "https://baozimh.org",
+        "https://www.twmanga.com",
         "https://cn.baozimh.com",
         "https://www.baozimh.com",
+        "https://cn.webmota.com",
+        "https://www.webmota.com",
     )
 
     private val appHosts: List<String> = listOf(
@@ -70,12 +70,13 @@ class BaoziComicSource : ComicSource {
         val cleanPath = path.replace("&amp;", "&")
         val relPath = normalizeChapterPath(cleanPath)
         val order = listOf(liveBase) + mirrors.filter { it != liveBase }
+        val perMirrorTimeout = if (fast) 5_000L else 8_000L
         var lastErr = ""
         for (b in order) {
             val url = "$b$relPath"
-            val r = Net.get(url, referer = "$b/", useCache = true, fast = fast)
+            val r = Net.get(url, referer = "$b/", useCache = true, fast = fast, timeoutMs = perMirrorTimeout)
             if (r.ok) {
-                if (r.body.contains("Just a moment...") || r.body.contains("cf-browser-verification") || r.body.contains("gk-gatekeeper")) {
+                if (r.body.contains("Just a moment...") || r.body.contains("cf-browser-verification") || r.body.contains("gk-gatekeeper") || r.body.contains("challenge_required")) {
                     lastErr = "触发防火墙验证"
                     continue
                 }
@@ -83,6 +84,23 @@ class BaoziComicSource : ComicSource {
                 return r
             } else {
                 lastErr = r.error.ifBlank { "HTTP ${r.code}" }
+            }
+        }
+        // 搜索与分类在网页镜像全部不可用时，回退至官方 App 通道
+        if (relPath.startsWith("/search") || relPath.startsWith("/classify")) {
+            for (host in appHosts.take(2)) {
+                val appUrl = "https://$host/baozimhapp$relPath"
+                val r = Net.get(
+                    appUrl,
+                    referer = "https://app.baozimh.com/",
+                    headers = appHeaders,
+                    useCache = true,
+                    fast = true,
+                    timeoutMs = perMirrorTimeout,
+                )
+                if (r.ok && !r.body.contains("cf-browser-verification") && !r.body.contains("challenge_required")) {
+                    return r
+                }
             }
         }
         return Net.Resp(false, 0, "", "包子漫画镜像暂时不可达: ${lastErr.ifBlank { "网络不通或触发验证" }}")
