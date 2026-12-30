@@ -54,6 +54,10 @@
 
 前往 [GitHub Releases](https://github.com/stormsnow2233/slim/releases) 下载最新的 `Shijuan-v4.50.apk` 安装即可，老版本直接覆盖安装不会丢失书架与阅读进度。
 
+如果你使用 [Obtainium](https://github.com/ImranR98/Obtainium)，可点击下方按钮一键订阅 GitHub Releases 自动更新：
+
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522com.storm.shijuan%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fstormsnow2233%252Fslim%2522%252C%2522author%2522%253A%2522stormsnow2233%2522%252C%2522name%2522%253A%2522Shijuan%2522%257D"><img src="https://img.shields.io/badge/Obtainium-%E4%B8%80%E9%94%AE%E8%AE%A2%E9%98%85%E6%9B%B4%E6%96%B0-7C3AED?style=flat-square&logo=android&logoColor=white" alt="通过 Obtainium 一键订阅更新" /></a>
+
 - **系统要求**：Android 7.0+（`minSdk 24`，仅 64 位 `arm64-v8a`）
 - **安装包体积**：约 **9.48 MB**（离线语音包按需在应用内通过国内加速节点下载）
 - **交流反馈**：QQ 交流群 `892101334`、[GitHub Discussions](https://github.com/stormsnow2233/slim/discussions) 或提交 [GitHub Issue](https://github.com/stormsnow2233/slim/issues)
