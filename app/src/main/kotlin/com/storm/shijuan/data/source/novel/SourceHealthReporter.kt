@@ -118,7 +118,7 @@ object SourceHealthReporter {
             "429" in lower || "too many" in lower || "限流" in lower || "频繁" in lower -> "HTTP_429"
             "500" in lower || "502" in lower || "503" in lower || "504" in lower -> "HTTP_5XX"
             "timeout" in lower || "timed out" in lower || "超时" in lower -> "TIMEOUT"
-            "unknownhost" in lower || "connect" in lower || "dns" in lower || "reset" in lower || "eof" in lower || "拒绝" in lower || "网络" in lower -> "NETWORK"
+            "域名解析" in lower || "unknownhost" in lower || "connect" in lower || "dns" in lower || "reset" in lower || "eof" in lower || "拒绝" in lower || "网络" in lower -> "NETWORK"
             "解析" in lower || "空" in lower || "无章节" in lower || "无匹配" in lower || "过短" in lower || "改版" in lower || "未搜到" in lower -> "PARSE_EMPTY"
             else -> "OTHER"
         }
@@ -149,8 +149,14 @@ object SourceHealthReporter {
             "search", "toc", "content" -> stage
             else -> "search"
         }
-        val failType = classifyFailType(ok, httpCode, errorMsg)
         val cleanErr = if (ok) "" else sanitizeErrorMessage(errorMsg)
+        if (!ok) {
+            val lower = cleanErr.lowercase()
+            if ("已取消" in lower || "interrupted" in lower || "canceled" in lower || "cancelled" in lower) return
+            if (normStage == "search" && ("没搜到" in lower || "未搜到" in lower || "没有找到" in lower || "无匹配结果" in lower)) return
+            if (httpCode == 401 || "登录后使用" in lower || "需要登录" in lower) return
+        }
+        val failType = classifyFailType(ok, httpCode, errorMsg)
 
         while (queue.size >= MAX_QUEUE_SIZE) {
             queue.poll() ?: break

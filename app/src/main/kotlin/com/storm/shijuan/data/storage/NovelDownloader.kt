@@ -341,7 +341,17 @@ object NovelDownloader {
         val total = chapters.size
         val doneCounter = AtomicInteger(task.doneChapters)
         val failures = java.util.concurrent.ConcurrentLinkedQueue<String>()
-        val semaphore = Semaphore(5) // 5 路并发
+        val isRateSensitive = book.sourceId == "sfacg" || book.sourceId == "wenku8"
+        val concurrency = if (isRateSensitive) 1 else 5
+        val interChapterDelayMs = when (book.sourceId) {
+            "sfacg" -> 1_200L
+            "wenku8" -> 3_500L
+            else -> 0L
+        }
+        val semaphore = Semaphore(concurrency)
+        val rateLimitUntilMs = java.util.concurrent.atomic.AtomicLong(0L)
+        val consecutive429 = AtomicInteger(0)
+        val rateLimitAborted = java.util.concurrent.atomic.AtomicBoolean(false)
 
         var lastSampleTime = System.currentTimeMillis()
         var chaptersSinceSample = 0
@@ -350,7 +360,7 @@ object NovelDownloader {
 
         coroutineScope {
             for (idx in chapters.indices) {
-                if (cancelled[task.key] == true) break
+                if (cancelled[task.key] == true || rateLimitAborted.get()) break
                 while (paused[task.key] == true) {
                     delay(250)
                 }
@@ -372,7 +382,7 @@ object NovelDownloader {
 
                 launch {
                     semaphore.withPermit {
-                        if (cancelled[task.key] == true) return@withPermit
+                        if (cancelled[task.key] == true || rateLimitAborted.get()) return@withPermit
                         while (paused[task.key] == true) {
                             delay(250)
                         }
@@ -381,7 +391,14 @@ object NovelDownloader {
                         var nonRetryable = false
                         var lastFailure = ""
                         repeat(3) { attempt ->
-                            if (downloaded || nonRetryable || cancelled[task.key] == true) return@repeat
+                            if (downloaded || nonRetryable || cancelled[task.key] == true || rateLimitAborted.get()) return@repeat
+                            val waitUntil = rateLimitUntilMs.get()
+                            val remain = waitUntil - System.currentTimeMillis()
+                            if (remain > 0L) {
+                                delay(remain.coerceAtMost(60_000L))
+                            }
+                            if (cancelled[task.key] == true || rateLimitAborted.get()) return@repeat
+
                             val result = try {
                                 BookRepo.getChapter(src, ch)
                             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -392,15 +409,36 @@ object NovelDownloader {
                             }
                             val text = result?.getOrNull()?.text.orEmpty()
                             if (text.isNotBlank()) {
+                                consecutive429.set(0)
                                 NovelContentCache.put(book.sourceId, ch.url, text)
                                 st?.saveContent(ch.url, book.sourceId, text)
                                 cacheIllustrations(ctx, text)
                                 downloaded = true
+                                if (interChapterDelayMs > 0L) {
+                                    delay(interChapterDelayMs)
+                                }
                             } else {
                                 val err = result?.exceptionOrNull()
                                 lastFailure = err?.message ?: lastFailure
+                                val is429 = lastFailure.contains("429") || lastFailure.contains("太频繁") || lastFailure.contains("限流")
                                 if (err is QqReading.SubscriptionRequired || err is QqReading.FontEncrypted || err is SfacgApi.VipChapterRequired) {
                                     nonRetryable = true
+                                } else if (is429) {
+                                    val hits = consecutive429.incrementAndGet()
+                                    if (hits >= 5) {
+                                        rateLimitAborted.set(true)
+                                        nonRetryable = true
+                                    } else {
+                                        val backoffMs = when (hits) {
+                                            1 -> 5_000L
+                                            2 -> 15_000L
+                                            3 -> 30_000L
+                                            else -> 45_000L
+                                        }
+                                        val target = System.currentTimeMillis() + backoffMs
+                                        rateLimitUntilMs.updateAndGet { prev -> maxOf(prev, target) }
+                                        delay(backoffMs)
+                                    }
                                 } else if (attempt < 2) {
                                     delay(500L * (attempt + 1))
                                 }
@@ -445,7 +483,11 @@ object NovelDownloader {
             doneChapters = finalDone,
             currentChapter = "",
             speedChaptersPerSec = 0f,
-            error = if (finalDone == total && failures.isEmpty()) "" else "${total - finalDone} 章未缓存成功，请重试补齐",
+            error = when {
+                finalDone == total && failures.isEmpty() -> ""
+                rateLimitAborted.get() -> "源站触发限流 (429)，已自动暂停（已缓存 $finalDone/$total 章），请稍后重试"
+                else -> "${total - finalDone} 章未缓存成功，请重试补齐"
+            },
         )
         update(task.key) { finishedTask }
         jobs.remove(task.key)

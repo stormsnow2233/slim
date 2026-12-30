@@ -71,9 +71,9 @@ class DomainRateLimiter {
         put("wenku8.net", 1.0 to 0.2)
         put("wenku8.com", 1.0 to 0.2)
         put("wap.wenku8.cc", 1.0 to 0.2)
-        put("m.sfacg.com", 2.0 to 1.25)
-        put("sfacg.com", 2.0 to 1.25)
-        put("api.sfacg.com", 2.5 to 2.0)
+        put("m.sfacg.com", 1.5 to 0.8)
+        put("sfacg.com", 1.5 to 0.8)
+        put("api.sfacg.com", 2.0 to 1.2)
         put("fanqienovel.com", 2.0 to 4.0)
     }
 
