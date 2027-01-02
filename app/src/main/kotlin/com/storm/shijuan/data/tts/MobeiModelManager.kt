@@ -2,6 +2,7 @@ package com.storm.shijuan.data.tts
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +47,11 @@ object MobeiModelManager {
     const val SUXIN_PACK_LABEL = "苏心轻语（极速瘦身版 ~38 MB）"
     const val MALE_PACK_LABEL = "超文男声（男女对白 +28 MB）"
 
+    const val PACK_SUXIN = "suxin"
+    const val PACK_XIAOYA = "xiaoya"
+    const val PACK_MALE = "male"
+    const val PACK_KOKORO = "kokoro"
+
     const val MODEL_DOWNLOAD_URL =
         "https://github.com/stormsnow2233/mobei-tts/releases/download/models-v1/vits-piper-zh_CN-xiao_ya-medium-wfp16.tar.bz2"
     const val MALE_ADDON_DOWNLOAD_URL =
@@ -89,24 +95,54 @@ object MobeiModelManager {
     @Volatile
     private var cachedEngine: MobeiLocalOnnxEngine? = null
 
+    internal fun modelRootDir(context: Context): File =
+        File(context.filesDir, "mobei_onnx")
+
     fun modelDir(context: Context): File =
-        File(context.filesDir, "mobei_onnx/active")
+        activeDir(modelRootDir(context))
+
+    internal fun activeDir(rootDir: File): File =
+        File(rootDir, "active")
+
+    internal fun packsRootDir(rootDir: File): File =
+        File(rootDir, "packs")
+
+    internal fun packDir(rootDir: File, packId: String): File =
+        File(packsRootDir(rootDir), packId)
+
+    internal fun sharedDir(rootDir: File): File =
+        File(rootDir, "shared")
+
+    internal fun sharedLexiconFile(rootDir: File): File =
+        File(sharedDir(rootDir), "lexicon.txt")
 
     fun isModelReady(context: Context): Boolean {
         val dir = modelDir(context)
         return isPiperDir(dir) || isKokoroDir(dir)
     }
 
-    fun hasSuxinVoice(context: Context): Boolean {
-        val dir = modelDir(context)
+    private fun isSuxinModelFile(name: String): Boolean =
+        (name.endsWith(".onnx", true) || name.endsWith(".onnx.json", true)) &&
+            name.contains("suxin", true)
+
+    private fun isMaleModelFile(name: String): Boolean =
+        (name.endsWith(".onnx", true) || name.endsWith(".onnx.json", true)) &&
+            (name.contains("chaowen", true) || name.contains("male", true))
+
+    private fun isXiaoYaModelFile(name: String): Boolean =
+        (name.endsWith(".onnx", true) || name.endsWith(".onnx.json", true)) &&
+            !name.contains("suxin", true) &&
+            !name.contains("chaowen", true) &&
+            !name.contains("male", true)
+
+    internal fun hasSuxinInDir(dir: File): Boolean {
         if (!isPiperDir(dir)) return false
         return dir.listFiles()?.any { f ->
             f.isFile && f.name.endsWith(".onnx", true) && f.name.contains("suxin", true)
         } == true
     }
 
-    fun hasXiaoYaVoice(context: Context): Boolean {
-        val dir = modelDir(context)
+    internal fun hasXiaoYaInDir(dir: File): Boolean {
         if (!isPiperDir(dir)) return false
         return dir.listFiles()?.any { f ->
             f.isFile && f.name.endsWith(".onnx", true) &&
@@ -116,8 +152,7 @@ object MobeiModelManager {
         } == true
     }
 
-    fun hasMaleVoice(context: Context): Boolean {
-        val dir = modelDir(context)
+    internal fun hasMaleInDir(dir: File): Boolean {
         if (isKokoroDir(dir)) return true
         if (!isPiperDir(dir)) return false
         return dir.listFiles()?.any { f ->
@@ -125,6 +160,12 @@ object MobeiModelManager {
                 (f.name.contains("chaowen", true) || f.name.contains("male", true))
         } == true
     }
+
+    fun hasSuxinVoice(context: Context): Boolean = hasSuxinInDir(modelDir(context))
+
+    fun hasXiaoYaVoice(context: Context): Boolean = hasXiaoYaInDir(modelDir(context))
+
+    fun hasMaleVoice(context: Context): Boolean = hasMaleInDir(modelDir(context))
 
     fun hasFemaleVoice(context: Context): Boolean {
         val dir = modelDir(context)
@@ -135,6 +176,201 @@ object MobeiModelManager {
                 !f.name.contains("chaowen", true) &&
                 !f.name.contains("male", true)
         } == true
+    }
+
+    fun hasSuxinCached(context: Context): Boolean {
+        val root = modelRootDir(context)
+        ensureLegacyActiveMigrated(root)
+        return isPiperPackCached(root, PACK_SUXIN)
+    }
+
+    fun hasXiaoYaCached(context: Context): Boolean {
+        val root = modelRootDir(context)
+        ensureLegacyActiveMigrated(root)
+        return isPiperPackCached(root, PACK_XIAOYA)
+    }
+
+    fun hasMaleCached(context: Context): Boolean {
+        val root = modelRootDir(context)
+        ensureLegacyActiveMigrated(root)
+        return isPiperPackCached(root, PACK_MALE)
+    }
+
+    fun hasKokoroCached(context: Context): Boolean {
+        val root = modelRootDir(context)
+        ensureLegacyActiveMigrated(root)
+        return isKokoroPackCached(root)
+    }
+
+    internal fun isPiperPackCached(rootDir: File, packId: String): Boolean {
+        val lex = sharedLexiconFile(rootDir)
+        if (!lex.isFile || lex.length() <= 1024L) return false
+        val dir = packDir(rootDir, packId)
+        if (!dir.isDirectory) return false
+        val tokensOk = File(dir, "tokens.txt").let { it.isFile && it.length() > 64L }
+        val hasOnnx = dir.listFiles()?.any { f ->
+            f.isFile && f.name.endsWith(".onnx", true) && f.length() > 1024L
+        } == true
+        return tokensOk && hasOnnx
+    }
+
+    internal fun isKokoroPackCached(rootDir: File): Boolean =
+        isKokoroDir(packDir(rootDir, PACK_KOKORO))
+
+    /**
+     * 将旧版本仅存放在 `mobei_onnx/active/` 的语音包无痛迁移备份到 `packs/` + `shared/`。
+     * 使用硬链接（失败时退化为复制），几乎不占额外存储且幂等。
+     */
+    internal fun ensureLegacyActiveMigrated(rootDir: File) {
+        val active = activeDir(rootDir)
+        if (!active.isDirectory) return
+
+        if (isKokoroDir(active)) {
+            if (!isKokoroPackCached(rootDir)) {
+                val dst = packDir(rootDir, PACK_KOKORO).apply { mkdirs() }
+                active.listFiles()?.forEach { f ->
+                    if (f.isFile && !f.name.startsWith(".")) {
+                        linkOrCopy(f, File(dst, f.name))
+                    }
+                }
+            }
+            return
+        }
+
+        if (!isPiperDir(active)) return
+
+        val activeLex = File(active, "lexicon.txt")
+        val sharedLex = sharedLexiconFile(rootDir)
+        if (activeLex.isFile && activeLex.length() > 1024L && (!sharedLex.isFile || sharedLex.length() <= 1024L)) {
+            linkOrCopy(activeLex, sharedLex)
+        }
+
+        val activeTokens = File(active, "tokens.txt")
+        if (!activeTokens.isFile || activeTokens.length() <= 64L) return
+
+        if (hasSuxinInDir(active) && !isPiperPackCached(rootDir, PACK_SUXIN)) {
+            val dst = packDir(rootDir, PACK_SUXIN).apply { mkdirs() }
+            active.listFiles()?.forEach { f ->
+                if (f.isFile && isSuxinModelFile(f.name)) linkOrCopy(f, File(dst, f.name))
+            }
+            linkOrCopy(activeTokens, File(dst, "tokens.txt"))
+        }
+
+        if (hasXiaoYaInDir(active) && !isPiperPackCached(rootDir, PACK_XIAOYA)) {
+            val dst = packDir(rootDir, PACK_XIAOYA).apply { mkdirs() }
+            active.listFiles()?.forEach { f ->
+                if (f.isFile && isXiaoYaModelFile(f.name)) linkOrCopy(f, File(dst, f.name))
+            }
+            linkOrCopy(activeTokens, File(dst, "tokens.txt"))
+        }
+
+        if (hasMaleInDir(active) && !isPiperPackCached(rootDir, PACK_MALE)) {
+            val dst = packDir(rootDir, PACK_MALE).apply { mkdirs() }
+            active.listFiles()?.forEach { f ->
+                if (f.isFile && isMaleModelFile(f.name)) linkOrCopy(f, File(dst, f.name))
+            }
+            linkOrCopy(activeTokens, File(dst, "tokens.txt"))
+        }
+    }
+
+    internal fun activateFemalePackInRoot(rootDir: File, packId: String): Boolean {
+        if (packId != PACK_SUXIN && packId != PACK_XIAOYA) return false
+        ensureLegacyActiveMigrated(rootDir)
+        if (!isPiperPackCached(rootDir, packId)) return false
+
+        val active = activeDir(rootDir)
+        val keepMale = if (isPiperDir(active)) {
+            hasMaleInDir(active) && isPiperPackCached(rootDir, PACK_MALE)
+        } else {
+            isPiperPackCached(rootDir, PACK_MALE)
+        }
+        return rebuildActivePiper(rootDir, femalePackId = packId, includeMale = keepMale)
+    }
+
+    internal fun activateMalePackInRoot(rootDir: File): Boolean {
+        ensureLegacyActiveMigrated(rootDir)
+        if (!isPiperPackCached(rootDir, PACK_MALE)) return false
+
+        val active = activeDir(rootDir)
+        val currentFemale = when {
+            isPiperDir(active) && hasSuxinInDir(active) && isPiperPackCached(rootDir, PACK_SUXIN) -> PACK_SUXIN
+            isPiperDir(active) && hasXiaoYaInDir(active) && isPiperPackCached(rootDir, PACK_XIAOYA) -> PACK_XIAOYA
+            else -> null
+        }
+        return rebuildActivePiper(rootDir, femalePackId = currentFemale, includeMale = true)
+    }
+
+    internal fun activateKokoroPackInRoot(rootDir: File): Boolean {
+        ensureLegacyActiveMigrated(rootDir)
+        if (!isKokoroPackCached(rootDir)) return false
+        return rebuildActiveKokoro(rootDir)
+    }
+
+    /**
+     * 零下载即时切换本地已缓存的女声包（苏心 / 小雅），保留已启用的超文男声对白共存。
+     */
+    fun activateFemalePack(context: Context, packId: String, store: Store? = null): Boolean {
+        if (isDownloading) return false
+        val appCtx = context.applicationContext
+        val root = modelRootDir(appCtx)
+        unloadEngine()
+        val ok = activateFemalePackInRoot(root, packId)
+        if (ok) {
+            if (store != null) {
+                store.setTtsLocalSpeakerSid(-1)
+                store.setTtsEngineMode("local_onnx")
+                TtsPlayer.setLocalSpeakerSid(-1, store)
+                TtsPlayer.setEngineMode("local_onnx", store)
+            }
+            statusText = "已切换 ${installedSummary(appCtx)}"
+            modelRevision++
+        }
+        return ok
+    }
+
+    /**
+     * 零下载即时启用本地已缓存的超文男声包。
+     */
+    fun activateMalePack(context: Context, store: Store? = null): Boolean {
+        if (isDownloading) return false
+        val appCtx = context.applicationContext
+        val root = modelRootDir(appCtx)
+        val hadFemale = hasFemaleVoice(appCtx) && !isKokoroDir(modelDir(appCtx))
+        unloadEngine()
+        val ok = activateMalePackInRoot(root)
+        if (ok) {
+            if (store != null && !hadFemale) {
+                store.setTtsLocalSpeakerSid(-1)
+                store.setTtsEngineMode("local_onnx")
+                TtsPlayer.setLocalSpeakerSid(-1, store)
+                TtsPlayer.setEngineMode("local_onnx", store)
+            }
+            statusText = "已启用超文男声"
+            modelRevision++
+        }
+        return ok
+    }
+
+    /**
+     * 零下载即时切换回本地已缓存的 Kokoro-82M 多音色包。
+     */
+    fun activateKokoroPack(context: Context, store: Store? = null): Boolean {
+        if (isDownloading) return false
+        val appCtx = context.applicationContext
+        val root = modelRootDir(appCtx)
+        unloadEngine()
+        val ok = activateKokoroPackInRoot(root)
+        if (ok) {
+            if (store != null) {
+                store.setTtsLocalSpeakerSid(-1)
+                store.setTtsEngineMode("local_onnx")
+                TtsPlayer.setLocalSpeakerSid(-1, store)
+                TtsPlayer.setEngineMode("local_onnx", store)
+            }
+            statusText = "已切换 ${installedSummary(appCtx)}"
+            modelRevision++
+        }
+        return ok
     }
 
     fun availableLocalSpeakers(context: Context): List<MobeiLocalOnnxEngine.LocalSpeaker> {
@@ -159,12 +395,29 @@ object MobeiModelManager {
         }
     }
 
-    fun installedSizeMb(context: Context): Int {
-        val dir = modelDir(context)
-        if (!dir.isDirectory) return 0
-        val bytes = dir.listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
+    internal fun installedSizeMbInRoot(rootDir: File): Int {
+        ensureLegacyActiveMigrated(rootDir)
+        val packs = packsRootDir(rootDir)
+        val shared = sharedDir(rootDir)
+        val bytes = if (packs.isDirectory || shared.isDirectory) {
+            sumDirBytes(packs) + sumDirBytes(shared)
+        } else {
+            sumDirBytes(activeDir(rootDir))
+        }
         return (bytes / (1024L * 1024L)).toInt()
     }
+
+    private fun sumDirBytes(dir: File): Long {
+        if (!dir.isDirectory) return 0L
+        var total = 0L
+        dir.listFiles()?.forEach { f ->
+            total += if (f.isDirectory) sumDirBytes(f) else if (f.isFile) f.length() else 0L
+        }
+        return total
+    }
+
+    fun installedSizeMb(context: Context): Int =
+        installedSizeMbInRoot(modelRootDir(context))
 
     fun installedSummary(context: Context): String {
         val dir = modelDir(context)
@@ -213,7 +466,7 @@ object MobeiModelManager {
     fun deleteModel(context: Context) {
         if (isDownloading) cancelDownload()
         unloadEngine()
-        runCatching { modelDir(context).deleteRecursively() }
+        runCatching { modelRootDir(context).deleteRecursively() }
         statusText = ""
         lastLoadError = ""
         downloadProgress = 0f
@@ -341,8 +594,10 @@ object MobeiModelManager {
 
         return withContext(Dispatchers.IO) {
             val appCtx = context.applicationContext
-            val finalDir = modelDir(appCtx)
-            val stagingDir = File(finalDir.parentFile ?: finalDir, "${finalDir.name}_suxin_staging").apply {
+            val rootDir = modelRootDir(appCtx)
+            val finalDir = activeDir(rootDir)
+            ensureLegacyActiveMigrated(rootDir)
+            val stagingDir = File(rootDir, "active_suxin_staging").apply {
                 if (exists()) deleteRecursively()
                 mkdirs()
             }
@@ -373,12 +628,18 @@ object MobeiModelManager {
                     minBytes = 20L * 1024 * 1024,
                 )
 
-                val existingLexicon = File(finalDir, "lexicon.txt")
+                val sharedLex = sharedLexiconFile(rootDir)
+                val activeLex = File(finalDir, "lexicon.txt")
+                val reusableLex = when {
+                    sharedLex.isFile && sharedLex.length() > 1024L -> sharedLex
+                    activeLex.isFile && activeLex.length() > 1024L && !isKokoroDir(finalDir) -> activeLex
+                    else -> null
+                }
                 val targetLexicon = File(stagingDir, "lexicon.txt")
-                if (existingLexicon.isFile && existingLexicon.length() > 1024L && !isKokoroDir(finalDir)) {
+                if (reusableLex != null) {
                     downloadProgress = 0.94f
                     statusText = "正在复用本地中文词典…"
-                    existingLexicon.copyTo(targetLexicon, overwrite = true)
+                    reusableLex.copyTo(targetLexicon, overwrite = true)
                 } else {
                     downloadFileFromCandidates(
                         client = client,
@@ -395,7 +656,7 @@ object MobeiModelManager {
                 downloadProgress = 0.98f
                 statusText = "正在初始化苏心模型…"
                 unloadEngine()
-                installPiperStagingDir(stagingDir, finalDir)
+                installPiperStagingDirToCache(stagingDir, rootDir)
                 downloadProgress = 1.0f
                 statusText = "已就绪 ${installedSummary(appCtx)}"
                 modelRevision++
@@ -429,7 +690,8 @@ object MobeiModelManager {
         return withContext(Dispatchers.IO) {
             val appCtx = context.applicationContext
             val tmpArchive = File(appCtx.cacheDir, "mobei_onnx_dl.tar.bz2.tmp")
-            val finalDir = modelDir(appCtx)
+            val rootDir = modelRootDir(appCtx)
+            val finalDir = activeDir(rootDir)
             try {
                 val client = createDownloadClient()
                 downloadFileFromCandidates(
@@ -446,7 +708,7 @@ object MobeiModelManager {
                 downloadProgress = 0.88f
                 statusText = "正在解压并初始化语音模型…"
                 FileInputStream(tmpArchive).use { fis ->
-                    extractArchiveSelectively(fis, finalDir)
+                    extractArchiveSelectively(fis, finalDir, cacheRoot = rootDir)
                 }
                 downloadProgress = 1.0f
                 statusText = "已就绪 ${installedSummary(appCtx)}"
@@ -573,11 +835,12 @@ object MobeiModelManager {
 
         return withContext(Dispatchers.IO) {
             val appCtx = context.applicationContext
+            val rootDir = modelRootDir(appCtx)
             try {
                 val input = appCtx.contentResolver.openInputStream(uri)
                     ?: error("无法打开所选文件")
                 input.use { stream ->
-                    extractArchiveSelectively(stream, modelDir(appCtx))
+                    extractArchiveSelectively(stream, activeDir(rootDir), cacheRoot = rootDir)
                 }
                 downloadProgress = 1.0f
                 statusText = "导入成功 ${installedSummary(appCtx)}"
@@ -632,7 +895,11 @@ object MobeiModelManager {
         return voicesOk && tokensOk && lexiconOk && onnxOk
     }
 
-    internal fun extractArchiveSelectively(rawStream: InputStream, targetDir: File) {
+    internal fun extractArchiveSelectively(
+        rawStream: InputStream,
+        targetDir: File,
+        cacheRoot: File? = null,
+    ) {
         unloadEngine()
         val stagingDir = File(targetDir.parentFile ?: targetDir, "${targetDir.name}_staging").apply {
             if (exists()) deleteRecursively()
@@ -677,7 +944,13 @@ object MobeiModelManager {
                 error("语音包缺少必需文件（.onnx 模型、tokens.txt 或词典）")
             }
 
-            if (stagingIsPiper) {
+            if (cacheRoot != null) {
+                if (stagingIsPiper) {
+                    installPiperStagingDirToCache(stagingDir, cacheRoot)
+                } else {
+                    installKokoroStagingDirToCache(stagingDir, cacheRoot)
+                }
+            } else if (stagingIsPiper) {
                 installPiperStagingDir(stagingDir, targetDir)
             } else {
                 if (targetDir.exists()) targetDir.deleteRecursively()
@@ -690,6 +963,137 @@ object MobeiModelManager {
         } catch (t: Throwable) {
             runCatching { stagingDir.deleteRecursively() }
             throw t
+        }
+    }
+
+    internal fun installPiperStagingDirToCache(stagingDir: File, rootDir: File) {
+        ensureLegacyActiveMigrated(rootDir)
+
+        val stagingLex = File(stagingDir, "lexicon.txt")
+        if (stagingLex.isFile && stagingLex.length() > 1024L) {
+            val sharedLex = sharedLexiconFile(rootDir)
+            sharedLex.parentFile?.mkdirs()
+            stagingLex.copyTo(sharedLex, overwrite = true)
+        }
+
+        val stagingTokens = File(stagingDir, "tokens.txt")
+        val stagingHasSuxin = hasSuxinInDir(stagingDir)
+        val stagingHasXiaoYa = hasXiaoYaInDir(stagingDir)
+        val stagingHasMale = hasMaleInDir(stagingDir)
+
+        fun savePackFiles(packId: String, predicate: (String) -> Boolean) {
+            val dst = packDir(rootDir, packId)
+            if (dst.exists()) dst.deleteRecursively()
+            dst.mkdirs()
+            stagingDir.listFiles()?.forEach { f ->
+                if (f.isFile && predicate(f.name)) {
+                    f.copyTo(File(dst, f.name), overwrite = true)
+                }
+            }
+            if (stagingTokens.isFile) {
+                stagingTokens.copyTo(File(dst, "tokens.txt"), overwrite = true)
+            }
+        }
+
+        if (stagingHasSuxin) savePackFiles(PACK_SUXIN, ::isSuxinModelFile)
+        if (stagingHasXiaoYa) savePackFiles(PACK_XIAOYA, ::isXiaoYaModelFile)
+        if (stagingHasMale) savePackFiles(PACK_MALE, ::isMaleModelFile)
+
+        val active = activeDir(rootDir)
+        val prevActivePiper = isPiperDir(active)
+        val prevHadMale = prevActivePiper && hasMaleInDir(active)
+
+        val femalePackId = when {
+            stagingHasSuxin -> PACK_SUXIN
+            stagingHasXiaoYa -> PACK_XIAOYA
+            prevActivePiper && hasSuxinInDir(active) && isPiperPackCached(rootDir, PACK_SUXIN) -> PACK_SUXIN
+            prevActivePiper && hasXiaoYaInDir(active) && isPiperPackCached(rootDir, PACK_XIAOYA) -> PACK_XIAOYA
+            else -> null
+        }
+        val includeMale = stagingHasMale || (prevHadMale && isPiperPackCached(rootDir, PACK_MALE))
+
+        rebuildActivePiper(rootDir, femalePackId = femalePackId, includeMale = includeMale)
+        stagingDir.deleteRecursively()
+    }
+
+    internal fun installKokoroStagingDirToCache(stagingDir: File, rootDir: File) {
+        ensureLegacyActiveMigrated(rootDir)
+        val dst = packDir(rootDir, PACK_KOKORO)
+        if (dst.exists()) dst.deleteRecursively()
+        dst.parentFile?.mkdirs()
+        if (!stagingDir.renameTo(dst)) {
+            stagingDir.copyRecursively(dst, overwrite = true)
+            stagingDir.deleteRecursively()
+        }
+        rebuildActiveKokoro(rootDir)
+    }
+
+    private fun rebuildActivePiper(
+        rootDir: File,
+        femalePackId: String?,
+        includeMale: Boolean,
+    ): Boolean {
+        val sharedLex = sharedLexiconFile(rootDir)
+        if (!sharedLex.isFile || sharedLex.length() <= 1024L) return false
+        val resolvedFemalePackId = femalePackId?.takeIf { isPiperPackCached(rootDir, it) }
+        val useMale = includeMale && isPiperPackCached(rootDir, PACK_MALE)
+        if (resolvedFemalePackId == null && !useMale) return false
+
+        val active = activeDir(rootDir)
+        if (active.exists()) active.deleteRecursively()
+        active.mkdirs()
+
+        linkOrCopy(sharedLex, File(active, "lexicon.txt"))
+
+        if (useMale) {
+            val maleDir = packDir(rootDir, PACK_MALE)
+            maleDir.listFiles()?.forEach { f ->
+                if (f.isFile && (isMaleModelFile(f.name) || (resolvedFemalePackId == null && f.name == "tokens.txt"))) {
+                    linkOrCopy(f, File(active, f.name))
+                }
+            }
+        }
+
+        if (resolvedFemalePackId != null) {
+            val fDir = packDir(rootDir, resolvedFemalePackId)
+            fDir.listFiles()?.forEach { f ->
+                if (f.isFile && !f.name.startsWith(".")) {
+                    linkOrCopy(f, File(active, f.name))
+                }
+            }
+        }
+
+        return isPiperDir(active)
+    }
+
+    private fun rebuildActiveKokoro(rootDir: File): Boolean {
+        if (!isKokoroPackCached(rootDir)) return false
+        val active = activeDir(rootDir)
+        if (active.exists()) active.deleteRecursively()
+        active.mkdirs()
+        packDir(rootDir, PACK_KOKORO).listFiles()?.forEach { f ->
+            if (f.isFile && !f.name.startsWith(".")) {
+                linkOrCopy(f, File(active, f.name))
+            }
+        }
+        return isKokoroDir(active)
+    }
+
+    internal fun linkOrCopy(src: File, dst: File) {
+        dst.parentFile?.mkdirs()
+        if (dst.exists()) dst.delete()
+        val linked = runCatching {
+            android.system.Os.link(src.absolutePath, dst.absolutePath)
+            dst.exists()
+        }.getOrDefault(false) || (
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0) &&
+                runCatching {
+                    java.nio.file.Files.createLink(dst.toPath(), src.toPath())
+                    dst.exists()
+                }.getOrDefault(false)
+            )
+        if (!linked) {
+            src.copyTo(dst, overwrite = true)
         }
     }
 

@@ -75,6 +75,10 @@ fun LocalTtsModelsScreen(
     val isKokoro = remember(revision) {
         MobeiModelManager.isKokoroDir(MobeiModelManager.modelDir(ctx))
     }
+    val suxinCached = remember(revision) { MobeiModelManager.hasSuxinCached(ctx) }
+    val xiaoYaCached = remember(revision) { MobeiModelManager.hasXiaoYaCached(ctx) }
+    val maleCached = remember(revision) { MobeiModelManager.hasMaleCached(ctx) }
+    val kokoroCached = remember(revision) { MobeiModelManager.hasKokoroCached(ctx) }
     val summary = remember(revision) { MobeiModelManager.installedSummary(ctx) }
 
     var engineMode by remember { mutableStateOf(store.ttsEngineMode()) }
@@ -271,19 +275,42 @@ fun LocalTtsModelsScreen(
             MiuixSectionHeader("语音包管理")
             MiuixCardGroup {
                 MiuixPreferenceItem(
-                    title = if (hasSuxin) "苏心极速女声（已安装）" else "下载苏心极速女声（推荐）",
+                    title = when {
+                        hasSuxin -> "苏心极速女声（使用中）"
+                        suxinCached -> "苏心极速女声（已下载）"
+                        else -> "下载苏心极速女声（推荐）"
+                    },
                     subtitle = when {
                         isDownloading && activeKind == "suxin" -> "下载中 ${(progress * 100).toInt()}%"
-                        hasSuxin -> "极速自然女声，点此重下"
+                        hasSuxin -> "当前默认女声，已缓存本地"
+                        suxinCached -> "已缓存本地，点击直接切换"
                         else -> "约 38 MB，极致响应自然女声"
                     },
-                    icon = Icons.Rounded.CloudDownload,
+                    icon = when {
+                        hasSuxin -> Icons.Rounded.CheckCircle
+                        suxinCached -> Icons.Rounded.GraphicEq
+                        else -> Icons.Rounded.CloudDownload
+                    },
                     onClick = {
                         if (!isDownloading) {
-                            MobeiModelManager.startDownloadSuxinModel(ctx, store) { res ->
-                                if (res.isSuccess) {
-                                    engineMode = store.ttsEngineMode()
-                                    Toast.makeText(ctx, "苏心极速女声已安装并启用", Toast.LENGTH_SHORT).show()
+                            when {
+                                hasSuxin -> {
+                                    Toast.makeText(ctx, "当前已在使用苏心极速女声", Toast.LENGTH_SHORT).show()
+                                }
+                                suxinCached -> {
+                                    if (MobeiModelManager.activateFemalePack(ctx, MobeiModelManager.PACK_SUXIN, store)) {
+                                        engineMode = store.ttsEngineMode()
+                                        localSid = store.ttsLocalSpeakerSid()
+                                        Toast.makeText(ctx, "已切换为苏心极速女声", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                else -> {
+                                    MobeiModelManager.startDownloadSuxinModel(ctx, store) { res ->
+                                        if (res.isSuccess) {
+                                            engineMode = store.ttsEngineMode()
+                                            Toast.makeText(ctx, "苏心极速女声已安装并启用", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -292,19 +319,42 @@ fun LocalTtsModelsScreen(
                 MiuixDivider(hasIcon = true)
 
                 MiuixPreferenceItem(
-                    title = if (hasXiaoYa) "小雅女声包（已安装）" else "下载小雅女声包（备用）",
+                    title = when {
+                        hasXiaoYa -> "小雅女声包（使用中）"
+                        xiaoYaCached -> "小雅女声包（已下载）"
+                        else -> "下载小雅女声包（备用）"
+                    },
                     subtitle = when {
                         isDownloading && activeKind == "female" -> "下载中 ${(progress * 100).toInt()}%"
-                        hasXiaoYa -> "无损瘦身版，点此重下"
+                        hasXiaoYa -> "当前默认女声，已缓存本地"
+                        xiaoYaCached -> "已缓存本地，点击直接切换"
                         else -> "约 28 MB，国内加速节点下载"
                     },
-                    icon = Icons.Rounded.CloudDownload,
+                    icon = when {
+                        hasXiaoYa -> Icons.Rounded.CheckCircle
+                        xiaoYaCached -> Icons.Rounded.GraphicEq
+                        else -> Icons.Rounded.CloudDownload
+                    },
                     onClick = {
                         if (!isDownloading) {
-                            MobeiModelManager.startDownloadDefaultModel(ctx, store) { res ->
-                                if (res.isSuccess) {
-                                    engineMode = store.ttsEngineMode()
-                                    Toast.makeText(ctx, "小雅女声包已安装并启用", Toast.LENGTH_SHORT).show()
+                            when {
+                                hasXiaoYa -> {
+                                    Toast.makeText(ctx, "当前已在使用小雅女声包", Toast.LENGTH_SHORT).show()
+                                }
+                                xiaoYaCached -> {
+                                    if (MobeiModelManager.activateFemalePack(ctx, MobeiModelManager.PACK_XIAOYA, store)) {
+                                        engineMode = store.ttsEngineMode()
+                                        localSid = store.ttsLocalSpeakerSid()
+                                        Toast.makeText(ctx, "已切换为小雅女声包", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                else -> {
+                                    MobeiModelManager.startDownloadDefaultModel(ctx, store) { res ->
+                                        if (res.isSuccess) {
+                                            engineMode = store.ttsEngineMode()
+                                            Toast.makeText(ctx, "小雅女声包已安装并启用", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -314,19 +364,61 @@ fun LocalTtsModelsScreen(
 
                 if (!isKokoro) {
                     MiuixPreferenceItem(
-                        title = if (hasMale) "超文男声包（已安装）" else "增补超文男声包（对白）",
+                        title = when {
+                            hasMale -> "超文男声包（已启用）"
+                            maleCached -> "超文男声包（已下载）"
+                            else -> "增补超文男声包（对白）"
+                        },
                         subtitle = when {
                             isDownloading && activeKind == "male" -> "下载中 ${(progress * 100).toInt()}%"
                             hasMale -> "已与女声共存，支持男女对白"
+                            maleCached -> "已缓存本地，点击直接启用"
                             else -> "叠加包约 28 MB，支持男声对白"
                         },
-                        icon = Icons.Rounded.CloudDownload,
+                        icon = when {
+                            hasMale -> Icons.Rounded.CheckCircle
+                            maleCached -> Icons.Rounded.GraphicEq
+                            else -> Icons.Rounded.CloudDownload
+                        },
                         onClick = {
                             if (!isDownloading) {
-                                MobeiModelManager.startDownloadMaleAddon(ctx) { res ->
-                                    if (res.isSuccess) {
-                                        Toast.makeText(ctx, "超文男声包安装完成", Toast.LENGTH_SHORT).show()
+                                when {
+                                    hasMale -> {
+                                        Toast.makeText(ctx, "超文男声包已启用", Toast.LENGTH_SHORT).show()
                                     }
+                                    maleCached -> {
+                                        if (MobeiModelManager.activateMalePack(ctx, store)) {
+                                            engineMode = store.ttsEngineMode()
+                                            Toast.makeText(ctx, "已启用超文男声包", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    else -> {
+                                        MobeiModelManager.startDownloadMaleAddon(ctx) { res ->
+                                            if (res.isSuccess) {
+                                                Toast.makeText(ctx, "超文男声包安装完成", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    MiuixDivider(hasIcon = true)
+                }
+
+                if (kokoroCached) {
+                    MiuixPreferenceItem(
+                        title = if (isKokoro) "Kokoro-82M 多音色（使用中）" else "Kokoro-82M 多音色（已下载）",
+                        subtitle = if (isKokoro) "当前多音色引擎，已缓存本地" else "已缓存本地，点击直接切换",
+                        icon = if (isKokoro) Icons.Rounded.CheckCircle else Icons.Rounded.GraphicEq,
+                        onClick = {
+                            if (!isDownloading) {
+                                if (isKokoro) {
+                                    Toast.makeText(ctx, "当前已在使用 Kokoro 多音色", Toast.LENGTH_SHORT).show()
+                                } else if (MobeiModelManager.activateKokoroPack(ctx, store)) {
+                                    engineMode = store.ttsEngineMode()
+                                    localSid = store.ttsLocalSpeakerSid()
+                                    Toast.makeText(ctx, "已切换为 Kokoro 多音色", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
@@ -345,7 +437,7 @@ fun LocalTtsModelsScreen(
                     },
                 )
 
-                if (localReady) {
+                if (localReady || suxinCached || xiaoYaCached || maleCached || kokoroCached) {
                     MiuixDivider(hasIcon = true)
                     MiuixPreferenceItem(
                         title = "删除本地语音模型",
